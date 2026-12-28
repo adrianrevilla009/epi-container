@@ -193,16 +193,16 @@ branch=$(docker compose exec -T git git -C /tmp/git/demo.git branch --list 'epi/
 
 step "stopping the CLI stops the run"
 # A script's background programs ignore Ctrl-C, so this sends TERM, which the CLI handles the same way.
-epi run project slow >"$work/cli.log" 2>&1 &
+"$root/bin/epi" run project slow --on "$where" >"$work/cli.log" 2>&1 & # not the function, so that $! is the CLI
 retry 20 grep -q working "$work/cli.log" || fail "the run did not start"
-pkill -TERM -P $! || fail "no CLI to stop"
+kill -TERM $! || fail "no CLI to stop"
 run=$(sed -n 's/^Run //p' "$work/cli.log")
 retry 5 is_gone "$run" || fail "the container is still there"
 
 step "a killed CLI leaves no container behind"
-epi run project slow >"$work/cli.log" 2>&1 &
+"$root/bin/epi" run project slow --on "$where" >"$work/cli.log" 2>&1 & # not the function, so that $! is the CLI
 retry 20 grep -q working "$work/cli.log" || fail "the run did not start"
-pkill -KILL -P $! || fail "no CLI to kill"
+kill -KILL $! || fail "no CLI to kill"
 run=$(sed -n 's/^Run //p' "$work/cli.log")
 retry 20 is_gone "$run" || fail "the container is still there"
 epi list | grep "$run" | grep -q SUCCEEDED || fail "the run did not finish"
