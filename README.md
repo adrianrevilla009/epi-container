@@ -29,6 +29,8 @@ The kept files are in `epi-results/<run id>/`.
 | `epi results <run>` | Downloads the files that a run kept |
 | `epi audit <run>` | Shows what a run was granted and what it tried to reach |
 | `epi approve <folder>` | Approves what a project wants to reach |
+| `epi pause <run>` | Pauses a run after its current step |
+| `epi resume <run>` | Continues a paused run |
 | `epi destroy <run>` | Stops a run and destroys its container |
 | `epi validate <folder>` | Checks a project's files without running anything |
 
@@ -43,6 +45,7 @@ workflows:
     inputs: [issue]                 # commands read it as $EPI_INPUT_ISSUE
     steps:
       - agent: { spec: .epi/specs/fix-issue.md }   # Claude Code works on this file
+      - wait: Check what the AI did   # optional: pauses until you run "epi resume"
       - run: npm test
     keep:                           # everything else is lost with the container
       branch: "epi/*"               # what changed, as a branch in your repository
@@ -61,9 +64,10 @@ requests:                           # what the project wants to reach. Leave it 
 
 - **Images** are built within the same network limits as the run, and are reused until the Dockerfile or its files change. `docker image prune -a --filter label=dev.epi.image` removes the ones that are not in use.
 - **Agent steps** need `claude` in the image, for example from `npm install -g @anthropic-ai/claude-code`, and `ai: true` in the requests.
+- **Pauses** happen between steps. After 30 minutes the container is destroyed and the project folder is saved. `epi resume` then continues in a new container: the setup runs again, and what a step changed outside the project folder is lost. A saved run is kept for 7 days.
 - **Branches** need `git` in the image. The container can't push. Epi brings the changes back and creates the branch next to your own work, without touching your files. You decide whether to push it.
 
-The [schema](backend/schema/src/main/resources/dev/epi/schema/epi-v1.schema.json) lists every setting. `idle_pause` is part of it but refused until it is built.
+The [schema](backend/schema/src/main/resources/dev/epi/schema/epi-v1.schema.json) lists every setting.
 
 ## Network and secrets
 
@@ -72,6 +76,12 @@ The [schema](backend/schema/src/main/resources/dev/epi/schema/epi-v1.schema.json
 - **Hosts.** A container reaches approved hosts through a proxy, on ports 80 and 443. Everything else fails, and `epi audit` shows the attempt.
 - **Secrets.** Put real values in `~/.epi/secrets`, one `NAME=value` on each line. The container gets a placeholder in the variable `NAME`. The proxy puts the real value into request headers for the host you approved, and nowhere else.
 - **AI.** Put `ANTHROPIC_API_KEY` in the same file. Programs that follow `ANTHROPIC_BASE_URL`, such as Claude Code, work without seeing the key.
+
+### What the AI provider sees
+
+Epi replaces secrets and personal data in AI requests with placeholders such as `EPI_EMAIL_3f9a…`, and puts the real values back into the answers, so the work in the container is not affected. If that fails, the request is not sent.
+
+It finds keys, tokens, passwords, email addresses, phone numbers, card numbers, bank accounts and similar values by their form. **It does not find everything.** In our own test set it misses 4 of 25 values: a postal address, a person's name, a birth date and a password that is an ordinary word. It does not hide source code, and it can't look into images or PDF files. Don't put real customer data in a project.
 
 Programs must follow the usual `HTTPS_PROXY` variable; Java, Maven and Node.js are set up for it too. If your company's network signs its own certificates, put its authority in `~/.epi/extra-ca.pem`. A host that you approve can receive anything the container can read, so approve only hosts that you trust with the project.
 
@@ -91,6 +101,7 @@ Programs must follow the usual `HTTPS_PROXY` variable; Java, Maven and Node.js a
 | `backend/runner/` | The runner interface and its Docker version, with tests that every future runner must pass |
 | `backend/control-plane/` | The backend: API, run states, logs and cleanup |
 | `backend/cli/` | The `epi` command |
+| `backend/obfuscator/` | Hides secrets and personal data from the AI provider |
 | `gateway/` | The outbound proxy and the AI route |
 | `infra/local/` | What `bin/epi-server` starts |
 | `tests/hostile/` | A project that tries to get out, run on every change |

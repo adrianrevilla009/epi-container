@@ -47,8 +47,17 @@ public class RunStore {
         return db.sql("select * from runs order by created_at desc limit ?").param(limit).query(Run.class).list();
     }
 
+    /** Runs that should have a thread. Saved ones don't. */
     public List<Run> unfinished() {
-        return db.sql("select * from runs where state <> 'DESTROYED'").query(Run.class).list();
+        return db.sql("select * from runs where state not in ('SAVED', 'DESTROYED')").query(Run.class).list();
+    }
+
+    /** @return saved runs that nobody continued since then */
+    public List<UUID> savedBefore(Instant time) {
+        return db.sql("select id from runs join run_saved on run_id = id where state = 'SAVED' and saved_at < ?")
+                .param(time.atOffset(ZoneOffset.UTC))
+                .query(UUID.class)
+                .list();
     }
 
     /**
@@ -86,6 +95,14 @@ public class RunStore {
         db.sql("update runs set outcome = :outcome, reason = :reason where id = :id and outcome is null")
                 .param("outcome", outcome.name())
                 .param("reason", reason, java.sql.Types.VARCHAR)
+                .param("id", id)
+                .update();
+    }
+
+    /** @param waitingFor null if the run no longer waits */
+    public void setWaitingFor(UUID id, String waitingFor) {
+        db.sql("update runs set waiting_for = :text where id = :id")
+                .param("text", waitingFor, java.sql.Types.VARCHAR)
                 .param("id", id)
                 .update();
     }

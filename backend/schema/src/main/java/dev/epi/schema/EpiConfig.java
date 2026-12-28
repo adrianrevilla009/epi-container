@@ -8,15 +8,20 @@ import java.util.TreeSet;
 /** A valid {@code epi.yaml}, with defaults filled in. */
 public record EpiConfig(Resources resources, Hooks hooks, Map<String, Workflow> workflows, Requests requests) {
 
-    public record Resources(double cpu, long memoryBytes, Duration maxDuration, Duration idlePause) {}
+    public record Resources(double cpu, long memoryBytes, Duration maxDuration) {}
 
     /** Either command can be null. */
     public record Hooks(String afterStart, String beforeCollect) {}
 
     public record Workflow(List<String> inputs, List<Step> steps, Keep keep) {}
 
-    /** Exactly one of {@code run} and {@code agentSpec} is set. {@code timeout} can be null. */
-    public record Step(String run, String agentSpec, Duration timeout) {}
+    /**
+     * Exactly one of the first three is set.
+     *
+     * @param waitFor the run pauses, shows this to the person and goes on when they say so
+     * @param timeout can be null
+     */
+    public record Step(String run, String agentSpec, String waitFor, Duration timeout) {}
 
     /** {@code branch} can be null. */
     public record Keep(String branch, List<String> files) {}

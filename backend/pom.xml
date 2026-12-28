@@ -15,6 +15,7 @@
     <module>schema</module>
     <module>runner</module>
     <module>control-plane</module>
+    <module>obfuscator</module>
     <module>cli</module>
   </modules>
   <properties>

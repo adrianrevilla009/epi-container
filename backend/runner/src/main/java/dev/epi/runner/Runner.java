@@ -41,6 +41,9 @@ public interface Runner {
     /** Writes the given workspace paths to {@code target} as a {@code .tar.gz}. Missing paths are skipped. */
     void download(String containerId, List<String> paths, long maxBytes, Path target);
 
+    /** Writes the whole workspace to {@code target}, in a form that {@link #upload} accepts. */
+    void saveWorkspace(String containerId, long maxBytes, Path target);
+
     void pause(String containerId);
 
     void resume(String containerId);

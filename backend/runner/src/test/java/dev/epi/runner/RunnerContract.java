@@ -135,6 +135,18 @@ public abstract class RunnerContract {
     }
 
     @Test
+    void movesAWorkspaceToAnotherContainer() throws IOException {
+        String first = create(LIFETIME);
+        sh(first, "mkdir -p a/.git && echo '#!/bin/sh' > a/run && chmod +x a/run && ln -s a/run link && ln -s /nowhere broken");
+        Path saved = temp.resolve("saved.tar.gz");
+        runner().saveWorkspace(first, 1 << 20, saved);
+
+        String second = create(LIFETIME);
+        runner().upload(second, saved);
+        assertThat(sh(second, "test -x a/run && readlink link && readlink broken").stdout()).isEqualTo("a/run\n/nowhere\n");
+    }
+
+    @Test
     void refusesResultsThatAreTooLarge() {
         String container = create(LIFETIME);
         sh(container, "head -c 2000 /dev/zero > big");

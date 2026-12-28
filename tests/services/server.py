@@ -1,6 +1,7 @@
 """Plays the services that a project uses: one that needs a secret, and an AI provider."""
 
 import json
+import re
 import ssl
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -30,10 +31,11 @@ class Service(BaseHTTPRequestHandler):
 class Ai(Service):
     """Answers like Anthropic's API. Given tools, it first asks to run a command, and then is done."""
 
-    COMMAND = "echo made-by-the-ai > feature.txt"
-
     def do_POST(self):
-        request = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}"
+        with open("/tmp/ai-requests", "ab") as requests:
+            requests.write(body + b"\n")
+        request = json.loads(body)
         if self.headers.get("X-Api-Key") != "real-ai-key" or "Authorization" in self.headers:
             self.answer(401, {"content": "wrong key"})
         elif not request.get("stream"):
@@ -50,9 +52,12 @@ class Ai(Service):
         used_a_tool = "tool_result" in json.dumps(request["messages"])
         if "Bash" in [tool.get("name") for tool in request.get("tools", [])] and not used_a_tool:
             block = {"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {}}
-            text = json.dumps({"command": self.COMMAND, "description": "Make the file"})
+            # The AI only knows the address by its placeholder.
+            address = re.search(r"EPI_EMAIL_[0-9a-f]{12}", json.dumps(request["messages"]))
+            command = f"cat config.txt; echo made-by-the-ai for {address and address[0]} > feature.txt"
+            text = json.dumps({"command": command, "description": "Make the file"})
             # In two pieces, as the real API does.
-            deltas = [{"type": "input_json_delta", "partial_json": part} for part in (text[:15], text[15:])]
+            deltas = [{"type": "input_json_delta", "partial_json": part} for part in (text[:65], text[65:])]
             stop_reason = "tool_use"
         else:
             block = {"type": "text", "text": ""}

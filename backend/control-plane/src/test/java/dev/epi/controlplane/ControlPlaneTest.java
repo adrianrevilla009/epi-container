@@ -42,7 +42,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 
 /** The whole backend with a real Postgres and real containers. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = {"epi.cleanup-interval=1h", "epi.limits.max-log-size=6KB", "epi.gateway.enabled=true",
+        properties = {"epi.cleanup-interval=1h", "epi.limits.max-log-size=6KB", "epi.limits.keep-paused=4s", "epi.gateway.enabled=true",
             "epi.gateway.internal-port=17700"})
 @Testcontainers
 class ControlPlaneTest {
@@ -67,6 +67,7 @@ class ControlPlaneTest {
         Files.writeString(home.resolve("secrets"), "# comment\nANTHROPIC_API_KEY=real-ai-key\nTOKEN = real-token\n");
         Files.writeString(home.resolve("ca.pem"), aCertificate());
         registry.add("epi.token-file", () -> home.resolve("token"));
+        registry.add("epi.saved-directory", () -> home.resolve("saved"));
         registry.add("epi.secrets-file", () -> home.resolve("secrets"));
         registry.add("epi.gateway.certificate-file", () -> home.resolve("ca.pem"));
         registry.add("epi.gateway.proxy-container", proxyContainer::getContainerId);
@@ -205,6 +206,82 @@ class ControlPlaneTest {
         Run over = waitUntilOver(run);
         assertThat(over.outcome()).isEqualTo(Outcome.CANCELLED);
         assertThat(docker.list()).isEmpty();
+    }
+
+    /** Asks for a person between two steps, and shows in which container each step ran. */
+    private static final String WAITING = """
+            version: 1
+            hooks: { after_start: "echo setup >> order" }
+            workflows:
+              test:
+                inputs: [who]
+                steps:
+                  - run: echo "one $EPI_INPUT_WHO" >> order; ln -s order link; hostname > first
+                  - wait: Look at the plan
+                  - run: cat link; [ "$(hostname)" = "$(cat first)" ] && echo same-container || echo new-container
+                keep: { files: [order], branch: "epi/*" }
+            """;
+
+    private Run startAndWaitForPause() throws Exception {
+        Run run = runs.start("p", "s", "test", "local", Map.of("who", "Ada"),
+                archive(WAITING, "{\"image\": \"alpine/git:latest\"}"));
+        waitFor(() -> stateOf(run) == RunState.PAUSED);
+        assertThat(store.find(run.id()).orElseThrow().waitingFor()).isEqualTo("Look at the plan");
+        return run;
+    }
+
+    private RunState stateOf(Run run) {
+        return store.find(run.id()).orElseThrow().state();
+    }
+
+    @Test
+    void aPausedRunGoesOnInItsContainer() throws Exception {
+        Run run = startAndWaitForPause();
+        runs.resume(run.id());
+        Run over = waitUntilOver(run);
+        assertThat(over.outcome()).as(logOf(run)).isEqualTo(Outcome.SUCCEEDED);
+        assertThat(over.waitingFor()).isNull();
+        assertThat(logOf(run)).contains("same-container");
+        assertThat(resultsOf(run)).isEqualTo("order=setup\none Ada\n");
+        assertThat(home.resolve("saved")).isEmptyDirectory();
+        assertThatThrownBy(() -> runs.resume(run.id())).hasMessageContaining("not paused");
+    }
+
+    @Test
+    void aRunThatWaitsTooLongGoesOnInANewContainer() throws Exception {
+        Run run = startAndWaitForPause();
+        waitFor(() -> stateOf(run) == RunState.SAVED && !runs.isActive(run.id()));
+        assertThat(docker.list()).isEmpty();
+        cleanup.cleanUp(); // must leave it alone
+        runs.resume(run.id());
+        Run over = waitUntilOver(run);
+        assertThat(over.outcome()).as(logOf(run)).isEqualTo(Outcome.SUCCEEDED);
+        assertThat(logOf(run)).contains("new-container");
+        // The setup runs again, because it can also change what is outside the project's folder.
+        assertThat(resultsOf(run)).isEqualTo("order=setup\none Ada\nsetup\n");
+        assertThat(new String(store.patch(run.id()).orElseThrow(), StandardCharsets.UTF_8)).contains("+one Ada");
+        assertThat(home.resolve("saved")).isEmptyDirectory();
+    }
+
+    @Test
+    void aStoppedBackendSavesPausedRuns() throws Exception {
+        Run run = startAndWaitForPause();
+        runs.cancelAll();
+        assertThat(stateOf(run)).isEqualTo(RunState.SAVED);
+        runs.cancel(run.id());
+        assertThat(waitUntilOver(run).outcome()).isEqualTo(Outcome.CANCELLED);
+        assertThat(home.resolve("saved")).isEmptyDirectory();
+    }
+
+    @Test
+    void aPauseOnRequestComesAfterTheCurrentStep() throws Exception {
+        Run run = start(workflow("echo started; sleep 2; echo finished", "echo next"), "test", Map.of());
+        waitFor(() -> logOf(run).contains("started\n"));
+        runs.pause(run.id());
+        waitFor(() -> stateOf(run) == RunState.PAUSED);
+        assertThat(logOf(run)).contains("finished\n").doesNotContain("Step 2");
+        runs.resume(run.id());
+        assertThat(waitUntilOver(run).outcome()).isEqualTo(Outcome.SUCCEEDED);
     }
 
     @Test

@@ -12,6 +12,8 @@ services:
       EPI_TOKEN_FILE: /epi-home/token
       EPI_SECRETS_FILE: /epi-home/secrets
       EPI_EXTRA_CERTIFICATES_FILE: /epi-home/extra-ca.pem
+      EPI_SAVED_DIRECTORY: /saved
+      EPI_KEEP_PAUSED: ${EPI_KEEP_PAUSED:-30m}
       EPI_GATEWAY: "true"
       EPI_PROXY_CONTAINER: ${EPI_NAME:-epi}-proxy
       EPI_AI_CONTAINER: ${EPI_NAME:-epi}-ai
@@ -23,6 +25,7 @@ services:
       - ${EPI_DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
       - ${EPI_HOME:-~/.epi}:/epi-home:ro
       - proxy-ca:/proxy-ca:ro
+      - saved:/saved
     networks: [database, gateway, outside]
     stop_grace_period: 20s # to destroy running containers
     healthcheck:
@@ -33,6 +36,7 @@ services:
       postgres: { condition: service_healthy }
       proxy: { condition: service_healthy }
       ai: { condition: service_healthy }
+      obfuscator: { condition: service_healthy }
 
   postgres:
     image: postgres:17-alpine
@@ -74,13 +78,26 @@ services:
       - --providers.file.filename=/routes.yaml
       - --global.checknewversion=false
       - --global.sendanonymoususage=false
-    environment:
-      EPI_AI_URL: ${EPI_AI_URL:-https://api.anthropic.com}
     volumes:
       - ../../gateway/ai/routes.yaml:/routes.yaml:ro
-    networks: [gateway, outside]
+    networks: [gateway]
     healthcheck:
       test: ["CMD", "traefik", "healthcheck", "--ping", "--entrypoints.ping.address=127.0.0.1:8082", "--ping.entrypoint=ping"]
+      interval: 1s
+      retries: 60
+
+  # Hides secrets and personal data in AI requests, and restores them in the answers.
+  obfuscator:
+    build: ../../backend/obfuscator
+    environment:
+      EPI_AI_URL: ${EPI_AI_URL:-https://api.anthropic.com}
+      EPI_REPORT_URL: http://backend:7700/internal/ai/hidden
+      EPI_SECRETS_FILE: /epi-home/secrets
+    volumes:
+      - ${EPI_HOME:-~/.epi}:/epi-home:ro
+    networks: [gateway, outside]
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "7800"]
       interval: 1s
       retries: 60
 
@@ -93,4 +110,5 @@ networks:
 
 volumes:
   data:
+  saved:
   proxy-ca:

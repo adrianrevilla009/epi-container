@@ -21,7 +21,16 @@ final class LogPrinter {
         this.run = run;
     }
 
-    void printNew() throws IOException, InterruptedException {
+    /** Only shows what comes from now on. */
+    void skipOld() throws IOException, InterruptedException {
+        for (JsonNode page = backend.logs(run, last); !page.isEmpty(); page = backend.logs(run, last)) {
+            last = page.get(page.size() - 1).path("id").asLong();
+        }
+    }
+
+    /** @return whether there was something new */
+    boolean printNew() throws IOException, InterruptedException {
+        long before = last;
         for (JsonNode page = backend.logs(run, last); !page.isEmpty(); page = backend.logs(run, last)) {
             for (JsonNode entry : page) {
                 last = entry.path("id").asLong();
@@ -38,6 +47,7 @@ final class LogPrinter {
             System.out.flush();
             System.err.flush();
         }
+        return last > before;
     }
 
     static String withoutControlCharacters(String text) {

@@ -1,22 +1,12 @@
 package dev.epi.controlplane;
 
-import dev.epi.runner.Command;
-import dev.epi.runner.ContainerSpec;
-import dev.epi.runner.ExecResult;
-import dev.epi.runner.ImageBuild;
 import dev.epi.runner.Runner;
-import dev.epi.runner.RunnerException;
-import dev.epi.schema.DevContainer;
 import dev.epi.schema.EpiConfigParser;
 import jakarta.annotation.PreDestroy;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.time.Instant;
-import java.util.HashMap;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -33,59 +23,27 @@ import org.springframework.stereotype.Service;
 public class RunService {
 
     private static final Logger log = LoggerFactory.getLogger(RunService.class);
-    /** The container's own end comes a little after the backend's, which can still collect a reason. */
-    private static final Duration SELF_DESTRUCT_MARGIN = Duration.ofMinutes(1);
-    private static final Duration SHUTDOWN_PATIENCE = Duration.ofSeconds(10);
+    private static final Duration SHUTDOWN_PATIENCE = Duration.ofSeconds(15);
 
     private final RunStore store;
     private final Map<String, Runner> runners;
     private final EpiConfigParser parser;
     private final Approvals approvals;
     private final Gateway gateway;
+    private final SavedRuns savedRuns;
     private final EpiProperties.Limits limits;
     private final Semaphore slots;
     /** Runs that a thread of this process takes care of. Cleanup leaves these alone until they expire. */
     private final Map<UUID, ActiveRun> active = new ConcurrentHashMap<>();
 
-    private static final class ActiveRun {
-        volatile boolean cancelled;
-        volatile Instant expiresAt = Instant.MAX;
-        private Thread thread;
-        private boolean closing;
-
-        synchronized void start(Thread worker) {
-            thread = worker;
-            thread.start();
-        }
-
-        synchronized void cancel() {
-            cancelled = true;
-            if (!closing) {
-                thread.interrupt();
-            }
-        }
-
-        /** From here on, the run only cleans up after itself, which a late cancel must not interrupt. */
-        synchronized void close() {
-            closing = true;
-            Thread.interrupted();
-        }
-
-        boolean await(Duration time) throws InterruptedException {
-            return thread.join(time);
-        }
-    }
-
-    /** Ends a run early, on request. */
-    private static final class CancelledException extends RuntimeException {}
-
     RunService(RunStore store, List<Runner> runners, EpiConfigParser parser, Approvals approvals, Gateway gateway,
-            EpiProperties properties) {
+            SavedRuns savedRuns, EpiProperties properties) {
         this.store = store;
         this.runners = runners.stream().collect(Collectors.toMap(Runner::name, Function.identity()));
         this.parser = parser;
         this.approvals = approvals;
         this.gateway = gateway;
+        this.savedRuns = savedRuns;
         this.limits = properties.limits();
         this.slots = new Semaphore(limits.maxRunning(), true);
     }
@@ -100,15 +58,8 @@ public class RunService {
             Path archive) {
         boolean started = false;
         try {
-            Runner runner = runners.get(runnerName);
-            if (runner == null) {
-                throw new BadRequestException("There is no runner '" + runnerName + "'. Available: "
-                        + String.join(", ", runners.keySet()));
-            }
-            RunPlan plan = RunPlan.create(archive, workflow, inputs, parser, limits);
-            approvals.check(source, plan.requests().describe());
-            gateway.checkAvailable(plan.requests());
-
+            Runner runner = runner(runnerName);
+            RunPlan plan = plan(source, workflow, inputs, archive);
             UUID id = UUID.randomUUID();
             var activeRun = new ActiveRun();
             // Before the database knows the run, or cleanup could take it for an abandoned one.
@@ -120,14 +71,8 @@ public class RunService {
                 active.remove(id);
                 throw e;
             }
-            activeRun.start(Thread.ofVirtual().name("run-" + id).unstarted(() -> {
-                try {
-                    carryOut(id, activeRun, plan, runner, archive);
-                } finally {
-                    delete(archive);
-                    active.remove(id);
-                }
-            }));
+            launch(id, activeRun, runner, archive, new RunWork(id, activeRun, plan, inputs, runner, archive, null,
+                    store, gateway, savedRuns, limits));
             started = true;
             return run;
         } finally {
@@ -137,19 +82,99 @@ public class RunService {
         }
     }
 
+    private Runner runner(String name) {
+        Runner runner = runners.get(name);
+        if (runner == null) {
+            throw new BadRequestException("There is no runner '" + name + "'. Available: " + String.join(", ", runners.keySet()));
+        }
+        return runner;
+    }
+
+    private RunPlan plan(String source, String workflow, Map<String, String> inputs, Path archive) {
+        RunPlan plan = RunPlan.create(archive, workflow, inputs, parser, limits);
+        approvals.check(source, plan.requests().describe());
+        gateway.checkAvailable(plan.requests());
+        return plan;
+    }
+
+    /** @param temporary deleted at the end; null if there is nothing to delete */
+    private void launch(UUID id, ActiveRun run, Runner runner, Path temporary, RunWork work) {
+        run.start(Thread.ofVirtual().name("run-" + id).unstarted(() -> {
+            try {
+                carryOut(id, run, runner, work);
+            } finally {
+                if (temporary != null) {
+                    delete(temporary);
+                }
+                active.remove(id);
+            }
+        }));
+    }
+
+    /** Pauses a run after the step that it is working on. */
+    public void pause(UUID id) {
+        ActiveRun run = active.get(id);
+        if (run == null) {
+            throw new BadRequestException("This run is not running");
+        }
+        run.requestPause();
+    }
+
+    /** Continues a paused run, in its container or, if that is gone, in a new one. */
+    public void resume(UUID id) {
+        ActiveRun paused = active.get(id);
+        if (paused != null) {
+            if (!paused.resume()) {
+                throw new BadRequestException("This run is not paused");
+            }
+            return;
+        }
+        var activeRun = new ActiveRun();
+        if (active.putIfAbsent(id, activeRun) != null) {
+            throw new BadRequestException("This run is already being resumed");
+        }
+        boolean started = false;
+        try {
+            Run run = store.find(id).orElseThrow();
+            if (run.state() != RunState.SAVED) {
+                throw new BadRequestException("This run is not paused");
+            }
+            Runner runner = runner(run.runner());
+            SavedRuns.SavedRun saved = savedRuns.load(id);
+            RunPlan plan = plan(run.source(), run.workflow(), saved.inputs(), saved.project());
+            launch(id, activeRun, runner, null, new RunWork(id, activeRun, plan, saved.inputs(), runner, saved.project(),
+                    saved, store, gateway, savedRuns, limits));
+            started = true;
+        } finally {
+            if (!started) {
+                active.remove(id);
+            }
+        }
+    }
+
     /** Asks a run to stop. Its container is destroyed shortly after. Does nothing if the run is already over. */
     public void cancel(UUID id) {
         ActiveRun run = active.get(id);
         if (run != null) {
             run.cancel();
+        } else if (store.find(id).orElseThrow().state() == RunState.SAVED) {
+            endSaved(id, "Cancelled");
         }
     }
 
-    /** An orderly shutdown leaves no containers behind. After a crash, {@link Cleanup} does this. */
+    /** Ends a run that has no container. */
+    void endSaved(UUID id, String reason) {
+        store.setOutcome(id, Outcome.CANCELLED, reason);
+        store.transition(id, RunState.FAILED, reason);
+        store.transition(id, RunState.DESTROYED, null);
+        savedRuns.delete(id);
+    }
+
+    /** An orderly shutdown leaves no containers behind, and paused runs can go on later. After a crash, {@link Cleanup} does this. */
     @PreDestroy
     void cancelAll() throws InterruptedException {
         List<ActiveRun> running = List.copyOf(active.values());
-        running.forEach(ActiveRun::cancel);
+        running.forEach(ActiveRun::shutDown);
         for (ActiveRun run : running) {
             run.await(SHUTDOWN_PATIENCE);
         }
@@ -161,158 +186,45 @@ public class RunService {
 
     boolean isExpired(UUID id) {
         ActiveRun run = active.get(id);
-        return run != null && Instant.now().isAfter(run.expiresAt);
+        return run != null && run.isExpired();
     }
 
     Map<String, Runner> runners() {
         return runners;
     }
 
-    private void carryOut(UUID id, ActiveRun run, RunPlan plan, Runner runner, Path archive) {
-        var output = new RunLog(store, id, limits.maxLogSize().toBytes());
+    private void carryOut(UUID id, ActiveRun run, Runner runner, RunWork work) {
         boolean hasSlot = false;
+        boolean saved = false;
         try {
             slots.acquire();
             hasSlot = true;
-            work(id, run, plan, runner, archive, output);
+            saved = !work.carryOut();
         } catch (Exception e) {
             run.close();
-            fail(id, run, e);
+            if (work.canStillGoBack() && (!run.cancelled() || run.shuttingDown())) {
+                log.warn("Run {} could not continue", id, e);
+                work.note("The run could not continue and is still saved: " + e.getMessage());
+                saved = true;
+            } else {
+                fail(id, run, e);
+            }
         } finally {
             run.close();
-            finish(id, runner);
+            finish(id, runner, saved ? RunState.SAVED : RunState.DESTROYED);
             if (hasSlot) {
                 slots.release();
             }
         }
     }
 
-    private void work(UUID id, ActiveRun run, RunPlan plan, Runner runner, Path archive, RunLog output) {
-        Duration maxDuration = plan.resources().maxDuration();
-        run.expiresAt = Instant.now().plus(maxDuration);
-        store.setExpiry(id, run.expiresAt);
-        plan.container().warnings().forEach(warning -> output.note("Warning: " + warning));
-
-        advance(id, run, RunState.PROVISIONING);
-        Gateway.Access access = gateway.open(id, plan.requests());
-        String image = plan.container().image();
-        if (image == null) {
-            image = buildImage(id, run, plan, access, runner, archive, output);
-        }
-        output.note("Creating a container from " + image);
-        Map<String, String> environment = new HashMap<>(plan.environment());
-        environment.putAll(access.environment());
-        String container = runner.create(new ContainerSpec(id, image, plan.resources().cpu(),
-                plan.resources().memoryBytes(), maxDuration.plus(SELF_DESTRUCT_MARGIN),
-                access.proxy() != null, environment, access.files()));
-
-        advance(id, run, RunState.PREPARING);
-        runner.upload(container, archive);
-        Changes changes = plan.branch() == null ? null
-                : new Changes(runner, container, limits.maxResultSize().toBytes());
-        String problem = null;
-        for (Task task : plan.setup()) {
-            problem = problem == null ? carryOut(task, task.title(), run, runner, container, output) : problem;
-        }
-
-        advance(id, run, RunState.RUNNING);
-        for (int i = 0; i < plan.steps().size() && problem == null; i++) {
-            problem = carryOut(plan.steps().get(i), "Step " + (i + 1) + " of " + plan.steps().size(), run, runner,
-                    container, output);
-        }
-        if (plan.beforeCollect() != null) {
-            // Best effort: its failure is in the log, but does not change how the run ended.
-            carryOut(plan.beforeCollect(), plan.beforeCollect().title(), run, runner, container, output);
-        }
-
-        advance(id, run, RunState.COLLECTING);
-        byte[] patch = changes == null ? null : changes.patch();
-        byte[] files = plan.keepFiles().isEmpty() ? null : collect(plan, runner, container);
-        if (patch != null || files != null) {
-            store.saveResults(id, files, patch);
-        }
-        store.setOutcome(id, problem == null ? Outcome.SUCCEEDED : Outcome.FAILED, problem);
-    }
-
-    private String buildImage(UUID id, ActiveRun run, RunPlan plan, Gateway.Access access, Runner runner, Path archive,
-            RunLog output) {
-        DevContainer.Build build = plan.container().build();
-        Path context = null;
-        try {
-            context = Files.createTempFile("epi-image-", ".tar");
-            String files = ProjectArchive.copyFolder(archive, build.context(), context);
-            // The same settings and files always give the same image, so it needs to be built only once.
-            byte[] everything = (build + files).getBytes(StandardCharsets.UTF_8);
-            String key = HexFormat.of().formatHex(ProjectArchive.sha256().digest(everything));
-            output.note("Preparing the image from " + build.dockerfile());
-            return runner.build(new ImageBuild(id, key, context, build.dockerfile(), build.target(), build.arguments(),
-                    access.proxy(), plan.resources().memoryBytes(), remaining(run)), output::output);
-        } catch (IOException e) {
-            throw new RunnerException("Could not prepare the image", e);
-        } finally {
-            if (context != null) {
-                delete(context);
-            }
-        }
-    }
-
-    /** @return why the task failed, or null if it succeeded */
-    private String carryOut(Task task, String name, ActiveRun run, Runner runner, String container, RunLog output) {
-        Duration remaining = remaining(run);
-        Duration timeout = task.timeout() != null && task.timeout().compareTo(remaining) < 0 ? task.timeout() : remaining;
-        output.note(name + (name.equals(task.title()) ? "" : ": " + task.title()));
-        var command = new Command(task.command(), Map.of(), timeout);
-        ExecResult result;
-        if (task.ai()) {
-            var readable = new AiOutput(output::output);
-            result = runner.exec(container, command, readable);
-            readable.finish();
-        } else {
-            result = runner.exec(container, command, output::output);
-        }
-        if (result.succeeded()) {
-            return null;
-        }
-        String problem = name + (result.timedOut()
-                ? " took longer than " + timeout.toSeconds() + " seconds"
-                : " ended with exit code " + result.exitCode());
-        output.note(problem);
-        return problem;
-    }
-
-    private static Duration remaining(ActiveRun run) {
-        return Duration.between(Instant.now(), run.expiresAt);
-    }
-
-    private byte[] collect(RunPlan plan, Runner runner, String container) {
-        Path results = null;
-        try {
-            results = Files.createTempFile("epi-results-", ".tar.gz");
-            runner.download(container, plan.keepFiles(), limits.maxResultSize().toBytes(), results);
-            return Files.readAllBytes(results);
-        } catch (IOException e) {
-            throw new RunnerException("Could not store the results", e);
-        } finally {
-            if (results != null) {
-                delete(results);
-            }
-        }
-    }
-
-    private void advance(UUID id, ActiveRun run, RunState next) {
-        if (run.cancelled) {
-            throw new CancelledException();
-        }
-        store.transition(id, next, null);
-    }
-
     private void fail(UUID id, ActiveRun run, Exception cause) {
         try {
             String reason;
-            if (run.cancelled) {
+            if (run.cancelled()) {
                 reason = "Cancelled";
                 store.setOutcome(id, Outcome.CANCELLED, reason);
-            } else if (Instant.now().isAfter(run.expiresAt)) {
+            } else if (run.isExpired()) {
                 reason = "The run reached its maximum duration";
             } else {
                 log.warn("Run {} failed", id, cause);
@@ -324,16 +236,22 @@ public class RunService {
         }
     }
 
-    private void finish(UUID id, Runner runner) {
+    private void finish(UUID id, Runner runner, RunState end) {
         try {
             runner.destroy(id);
-            store.transition(id, RunState.DESTROYED, null);
+            // A run that never got its turn to continue is still saved.
+            if (store.find(id).orElseThrow().state() != end) {
+                store.transition(id, end, null);
+            }
+            if (end == RunState.DESTROYED) {
+                savedRuns.delete(id);
+            }
         } catch (RuntimeException e) {
             log.error("Could not finish run {}; cleanup will", id, e);
         }
     }
 
-    private static void delete(Path file) {
+    static void delete(Path file) {
         try {
             Files.deleteIfExists(file);
         } catch (IOException e) {

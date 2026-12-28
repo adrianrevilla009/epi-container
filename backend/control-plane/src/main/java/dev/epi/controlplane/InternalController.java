@@ -1,6 +1,8 @@
 package dev.epi.controlplane;
 
+import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -9,6 +11,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -20,9 +23,11 @@ import org.springframework.web.bind.annotation.RestController;
 class InternalController {
 
     private final Gateway gateway;
+    private final Audit audit;
 
-    InternalController(Gateway gateway) {
+    InternalController(Gateway gateway, Audit audit) {
         this.gateway = gateway;
+        this.audit = audit;
     }
 
     record HostRequest(String token, String host, int port) {}
@@ -40,9 +45,22 @@ class InternalController {
             @RequestHeader("X-Forwarded-Method") String method,
             @RequestHeader("X-Forwarded-Uri") String path) {
         String token = authorization.startsWith("Bearer ") ? authorization.substring("Bearer ".length()) : apiKey;
-        Optional<String> key = gateway.authorizeAi(token, method, path);
-        return key.isPresent()
-                ? ResponseEntity.ok().header("X-Api-Key", key.get()).build()
+        Optional<Gateway.AiAccess> access = gateway.authorizeAi(token, method, path);
+        return access.isPresent()
+                ? ResponseEntity.ok()
+                        .header("X-Api-Key", access.get().key())
+                        .header("X-Epi-Run", access.get().run().toString())
+                        .build()
                 : ResponseEntity.status(HttpStatus.FORBIDDEN).body("Epi: this run may not make this AI request\n");
+    }
+
+    record HiddenValues(UUID run, Map<String, Integer> hidden) {}
+
+    /** The obfuscation service says how many values of each kind it hid in an AI request. */
+    @PostMapping("ai/hidden")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void recordHidden(@RequestBody HiddenValues values) {
+        values.hidden().keySet().forEach(kind ->
+                audit.record(values.run(), Audit.Kind.HIDDEN, kind + " in an AI request", true));
     }
 }

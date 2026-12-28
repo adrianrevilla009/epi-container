@@ -56,10 +56,19 @@ public abstract class AgentRunner implements Runner {
 
     @Override
     public void download(String containerId, List<String> paths, long maxBytes, Path target) {
+        collect(containerId, paths, false, maxBytes, target);
+    }
+
+    @Override
+    public void saveWorkspace(String containerId, long maxBytes, Path target) {
+        collect(containerId, List.of("."), true, maxBytes, target);
+    }
+
+    private void collect(String containerId, List<String> paths, boolean links, long maxBytes, Path target) {
         // Compression can add a little, so allow some more than the files themselves.
         long limit = maxBytes + (maxBytes >> 4) + (1 << 20);
         try (OutputStream file = new LimitedOutputStream(Files.newOutputStream(target), limit)) {
-            call(containerId, post("/v1/collect", Map.of("paths", paths, "max_bytes", maxBytes)), file, TRANSFER_TIMEOUT);
+            call(containerId, post("/v1/collect", Map.of("paths", paths, "links", links, "max_bytes", maxBytes)), file, TRANSFER_TIMEOUT);
         } catch (IOException e) {
             throw new RunnerException("Could not store the results", e);
         }

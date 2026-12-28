@@ -10,9 +10,10 @@ import java.util.Map;
  *
  * @param title what the log shows
  * @param timeout null for as long as the run may take
+ * @param waitFor what a person must do first; such a task has no command. Otherwise null
  * @param ai whether the output is Claude Code's event stream
  */
-record Task(String title, List<String> command, Duration timeout, boolean ai) {
+record Task(String title, List<String> command, Duration timeout, String waitFor, boolean ai) {
 
     /**
      * Gives Claude Code the spec and the inputs. It may do anything without asking, because
@@ -25,16 +26,19 @@ record Task(String title, List<String> command, Duration timeout, boolean ai) {
             """;
 
     static Task shell(String title, String script, Duration timeout) {
-        return new Task(title, List.of("/bin/sh", "-c", script), timeout, false);
+        return new Task(title, List.of("/bin/sh", "-c", script), timeout, null, false);
     }
 
     static Task of(EpiConfig.Step step, Map<String, String> inputs) {
+        if (step.waitFor() != null) {
+            return new Task(step.waitFor(), List.of(), null, step.waitFor(), false);
+        }
         if (step.agentSpec() == null) {
             return shell(step.run(), step.run(), step.timeout());
         }
         var text = new StringBuilder(inputs.isEmpty() ? "" : "\n\nInputs:\n");
         inputs.forEach((name, value) -> text.append("- ").append(name).append(": ").append(value).append('\n'));
         return new Task("AI works on " + step.agentSpec(),
-                List.of("/bin/sh", "-c", AI_SCRIPT, "epi", step.agentSpec(), text.toString()), step.timeout(), true);
+                List.of("/bin/sh", "-c", AI_SCRIPT, "epi", step.agentSpec(), text.toString()), step.timeout(), null, true);
     }
 }

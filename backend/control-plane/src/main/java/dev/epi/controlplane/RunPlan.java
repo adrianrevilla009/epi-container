@@ -60,7 +60,6 @@ record RunPlan(
             throw new BadRequestException("There is no workflow '" + workflowName + "'. This project has: "
                     + String.join(", ", config.workflows().keySet().stream().sorted().toList()));
         }
-        checkSupported(config);
         checkLimits(config.resources(), limits);
         String branch = workflow.keep().branch();
         if (branch != null && !BRANCH.matcher(branch).matches()) {
@@ -69,7 +68,7 @@ record RunPlan(
 
         Duration hookTimeout = limits.maxHookDuration();
         List<Task> setup = new ArrayList<>();
-        container.setup().forEach(part -> setup.add(new Task(part.name(), part.command(), hookTimeout, false)));
+        container.setup().forEach(part -> setup.add(new Task(part.name(), part.command(), hookTimeout, null, false)));
         if (config.hooks().afterStart() != null) {
             setup.add(Task.shell("after_start", config.hooks().afterStart(), hookTimeout));
         }
@@ -95,13 +94,6 @@ record RunPlan(
     /** The name for this run's branch, or null if it keeps none. */
     String branchFor(UUID run, String workflow) {
         return branch == null ? null : branch.replace("*", workflow + "-" + run.toString().substring(0, 8));
-    }
-
-    /** Valid settings that this version can't carry out are refused, so that nothing is skipped silently. */
-    private static void checkSupported(EpiConfig config) {
-        if (config.resources().idlePause() != null) {
-            throw new BadRequestException("Not supported yet: 'resources.idle_pause'");
-        }
     }
 
     private static void checkLimits(EpiConfig.Resources wanted, EpiProperties.Limits limits) {

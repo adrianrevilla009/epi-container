@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.StreamReadFeature;
 import tools.jackson.databind.JsonNode;
@@ -68,8 +69,8 @@ public final class EpiConfigParser {
             int number = 0;
             for (JsonNode step : workflow.path("steps")) {
                 String where = "/workflows/" + name + "/steps/" + number++ + ": ";
-                if (step.has("run") == step.has("agent")) {
-                    problems.add(where + "a step needs exactly one of 'run' and 'agent'");
+                if (Stream.of("run", "agent", "wait").filter(step::has).count() != 1) {
+                    problems.add(where + "a step needs exactly one of 'run', 'agent' and 'wait'");
                 }
                 if (step.has("agent")) {
                     if (!root.path("requests").path("ai").asBoolean(false)) {
@@ -106,8 +107,7 @@ public final class EpiConfigParser {
                 new EpiConfig.Resources(
                         resources.path("cpu").asDouble(DEFAULT_CPU),
                         resources.has("memory") ? bytes(text(resources, "memory")) : DEFAULT_MEMORY,
-                        resources.has("max_duration") ? duration(resources, "max_duration") : DEFAULT_MAX_DURATION,
-                        duration(resources, "idle_pause")),
+                        resources.has("max_duration") ? duration(resources, "max_duration") : DEFAULT_MAX_DURATION),
                 new EpiConfig.Hooks(text(hooks, "after_start"), text(hooks, "before_collect")),
                 Map.copyOf(workflows),
                 new EpiConfig.Requests(
@@ -118,7 +118,8 @@ public final class EpiConfigParser {
     private static EpiConfig.Workflow workflow(JsonNode node) {
         List<EpiConfig.Step> steps = new ArrayList<>();
         for (JsonNode step : node.path("steps")) {
-            steps.add(new EpiConfig.Step(text(step, "run"), text(step.path("agent"), "spec"), duration(step, "timeout")));
+            steps.add(new EpiConfig.Step(text(step, "run"), text(step.path("agent"), "spec"), text(step, "wait"),
+                    duration(step, "timeout")));
         }
         JsonNode keep = node.path("keep");
         return new EpiConfig.Workflow(

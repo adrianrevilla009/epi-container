@@ -7,16 +7,24 @@ import org.springframework.util.unit.DataSize;
 
 @ConfigurationProperties("epi")
 public record EpiProperties(
-        Path tokenFile, Path secretsFile, Duration cleanupInterval, Limits limits, Gateway gateway) {
+        Path tokenFile, Path secretsFile, Path savedDirectory, Duration cleanupInterval, Limits limits, Gateway gateway) {
 
 
-    /** What any project may use at most, whatever its wrapper asks for. */
+    /**
+     * What any project may use at most, whatever its wrapper asks for.
+     *
+     * @param keepPaused how long a container may be paused in total before its run is saved instead
+     * @param keepSaved how long a saved run waits for a person before it ends
+     */
     public record Limits(
             int maxRunning,
             double maxCpu,
             DataSize maxMemory,
             Duration maxDuration,
             Duration maxHookDuration,
+            Duration keepPaused,
+            Duration keepSaved,
+            DataSize maxSavedSize,
             DataSize maxResultSize,
             DataSize maxLogSize) {}
 

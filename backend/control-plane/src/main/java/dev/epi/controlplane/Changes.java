@@ -32,19 +32,29 @@ final class Changes {
     private final Runner runner;
     private final String container;
     private final long limit;
-    private final String start;
+    private final String startCommit;
 
-    /** Call this before anything in the container can change the project. */
-    Changes(Runner runner, String container, long limit) {
+    /** @param startCommit what an earlier {@link #start} gave, in this workspace */
+    Changes(Runner runner, String container, long limit, String startCommit) {
         this.runner = runner;
         this.container = container;
         this.limit = limit;
-        this.start = new String(run(REMEMBER), StandardCharsets.UTF_8).strip();
+        this.startCommit = startCommit;
+    }
+
+    /** Call this before anything in the container can change the project. */
+    static Changes start(Runner runner, String container, long limit) {
+        byte[] commit = new Changes(runner, container, limit, null).run(REMEMBER);
+        return new Changes(runner, container, limit, new String(commit, StandardCharsets.UTF_8).strip());
+    }
+
+    String startCommit() {
+        return startCommit;
     }
 
     /** @return the patch, empty if nothing changed */
     byte[] patch() {
-        return run(COMPARE, start);
+        return run(COMPARE, startCommit);
     }
 
     private byte[] run(String script, String... arguments) {

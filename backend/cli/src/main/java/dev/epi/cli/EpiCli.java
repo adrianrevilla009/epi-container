@@ -21,10 +21,12 @@ import tools.jackson.databind.JsonNode;
 @Command(name = "epi", description = "Runs project workflows in containers that are destroyed afterwards.",
         mixinStandardHelpOptions = true, version = "epi 0.1",
         subcommands = {EpiCli.Run.class, EpiCli.ListRuns.class, EpiCli.Logs.class, EpiCli.Results.class,
-            EpiCli.Destroy.class, EpiCli.Validate.class, EpiCli.Approve.class, EpiCli.Audit.class})
+            EpiCli.Pause.class, EpiCli.Resume.class, EpiCli.Destroy.class, EpiCli.Validate.class, EpiCli.Approve.class, EpiCli.Audit.class})
 public final class EpiCli {
 
     private static final int FAILED = 1;
+    /** The run waits for a person. 2 is picocli's code for wrong arguments. */
+    private static final int WAITING = 3;
 
     public static void main(String[] args) {
         System.exit(commandLine().execute(args));
@@ -95,15 +97,7 @@ public final class EpiCli {
                 return 0;
             }
             System.err.println("Run " + id);
-            // Ctrl-C stops the run too. If this process is killed, the run ends by itself in the backend.
-            var cancel = new Thread(() -> backend.cancelQuietly(id));
-            Runtime.getRuntime().addShutdownHook(cancel);
-            JsonNode over = follow(backend, id);
-            Runtime.getRuntime().removeShutdownHook(cancel);
-
-            saveResults(backend, id, out == null ? Path.of("epi-results", id.toString()) : out);
-            createBranch(backend, over, project);
-            return report(over);
+            return attend(backend, id, new LogPrinter(backend, id), out, project);
         }
     }
 
@@ -135,7 +129,7 @@ public final class EpiCli {
         public Integer call() throws Exception {
             Backend backend = Backend.connect();
             if (follow) {
-                return report(follow(backend, id));
+                return report(follow(backend, id, new LogPrinter(backend, id)));
             }
             new LogPrinter(backend, id).printNew();
             return 0;
@@ -168,6 +162,54 @@ public final class EpiCli {
             }
             createBranch(backend, run, project);
             return 0;
+        }
+    }
+
+    @Command(name = "pause", description = "Pause a run after the step that it is working on.",
+            mixinStandardHelpOptions = true)
+    static final class Pause implements Callable<Integer> {
+
+        @Parameters(description = "The run's id.")
+        UUID id;
+
+        @Override
+        public Integer call() throws Exception {
+            Backend.connect().pause(id);
+            System.err.println("The run pauses after its current step. Continue it with: epi resume " + id);
+            return 0;
+        }
+    }
+
+    @Command(name = "resume", description = "Continue a paused run.", mixinStandardHelpOptions = true)
+    static final class Resume implements Callable<Integer> {
+
+        @Parameters(description = "The run's id.")
+        UUID id;
+
+        @Option(names = "--out", description = "Folder for the kept files. Default: epi-results/<run id>")
+        Path out;
+
+        @Option(names = "--project", defaultValue = ".", description = "The project's folder, for the branch.")
+        Path project;
+
+        @Option(names = "--detach", description = "Return at once and let the run continue.")
+        boolean detach;
+
+        @Override
+        public Integer call() throws Exception {
+            Backend backend = Backend.connect();
+            var log = new LogPrinter(backend, id);
+            log.skipOld();
+            JsonNode before = backend.get(id);
+            backend.resume(id);
+            if (detach) {
+                return 0;
+            }
+            // Until the run has moved on, it still looks paused.
+            while (isWaiting(backend.get(id)) && !log.printNew()) {
+                Thread.sleep(200);
+            }
+            return attend(backend, id, log, out, project);
         }
     }
 
@@ -267,13 +309,28 @@ public final class EpiCli {
         return new EpiConfigParser().parse(Files.readString(project.resolve(EpiConfigParser.FILE)));
     }
 
-    private static JsonNode follow(Backend backend, UUID id) throws IOException, InterruptedException {
-        var log = new LogPrinter(backend, id);
+    /** Shows a run until it is over or waits for a person, and saves what it kept. */
+    private static int attend(Backend backend, UUID id, LogPrinter log, Path out, Path project)
+            throws IOException, InterruptedException {
+        // Ctrl-C stops the run too. If this process is killed, the run ends by itself in the backend.
+        var cancel = new Thread(() -> backend.cancelQuietly(id));
+        Runtime.getRuntime().addShutdownHook(cancel);
+        JsonNode run = follow(backend, id, log);
+        Runtime.getRuntime().removeShutdownHook(cancel);
+        if (isOver(run)) {
+            saveResults(backend, id, out == null ? Path.of("epi-results", id.toString()) : out);
+            createBranch(backend, run, project);
+        }
+        return report(run);
+    }
+
+    /** @return the run, over or waiting for a person */
+    private static JsonNode follow(Backend backend, UUID id, LogPrinter log) throws IOException, InterruptedException {
         while (true) {
             // The state first: once it is final, the log that follows is complete.
             JsonNode run = backend.get(id);
             log.printNew();
-            if (isOver(run)) {
+            if (isOver(run) || isWaiting(run)) {
                 return run;
             }
             Thread.sleep(300);
@@ -314,6 +371,11 @@ public final class EpiCli {
 
     private static int report(JsonNode run) {
         PrintStream err = System.err;
+        if (isWaiting(run)) {
+            err.println("The run is paused: " + LogPrinter.withoutControlCharacters(text(run, "waitingFor")));
+            err.println("Continue it with: epi resume " + text(run, "id"));
+            return WAITING;
+        }
         if (text(run, "outcome").equals("SUCCEEDED")) {
             err.println("Succeeded. The container is destroyed.");
             return 0;
@@ -324,6 +386,10 @@ public final class EpiCli {
 
     private static boolean isOver(JsonNode run) {
         return text(run, "state").equals("DESTROYED");
+    }
+
+    private static boolean isWaiting(JsonNode run) {
+        return text(run, "state").equals("PAUSED") || text(run, "state").equals("SAVED");
     }
 
     private static String text(JsonNode node, String field) {
