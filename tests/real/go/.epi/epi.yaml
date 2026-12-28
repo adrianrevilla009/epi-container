@@ -1,0 +1,11 @@
+version: 1
+resources: { cpu: 2, memory: 2gb, max_duration: 10m }
+requests:
+  network: [proxy.golang.org, sum.golang.org]
+workflows:
+  test:
+    steps:
+      - run: go mod download
+      - run: mkdir report && go test -json ./... > report/tests.json
+    keep:
+      files: [report/]

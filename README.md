@@ -99,19 +99,28 @@ Programs must follow the usual `HTTPS_PROXY` variable; Java, Maven and Node.js a
 
 ## Containers on AWS
 
-`--on aws` starts each container as an [AWS Lambda MicroVM](https://docs.aws.amazon.com/lambda/latest/dg/lambda-microvms.html), a small virtual machine of its own. Use an AWS account that has nothing else in it. With the AWS CLI signed in to it as an administrator:
+`--on aws` starts each container as an [AWS Lambda MicroVM](https://docs.aws.amazon.com/lambda/latest/dg/microvms-launching.html), a small virtual machine of its own. Use an AWS account that has nothing else in it. With the AWS CLI signed in to it as an administrator:
 
 ```sh
 bin/epi-aws create 20 you@example.com   # dollars per month, and where AWS sends its budget alerts
-bin/epi-server                          # "bin/epi-aws remove" removes everything again
+bin/epi-server
 bin/epi run examples/hello greet --on aws
 ```
 
-- **What it creates** is in [network.yaml](infra/aws/network.yaml): a network without internet or DNS, roles, a bucket, a budget alert, and a user whose key can only run Epi's containers. The key goes into `~/.epi/aws`.
-- **No requests yet.** The gateway runs only on your computer, so projects with `requests` don't work on AWS.
-- **Your computer must stay on**, because the backend runs there.
-- **Spending.** No run starts once this month's estimate reaches the limit. Runs that already started go on. The estimate leaves out stored images and paused containers, and images are kept until you remove everything, so watch the budget alerts too.
-- **Images** are built for ARM. For a project that needs x86, add `EPI_AWS_ARCHITECTURE=X86_64` to `~/.epi/aws`.
+Epi itself still runs on your computer then. It must stay on, and projects with `requests` don't work on AWS, because the gateway isn't there. To put the backend, its database and the gateway on AWS too:
+
+```sh
+bin/epi-aws deploy                      # prints where to enter your secrets, in AWS Secrets Manager
+bin/epi-aws restart                     # after each change of the secrets
+bin/epi-aws connect                     # opens a tunnel, and prints how to use the CLI and the app through it
+```
+
+Runs then go on while your computer is off. `connect` needs [AWS's plugin for tunnels](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html). `bin/epi-aws undeploy` removes this part with its database, and `bin/epi-aws remove` removes everything.
+
+- **What it creates** is in [network.yaml](infra/aws/network.yaml) and [backend.yaml](infra/aws/backend.yaml). The containers' network has no internet and no DNS, and leads only to the gateway. Nothing accepts connections from the internet. The key in `~/.epi/aws` can only run Epi's containers.
+- **Fixed costs.** `deploy` costs about $50 to $60 a month, even when nothing runs. Without it, almost all of the cost is the containers' time.
+- **Spending.** No run starts once this month's estimate for containers and AI reaches the limit that you gave to `create`. Runs that already started go on. The estimate leaves out the fixed costs, stored images and paused containers. AWS's budget alerts use the same number but count everything, so with `deploy`, choose one that has room for the fixed costs.
+- **Images** are built for ARM, and are kept until you remove everything. For a project that needs x86, add `EPI_AWS_ARCHITECTURE=X86_64` to `~/.epi/aws`, and `deploy` again if you use it.
 
 ## What to expect
 
@@ -136,5 +145,7 @@ bin/epi run examples/hello greet --on aws
 | `infra/aws/` | What `bin/epi-aws` creates |
 | `tests/hostile/` | A project that tries to get out, run on every change |
 | `tests/ai/` | A project that Claude Code works on, with a stand-in for the AI |
+| `tests/real/` | The project files for two projects made by others, in Python and Go |
+| `tests/aws/` | A stand-in for AWS, and what runs `backend.yaml` in Docker with it |
 
-Run the tests with `go test ./...` in `agent/`, `mvn verify` in `backend/`, and then `tests/end-to-end.sh`. `AwsAccountTest` runs only if the variables from `~/.epi/aws` are set, and costs a little money.
+Run the tests with `go test ./...` in `agent/`, `mvn verify` in `backend/`, and then `tests/end-to-end.sh` and `tests/end-to-end.sh aws`. The second needs Python with PyYAML. `AwsAccountTest` runs only if the variables from `~/.epi/aws` are set, and costs a little money.

@@ -19,7 +19,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.SecureRandom;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -43,25 +42,28 @@ public final class Obfuscator {
 
     private final String provider;
     private final URI report;
-    private final Path secrets;
+    private final Path secretsFile;
+    private final String secretsVariable;
     private final byte[] key = new byte[32];
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(20)).build();
 
     /**
      * @param report where to tell the backend what was hidden, or null
-     * @param secrets the secrets file, as {@code NAME=value} lines; need not exist
+     * @param secretsFile {@code NAME=value} lines; need not exist
+     * @param secretsVariable the same lines, instead of a file; or null
      */
-    Obfuscator(String provider, URI report, Path secrets) {
+    Obfuscator(String provider, URI report, Path secretsFile, String secretsVariable) {
         this.provider = provider;
         this.report = report;
-        this.secrets = secrets;
+        this.secretsFile = secretsFile;
+        this.secretsVariable = secretsVariable;
         new SecureRandom().nextBytes(key);
     }
 
     public static void main(String[] args) throws IOException {
         var obfuscator = new Obfuscator(System.getenv("EPI_AI_URL"), URI.create(System.getenv("EPI_REPORT_URL")),
-                Path.of(System.getenv("EPI_SECRETS_FILE")));
-        obfuscator.start(new InetSocketAddress(7800));
+                Path.of(System.getenv().getOrDefault("EPI_SECRETS_FILE", "/none")), System.getenv("EPI_SECRETS"));
+        obfuscator.start(new InetSocketAddress(System.getenv().getOrDefault("EPI_LISTEN_ADDRESS", "0.0.0.0"), 7800));
     }
 
     HttpServer start(InetSocketAddress address) throws IOException {
@@ -172,15 +174,12 @@ public final class Obfuscator {
 
     /** Read for each request, so that a changed file counts at once. */
     private List<String> knownSecrets() throws IOException {
-        List<String> values = new ArrayList<>();
-        if (Files.exists(secrets)) {
-            for (String line : Files.readAllLines(secrets)) {
-                if (!line.startsWith("#") && line.contains("=")) {
-                    values.add(line.substring(line.indexOf('=') + 1).strip());
-                }
-            }
-        }
-        return values;
+        List<String> lines = secretsVariable != null ? secretsVariable.lines().toList()
+                : Files.exists(secretsFile) ? Files.readAllLines(secretsFile) : List.of();
+        return lines.stream()
+                .filter(line -> !line.startsWith("#") && line.contains("="))
+                .map(line -> line.substring(line.indexOf('=') + 1).strip())
+                .toList();
     }
 
     /** Tells the backend's audit log how many values were hidden, but not which. */

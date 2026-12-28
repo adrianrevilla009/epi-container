@@ -19,7 +19,8 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
  * Lets only callers with the token in, except on {@link InternalPort}. The backend creates it on its first start,
- * in a file that only the current user can read, and the CLI reads it from there. Browsers get {@link Sessions}.
+ * in a file that only the current user can read, and the CLI reads it from there. On AWS it comes from Secrets
+ * Manager, in the variable {@code EPI_TOKEN}. Browsers get {@link Sessions}.
  */
 @Component
 class ApiToken extends OncePerRequestFilter {
@@ -36,7 +37,8 @@ class ApiToken extends OncePerRequestFilter {
     ApiToken(EpiProperties properties, InternalPort internalPort, Sessions sessions) throws IOException {
         this.internalPort = internalPort;
         this.sessions = sessions;
-        expected = (SCHEME + readOrCreate(properties.tokenFile())).getBytes(StandardCharsets.UTF_8);
+        String given = System.getenv("EPI_TOKEN");
+        expected = (SCHEME + (given == null ? readOrCreate(properties.tokenFile()) : given)).getBytes(StandardCharsets.UTF_8);
     }
 
     private static String readOrCreate(Path file) throws IOException {

@@ -1,0 +1,335 @@
+# Epi's backend, database and gateway on AWS, so that runs work while your computer is off.
+# "bin/epi-aws deploy" uses this, after network.yaml.
+#
+# Nothing here accepts connections from the internet. "bin/epi-aws connect" opens a tunnel to the
+# backend with your AWS login. Containers reach two ports of the gateway and nothing else.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Epi - the backend, its database and the gateway
+
+Parameters:
+  Version: { Type: String, Description: "The images to run, by the end of their tags" }
+  Processor: { Type: String, AllowedValues: [ARM64, X86_64], Description: What these images are built for }
+  RunArchitecture: { Type: String, AllowedValues: [ARM_64, X86_64], Default: ARM_64 }
+  MonthlySpend: { Type: Number }
+  # The outputs of network.yaml
+  Bucket: { Type: String }
+  BuildRole: { Type: String }
+  ClosedConnector: { Type: String }
+  Access: { Type: String }
+  RunsNetwork: { Type: "AWS::EC2::VPC::Id" }
+  RunsRoutes: { Type: String }
+  RunsSubnets: { Type: "List<AWS::EC2::Subnet::Id>" }
+  Programs: { Type: String }
+
+Resources:
+  # --- the network of the backend and the gateway
+  Network:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.78.0.0/20
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags: [{ Key: Name, Value: epi-backend }]
+  Internet:
+    Type: AWS::EC2::InternetGateway
+  InternetAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties: { VpcId: !Ref Network, InternetGatewayId: !Ref Internet }
+  SubnetA:
+    Type: AWS::EC2::Subnet
+    Properties: { VpcId: !Ref Network, CidrBlock: 10.78.0.0/24, AvailabilityZone: !Select [0, !GetAZs ""] }
+  SubnetB:
+    Type: AWS::EC2::Subnet
+    Properties: { VpcId: !Ref Network, CidrBlock: 10.78.1.0/24, AvailabilityZone: !Select [1, !GetAZs ""] }
+  Routes:
+    Type: AWS::EC2::RouteTable
+    Properties: { VpcId: !Ref Network }
+  RoutesA:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: { SubnetId: !Ref SubnetA, RouteTableId: !Ref Routes }
+  RoutesB:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: { SubnetId: !Ref SubnetB, RouteTableId: !Ref Routes }
+  ToInternet:
+    Type: AWS::EC2::Route
+    DependsOn: InternetAttachment
+    Properties: { RouteTableId: !Ref Routes, DestinationCidrBlock: 0.0.0.0/0, GatewayId: !Ref Internet }
+
+  # --- the way from containers to the gateway. DNS of this network can't be used over it
+  Peering:
+    Type: AWS::EC2::VPCPeeringConnection
+    Properties: { VpcId: !Ref Network, PeerVpcId: !Ref RunsNetwork }
+  ToRuns:
+    Type: AWS::EC2::Route
+    Properties: { RouteTableId: !Ref Routes, DestinationCidrBlock: 10.77.0.0/20, VpcPeeringConnectionId: !Ref Peering }
+  FromRuns:
+    Type: AWS::EC2::Route
+    Properties: { RouteTableId: !Ref RunsRoutes, DestinationCidrBlock: 10.78.0.0/20, VpcPeeringConnectionId: !Ref Peering }
+  GatewayOnly:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Epi containers that may use the gateway
+      VpcId: !Ref RunsNetwork
+      SecurityGroupEgress:
+        - { IpProtocol: tcp, FromPort: 8080, ToPort: 8081, CidrIp: 10.78.0.0/20, Description: The proxy and the AI route }
+  ConnectorRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+            Condition: { StringEquals: { aws:SourceAccount: !Ref AWS::AccountId } }
+      Policies:
+        - PolicyName: connect-containers
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ec2:CreateNetworkInterface
+                Resource:
+                  - !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:network-interface/*
+                  - !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:subnet/*
+                  - !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:security-group/${GatewayOnly}
+              - Effect: Allow
+                Action: ec2:CreateTags
+                Resource: !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:network-interface/*
+                Condition:
+                  StringEquals: { ec2:ManagedResourceOperator: network-connectors.lambda.amazonaws.com }
+  GatewayConnector:
+    Type: AWS::Lambda::NetworkConnector
+    Properties:
+      Name: epi-gateway
+      OperatorRole: !GetAtt ConnectorRole.Arn
+      Configuration:
+        VpcEgressConfiguration:
+          SubnetIds: !Ref RunsSubnets
+          SecurityGroupIds: [!Ref GatewayOnly]
+          NetworkProtocol: IPv4
+          AssociatedComputeResourceTypes: [MicroVm]
+
+  # --- who may connect to whom
+  BackendGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Epi backend and gateway
+      VpcId: !Ref Network
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 8080, ToPort: 8081, CidrIp: 10.77.0.0/20, Description: Containers to the gateway }
+      SecurityGroupEgress:
+        - { IpProtocol: "-1", CidrIp: 0.0.0.0/0, Description: Approved hosts and AWS }
+  StorageGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Epi database and saved runs
+      VpcId: !Ref Network
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 5432, ToPort: 5432, SourceSecurityGroupId: !Ref BackendGroup, Description: Postgres }
+        - { IpProtocol: tcp, FromPort: 2049, ToPort: 2049, SourceSecurityGroupId: !Ref BackendGroup, Description: Saved runs }
+      SecurityGroupEgress:
+        - { IpProtocol: "-1", CidrIp: 127.0.0.1/32, Description: Nothing }
+
+  # --- secrets. You enter yours in the AWS console; "bin/epi-aws deploy" says where
+  Secrets:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: Secrets that Epi may use, one NAME=value on each line. Restart Epi after a change.
+      SecretString: "# One NAME=value on each line, such as ANTHROPIC_API_KEY=... or GIT_TOKEN_GITHUB_COM=..."
+  Token:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: Lets the epi command use this backend
+      GenerateSecretString: { PasswordLength: 64, ExcludePunctuation: true }
+  DatabasePassword:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: Epi's database
+      GenerateSecretString: { PasswordLength: 40, ExcludePunctuation: true }
+
+  # --- what is kept
+  DatabaseSubnets:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupDescription: Epi
+      SubnetIds: [!Ref SubnetA, !Ref SubnetB]
+  Database:
+    Type: AWS::RDS::DBInstance
+    DeletionPolicy: Delete # "bin/epi-aws remove" promises that nothing stays
+    UpdateReplacePolicy: Snapshot
+    Properties:
+      Engine: postgres
+      EngineVersion: "17"
+      DBInstanceClass: db.t4g.micro
+      AllocatedStorage: "20"
+      StorageType: gp3
+      StorageEncrypted: true
+      BackupRetentionPeriod: 7
+      PubliclyAccessible: false
+      DBName: epi
+      MasterUsername: epi
+      MasterUserPassword: !Sub "{{resolve:secretsmanager:${DatabasePassword}}}"
+      DBSubnetGroupName: !Ref DatabaseSubnets
+      VPCSecurityGroups: [!Ref StorageGroup]
+  SavedRuns:
+    Type: AWS::EFS::FileSystem
+    Properties: { Encrypted: true }
+  SavedRunsA:
+    Type: AWS::EFS::MountTarget
+    Properties: { FileSystemId: !Ref SavedRuns, SubnetId: !Ref SubnetA, SecurityGroups: [!Ref StorageGroup] }
+  SavedRunsB:
+    Type: AWS::EFS::MountTarget
+    Properties: { FileSystemId: !Ref SavedRuns, SubnetId: !Ref SubnetB, SecurityGroups: [!Ref StorageGroup] }
+
+  # --- the programs. They share one address, and talk to each other on 127.0.0.1
+  Log:
+    Type: AWS::Logs::LogGroup
+    Properties: { RetentionInDays: 30 }
+  StartRole: # AWS uses it to start the programs. They can't use it themselves
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{ Effect: Allow, Principal: { Service: ecs-tasks.amazonaws.com }, Action: "sts:AssumeRole" }]
+      ManagedPolicyArns: [!Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"]
+      Policies:
+        - PolicyName: read-secrets
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: [!Ref Secrets, !Ref Token, !Ref DatabasePassword]
+  BackendRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{ Effect: Allow, Principal: { Service: ecs-tasks.amazonaws.com }, Action: "sts:AssumeRole" }]
+      ManagedPolicyArns: [!Ref Access]
+      Policies:
+        - PolicyName: tunnel # for "bin/epi-aws connect"
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - ssmmessages:CreateControlChannel
+                  - ssmmessages:CreateDataChannel
+                  - ssmmessages:OpenControlChannel
+                  - ssmmessages:OpenDataChannel
+                Resource: "*"
+  Cluster:
+    Type: AWS::ECS::Cluster
+  Task:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: epi
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      Cpu: "1024"
+      Memory: "3072"
+      RuntimePlatform: { CpuArchitecture: !Ref Processor, OperatingSystemFamily: LINUX }
+      ExecutionRoleArn: !GetAtt StartRole.Arn
+      TaskRoleArn: !GetAtt BackendRole.Arn
+      Volumes:
+        - Name: proxy-ca
+        - Name: saved
+          EFSVolumeConfiguration: { FilesystemId: !Ref SavedRuns, TransitEncryption: ENABLED }
+      ContainerDefinitions:
+        - Name: backend
+          Image: !Sub ${Programs}:backend-${Version}
+          StopTimeout: 60 # to destroy running containers
+          LinuxParameters: { InitProcessEnabled: true }
+          Environment:
+            - { Name: EPI_DOCKER, Value: "false" }
+            - { Name: EPI_DB_URL, Value: !Sub "jdbc:postgresql://${Database.Endpoint.Address}:5432/epi?sslmode=require" }
+            - { Name: EPI_DB_USER, Value: epi }
+            - { Name: EPI_SAVED_DIRECTORY, Value: /saved }
+            - { Name: EPI_GATEWAY, Value: "true" }
+            # Without a host, it is the address of this task.
+            - { Name: EPI_PROXY_ADDRESS, Value: ":8080" }
+            - { Name: EPI_AI_ADDRESS, Value: ":8081" }
+            - { Name: EPI_MONTHLY_SPEND, Value: !Ref MonthlySpend }
+            - { Name: EPI_AWS_REGION, Value: !Ref AWS::Region }
+            - { Name: EPI_AWS_BUCKET, Value: !Ref Bucket }
+            - { Name: EPI_AWS_BUILDROLE, Value: !Ref BuildRole }
+            - { Name: EPI_AWS_CLOSEDCONNECTOR, Value: !Ref ClosedConnector }
+            - { Name: EPI_AWS_GATEWAYCONNECTOR, Value: !Ref GatewayConnector }
+            - { Name: EPI_AWS_ARCHITECTURE, Value: !Ref RunArchitecture }
+          Secrets:
+            - { Name: EPI_DB_PASSWORD, ValueFrom: !Ref DatabasePassword }
+            - { Name: EPI_TOKEN, ValueFrom: !Ref Token }
+            - { Name: EPI_SECRETS, ValueFrom: !Ref Secrets }
+          MountPoints:
+            - { SourceVolume: proxy-ca, ContainerPath: /proxy-ca, ReadOnly: true }
+            - { SourceVolume: saved, ContainerPath: /saved }
+          HealthCheck: { Command: [CMD, nc, -z, 127.0.0.1, "7600"], Interval: 10, Retries: 10, StartPeriod: 120 }
+          DependsOn:
+            - { ContainerName: proxy, Condition: HEALTHY }
+            - { ContainerName: ai, Condition: HEALTHY }
+            - { ContainerName: obfuscator, Condition: HEALTHY }
+          LogConfiguration:
+            LogDriver: awslogs
+            Options: { awslogs-group: !Ref Log, awslogs-region: !Ref AWS::Region, awslogs-stream-prefix: epi }
+        - Name: proxy
+          Image: !Sub ${Programs}:proxy-${Version}
+          Environment:
+            - { Name: EPI_BACKEND, Value: "http://127.0.0.1:7700" }
+          MountPoints:
+            - { SourceVolume: proxy-ca, ContainerPath: /home/mitmproxy/.mitmproxy }
+          HealthCheck:
+            Command: [CMD, python, -c, "import socket; socket.create_connection(('127.0.0.1', 8080), 1)"]
+            Interval: 10
+            Retries: 10
+          LogConfiguration:
+            LogDriver: awslogs
+            Options: { awslogs-group: !Ref Log, awslogs-region: !Ref AWS::Region, awslogs-stream-prefix: epi }
+        - Name: ai
+          Image: !Sub ${Programs}:ai-${Version}
+          Environment:
+            - { Name: TRAEFIK_ENTRYPOINTS_AI_ADDRESS, Value: ":8081" }
+            - { Name: EPI_BACKEND, Value: "http://127.0.0.1:7700" }
+            - { Name: EPI_OBFUSCATOR, Value: "http://127.0.0.1:7800" }
+          HealthCheck: { Command: [CMD, traefik, healthcheck, --ping, "--entrypoints.ping.address=127.0.0.1:8082", --ping.entrypoint=ping], Interval: 10, Retries: 10 }
+          LogConfiguration:
+            LogDriver: awslogs
+            Options: { awslogs-group: !Ref Log, awslogs-region: !Ref AWS::Region, awslogs-stream-prefix: epi }
+        - Name: obfuscator
+          Image: !Sub ${Programs}:obfuscator-${Version}
+          Environment:
+            - { Name: EPI_LISTEN_ADDRESS, Value: 127.0.0.1 }
+            - { Name: EPI_AI_URL, Value: "https://api.anthropic.com" }
+            - { Name: EPI_REPORT_URL, Value: "http://127.0.0.1:7700/internal/ai/hidden" }
+          Secrets:
+            - { Name: EPI_SECRETS, ValueFrom: !Ref Secrets }
+          HealthCheck: { Command: [CMD, nc, -z, 127.0.0.1, "7800"], Interval: 10, Retries: 10, StartPeriod: 60 }
+          LogConfiguration:
+            LogDriver: awslogs
+            Options: { awslogs-group: !Ref Log, awslogs-region: !Ref AWS::Region, awslogs-stream-prefix: epi }
+  Service:
+    Type: AWS::ECS::Service
+    DependsOn: [ToInternet, SavedRunsA, SavedRunsB]
+    Properties:
+      Cluster: !Ref Cluster
+      TaskDefinition: !Ref Task
+      LaunchType: FARGATE
+      DesiredCount: 1
+      EnableExecuteCommand: true # the tunnel needs it
+      DeploymentConfiguration:
+        # Never two at a time, because each would clean up the other's runs.
+        MinimumHealthyPercent: 0
+        MaximumPercent: 100
+        DeploymentCircuitBreaker: { Enable: true, Rollback: true }
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          AssignPublicIp: ENABLED # to go out without a paid NAT gateway. Nothing gets in, see BackendGroup
+          Subnets: [!Ref SubnetA, !Ref SubnetB]
+          SecurityGroups: [!Ref BackendGroup]
+
+Outputs:
+  Cluster: { Value: !Ref Cluster }
+  Service: { Value: !GetAtt Service.Name }
+  Token: { Value: !Ref Token }
+  Secrets: { Value: !Ref Secrets }

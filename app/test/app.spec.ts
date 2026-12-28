@@ -39,7 +39,7 @@ test("a whole run, from login to its branch", async ({ page }) => {
   await expect(page.getByText(/^Pushed as/)).toBeVisible();
 
   await page.getByRole("link", { name: "Costs" }).click();
-  await expect(page.getByRole("row", { name: /^demo local 1 / })).toBeVisible();
+  await expect(page.getByRole("row", { name: new RegExp(`^demo ${process.env.EPI_RUNNER ?? "local"} 1 `) })).toBeVisible();
 
   await page.getByRole("link", { name: "Approvals" }).click();
   const approval = page.locator(".card", { hasText: "https://git.test/demo" });
@@ -69,4 +69,18 @@ test("destroying a run", async ({ page }) => {
   await page.getByRole("button", { name: "Destroy" }).click();
   await page.getByRole("button", { name: "Destroy it and lose its work" }).click();
   await expect(page.locator(".facts")).toContainText("Cancelled");
+});
+
+test("a project that asks for something else needs approval again", async ({ page }) => {
+  await page.goto("/");
+  await page.getByLabel("Token").fill(process.env.EPI_TOKEN!);
+  await page.getByRole("button", { name: "Log in" }).click();
+  await page.getByRole("link", { name: "New run" }).click();
+  await page.getByLabel("Git address").fill("https://git.test/demo");
+  await page.getByLabel("Branch").fill("asks-more");
+  await page.getByRole("button", { name: "Load the project" }).click();
+  await page.getByLabel("Workflow").selectOption("long");
+  await page.getByRole("button", { name: "Start" }).click();
+  // The test before this one approved the main branch.
+  await expect(page.getByRole("listitem")).toHaveText(["reach second.test New", "reach service.test No longer"]);
 });

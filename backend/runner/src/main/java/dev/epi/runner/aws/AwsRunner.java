@@ -44,6 +44,7 @@ import software.amazon.awssdk.services.lambdamicrovms.model.GetMicrovmImageRespo
 import software.amazon.awssdk.services.lambdamicrovms.model.GetMicrovmResponse;
 import software.amazon.awssdk.services.lambdamicrovms.model.HookState;
 import software.amazon.awssdk.services.lambdamicrovms.model.Logging;
+import software.amazon.awssdk.services.lambdamicrovms.model.MicrovmImageState;
 import software.amazon.awssdk.services.lambdamicrovms.model.MicrovmItem;
 import software.amazon.awssdk.services.lambdamicrovms.model.MicrovmState;
 import software.amazon.awssdk.services.lambdamicrovms.model.PortSpecification;
@@ -174,7 +175,8 @@ public final class AwsRunner extends AgentRunner {
 
     private Optional<GetMicrovmImageResponse> findImage(String name) {
         try {
-            return Optional.of(attempt("find the image", () -> aws.getMicrovmImage(get -> get.imageIdentifier(name))));
+            return Optional.of(attempt("find the image", () -> aws.getMicrovmImage(get -> get.imageIdentifier(name))))
+                    .filter(image -> image.state() != MicrovmImageState.DELETED);
         } catch (NotFound e) {
             return Optional.empty();
         }
@@ -182,7 +184,11 @@ public final class AwsRunner extends AgentRunner {
 
     private void deleteImage(String name) {
         attempt("remove an image that failed", () -> aws.deleteMicrovmImage(delete -> delete.imageIdentifier(name)));
-        while (findImage(name).isPresent()) {
+        Instant deadline = Instant.now().plus(START_TIMEOUT);
+        for (var image = findImage(name); image.isPresent(); image = findImage(name)) {
+            if (image.get().state() == MicrovmImageState.DELETE_FAILED || Instant.now().isAfter(deadline)) {
+                throw new RunnerException("AWS can't remove the image " + name + ", which failed before");
+            }
             sleep(settings.pollInterval());
         }
     }
@@ -222,9 +228,12 @@ public final class AwsRunner extends AgentRunner {
         int seconds = (int) Math.clamp(spec.maxLifetime().toSeconds(), 1, MAX_SECONDS);
         // First, so that the run is on the list whatever happens next.
         remember(spec.runId(), "");
+        // Makes a repeated request start only one. Another one each time, or a run that continues in a new
+        // container would get its old one back.
+        String token = spec.runId() + "-" + UUID.randomUUID().toString().substring(0, 8);
         RunMicrovmResponse machine = attempt("start the container", () -> aws.runMicrovm(run -> run
                 .imageIdentifier(image)
-                .clientToken(spec.runId().toString()) // so that a repeated request starts only one
+                .clientToken(token)
                 .maximumDurationInSeconds(seconds)
                 // Only Epi pauses. AWS would take a long and silent step for idleness.
                 .idlePolicy(idle -> idle.maxIdleDurationSeconds(MAX_SECONDS).suspendedDurationSeconds(MAX_SECONDS)

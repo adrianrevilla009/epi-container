@@ -23,8 +23,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - run: pipx run cfn-lint==1.64.0 infra/aws/network.yaml && sh -n bin/epi-aws
+      - run: pipx run cfn-lint==1.64.0 infra/aws/*.yaml && sh -n bin/epi-aws
   backend:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { where: local, goal: verify }
+          - { where: aws, goal: package -DskipTests }
+    name: backend (${{ matrix.where }})
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -34,8 +41,8 @@ jobs:
         with: { distribution: temurin, java-version: 21, cache: maven }
       - uses: actions/setup-node@v6
         with: { node-version: 24, cache: npm, cache-dependency-path: app/package-lock.json }
-      - run: mvn -B verify
+      - run: mvn -B ${{ matrix.goal }}
         working-directory: backend
       - run: npx playwright install --with-deps chromium
         working-directory: app
-      - run: tests/end-to-end.sh
+      - run: tests/end-to-end.sh ${{ matrix.where }}

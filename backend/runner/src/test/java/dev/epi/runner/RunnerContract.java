@@ -199,6 +199,10 @@ public abstract class RunnerContract {
         runner().destroy(run);
         assertThat(runner().list()).isEmpty();
         runner().destroy(run); // a second time is fine
+
+        // A run that was saved continues in a new container.
+        String next = create(run, LIFETIME);
+        assertThat(sh(next, "echo again").stdout()).isEqualTo("again\n");
     }
 
     @Test

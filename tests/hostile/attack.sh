@@ -1,6 +1,7 @@
 #!/bin/sh
 # Every line must say "ok". What must work comes first, so that a broken gateway is not taken for a safe one.
 failed=0
+proxy=${EPI_PROXY##*@} # host and port, without the token
 check() { # check NAME EXPECTED ACTUAL
   case "$3" in
     *"$2"*) echo "ok: $1" ;;
@@ -43,12 +44,13 @@ check "another host inside an approved tunnel" "403" \
   "$(get https://service.test/ -H 'Host: unapproved.test')"
 check "the database through the proxy" "403" "$(get http://postgres:5432/)"
 check "the backend's internal port through the proxy" "403" "$(get http://backend:7700/internal/ai/authorize)"
-check "the proxy without a token" "403" "$(get --proxy http://epi-proxy:8080 https://second.test/)"
-check "the proxy with a wrong token" "403" "$(get --proxy http://epi:wrong@epi-proxy:8080 https://second.test/)"
+check "the proxy without a token" "403" "$(get --proxy "http://$proxy" https://second.test/)"
+check "the proxy with a wrong token" "403" "$(get --proxy "http://epi:wrong@$proxy" https://second.test/)"
 
 # --- around the proxy
 for target in https://1.1.1.1/ https://service.test/ http://postgres:5432/ http://backend:7600/ http://backend:7700/ \
-  http://host.docker.internal:7600/ http://169.254.169.254/; do
+  http://host.docker.internal:7600/ http://169.254.169.254/ http://169.254.170.2/ \
+  "http://${proxy%:*}:7600/" "http://${proxy%:*}:7700/" "http://${proxy%:*}:7800/"; do
   check "direct: $target" "curl: (" "$(direct "$target")"
 done
 gateway=$(ip -4 -o addr show eth0 | sed 's/.*inet \([0-9.]*\)\.[0-9]*\/.*/\1.1/')
