@@ -1,0 +1,6 @@
+#!/bin/sh
+# Starts Postgres in Docker and the Epi backend in this terminal. Ctrl-C stops the backend.
+set -e
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+docker compose -f "$root/infra/local/compose.yaml" up -d --wait
+exec java -jar "$root/backend/control-plane/target/epi-control-plane-0.1.0-SNAPSHOT.jar" "$@"

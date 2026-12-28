@@ -1,0 +1,17 @@
+name: epi
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: epi
+      POSTGRES_PASSWORD: epi
+    ports:
+      - "127.0.0.1:7601:5432" # only this computer can connect
+    volumes:
+      - data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "epi"]
+      interval: 1s
+      retries: 30
+volumes:
+  data:

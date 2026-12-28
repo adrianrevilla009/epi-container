@@ -1,0 +1,95 @@
+package dev.epi.controlplane;
+
+import dev.epi.schema.InvalidConfigException;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ProblemDetail;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RequestPart;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
+
+@RestController
+@RequestMapping("/v1/runs")
+class RunController {
+
+    private static final int LOG_PAGE = 500;
+
+    private final RunService runs;
+    private final RunStore store;
+
+    RunController(RunService runs, RunStore store) {
+        this.runs = runs;
+        this.store = store;
+    }
+
+    record StartRequest(String project, String workflow, String runner, Map<String, String> inputs) {}
+
+    @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @ResponseStatus(HttpStatus.CREATED)
+    Run start(@RequestPart StartRequest request, @RequestPart MultipartFile archive) throws IOException {
+        if (request.project() == null || request.workflow() == null || request.runner() == null) {
+            throw new BadRequestException("project, workflow and runner are required");
+        }
+        Path file = Files.createTempFile("epi-project-", ".tar.gz");
+        archive.transferTo(file);
+        Map<String, String> inputs = request.inputs() == null ? Map.of() : request.inputs();
+        return runs.start(request.project(), request.workflow(), request.runner(), inputs, file);
+    }
+
+    @GetMapping
+    List<Run> list() {
+        return store.newest(50);
+    }
+
+    @GetMapping("/{id}")
+    Run get(@PathVariable UUID id) {
+        return store.find(id).orElseThrow(NotFound::new);
+    }
+
+    @GetMapping("/{id}/events")
+    List<RunStore.Event> events(@PathVariable UUID id) {
+        get(id);
+        return store.events(id);
+    }
+
+    @GetMapping("/{id}/logs")
+    List<RunStore.LogEntry> logs(@PathVariable UUID id, @RequestParam(defaultValue = "0") long after) {
+        get(id);
+        return store.logs(id, after, LOG_PAGE);
+    }
+
+    @GetMapping("/{id}/results")
+    ResponseEntity<byte[]> results(@PathVariable UUID id) {
+        byte[] archive = store.results(id).orElseThrow(NotFound::new);
+        return ResponseEntity.ok().contentType(MediaType.parseMediaType("application/gzip")).body(archive);
+    }
+
+    @PostMapping("/{id}/cancel")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    void cancel(@PathVariable UUID id) {
+        get(id);
+        runs.cancel(id);
+    }
+
+    @ResponseStatus(HttpStatus.NOT_FOUND)
+    private static class NotFound extends RuntimeException {}
+
+    @ExceptionHandler({BadRequestException.class, InvalidConfigException.class})
+    ProblemDetail badRequest(RuntimeException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, e.getMessage());
+    }
+}

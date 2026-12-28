@@ -1,0 +1,53 @@
+package dev.epi.cli;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.util.UUID;
+import tools.jackson.databind.JsonNode;
+
+/** Shows a run's log and remembers how far it got. */
+final class LogPrinter {
+
+    private final Backend backend;
+    private final UUID run;
+    private long last;
+
+    LogPrinter(Backend backend, UUID run) {
+        this.backend = backend;
+        this.run = run;
+    }
+
+    void printNew() throws IOException, InterruptedException {
+        for (JsonNode page = backend.logs(run, last); !page.isEmpty(); page = backend.logs(run, last)) {
+            for (JsonNode entry : page) {
+                last = entry.path("id").asLong();
+                byte[] data = withoutControlCharacters(entry.path("data").binaryValue());
+                switch (entry.path("stream").asString()) {
+                    case "EPI" -> {
+                        System.err.print("[epi] ");
+                        System.err.write(data);
+                    }
+                    case "STDERR" -> System.err.write(data);
+                    default -> System.out.write(data);
+                }
+            }
+            System.out.flush();
+            System.err.flush();
+        }
+    }
+
+    /**
+     * Output comes from code that is not trusted, and control characters could change what
+     * the terminal shows or does. Line breaks and tabs stay; colours are lost.
+     */
+    static byte[] withoutControlCharacters(byte[] data) {
+        var clean = new ByteArrayOutputStream(data.length);
+        for (byte value : data) {
+            boolean control = (value >= 0 && value < 0x20) || value == 0x7f;
+            if (!control || value == '\n' || value == '\t' || value == '\r') {
+                clean.write(value);
+            }
+        }
+        return clean.toByteArray();
+    }
+}

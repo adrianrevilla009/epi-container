@@ -1,0 +1,136 @@
+package dev.epi.controlplane;
+
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
+
+/** Runs, their history, logs and results in Postgres. */
+@Repository
+public class RunStore {
+
+    public enum LogStream { EPI, STDOUT, STDERR }
+
+    public record LogEntry(long id, LogStream stream, byte[] data) {}
+
+    public record Event(Instant at, RunState fromState, RunState toState, String reason) {}
+
+    private final JdbcClient db;
+
+    public RunStore(JdbcClient db) {
+        this.db = db;
+    }
+
+    public UUID installationId() {
+        return db.sql("select id from installation").query(UUID.class).single();
+    }
+
+    @Transactional
+    public Run create(UUID id, String project, String workflow, String runner) {
+        db.sql("insert into runs (id, project, workflow, runner, state) values (?, ?, ?, ?, 'REQUESTED')")
+                .params(id, project, workflow, runner)
+                .update();
+        addEvent(id, null, RunState.REQUESTED, null);
+        return find(id).orElseThrow();
+    }
+
+    public Optional<Run> find(UUID id) {
+        return db.sql("select * from runs where id = ?").param(id).query(Run.class).optional();
+    }
+
+    public List<Run> newest(int limit) {
+        return db.sql("select * from runs order by created_at desc limit ?").param(limit).query(Run.class).list();
+    }
+
+    public List<Run> unfinished() {
+        return db.sql("select * from runs where state <> 'DESTROYED'").query(Run.class).list();
+    }
+
+    /**
+     * Moves a run to its next state and records the change.
+     *
+     * @throws IllegalStateException if the run can't go from its current state to {@code next}
+     */
+    @Transactional
+    public void transition(UUID id, RunState next, String reason) {
+        RunState current = db.sql("select state from runs where id = ? for update")
+                .param(id)
+                .query(RunState.class)
+                .single();
+        if (!current.canBecome(next)) {
+            throw new IllegalStateException("Run " + id + " can't go from " + current + " to " + next);
+        }
+        // Reaching DESTROYED without an outcome means that nobody could finish the work.
+        db.sql("""
+                update runs
+                   set state = :next,
+                       reason = coalesce(reason, :reason),
+                       outcome = case when :next in ('FAILED', 'DESTROYED') then coalesce(outcome, 'FAILED') else outcome end,
+                       finished_at = case when :next = 'DESTROYED' then now() end
+                 where id = :id
+                """)
+                .param("next", next.name())
+                .param("reason", reason, java.sql.Types.VARCHAR)
+                .param("id", id)
+                .update();
+        addEvent(id, current, next, reason);
+    }
+
+    /** Records how the work ended. The first outcome stands. */
+    public void setOutcome(UUID id, Outcome outcome, String reason) {
+        db.sql("update runs set outcome = :outcome, reason = :reason where id = :id and outcome is null")
+                .param("outcome", outcome.name())
+                .param("reason", reason, java.sql.Types.VARCHAR)
+                .param("id", id)
+                .update();
+    }
+
+    public void setExpiry(UUID id, Instant expiresAt) {
+        db.sql("update runs set expires_at = ? where id = ?").params(expiresAt.atOffset(ZoneOffset.UTC), id).update();
+    }
+
+    private void addEvent(UUID id, RunState from, RunState to, String reason) {
+        db.sql("insert into run_events (run_id, from_state, to_state, reason) values (:id, :from, :to, :reason)")
+                .param("id", id)
+                .param("from", from == null ? null : from.name(), java.sql.Types.VARCHAR)
+                .param("to", to.name())
+                .param("reason", reason, java.sql.Types.VARCHAR)
+                .update();
+    }
+
+    public List<Event> events(UUID id) {
+        return db.sql("select at, from_state, to_state, reason from run_events where run_id = ? order by id")
+                .param(id)
+                .query(Event.class)
+                .list();
+    }
+
+    public void addLog(UUID id, LogStream stream, byte[] data) {
+        db.sql("insert into run_logs (run_id, stream, data) values (?, ?, ?)")
+                .params(id, stream.name(), data)
+                .update();
+    }
+
+    public List<LogEntry> logs(UUID id, long after, int limit) {
+        return db.sql("select id, stream, data from run_logs where run_id = ? and id > ? order by id limit ?")
+                .params(id, after, limit)
+                .query((row, n) -> new LogEntry(
+                        row.getLong("id"), LogStream.valueOf(row.getString("stream")), row.getBytes("data")))
+                .list();
+    }
+
+    public void saveResults(UUID id, byte[] archive) {
+        db.sql("insert into run_results (run_id, archive) values (?, ?)").params(id, archive).update();
+    }
+
+    public Optional<byte[]> results(UUID id) {
+        return db.sql("select archive from run_results where run_id = ?")
+                .param(id)
+                .query((row, n) -> row.getBytes(1))
+                .optional();
+    }
+}

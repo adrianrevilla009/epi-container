@@ -1,0 +1,15 @@
+version: 1
+resources: { cpu: 1, memory: 256mb, max_duration: 5m }
+
+workflows:
+  greet:
+    inputs: [name]
+    steps:
+      - run: ./greet.sh "$EPI_INPUT_NAME"
+      - run: mkdir -p report && ./greet.sh "$EPI_INPUT_NAME" > report/greeting.txt
+    keep: { files: [report/] }
+
+  # Shows that a container can't reach anything. This workflow is meant to succeed.
+  offline:
+    steps:
+      - run: "! wget -T 3 -q -O- http://1.1.1.1"

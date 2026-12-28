@@ -1,0 +1,72 @@
+package dev.epi.runner;
+
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * Moves files and runs commands through the Epi agent in the container, so that
+ * this works the same everywhere. A subclass only says how to reach the agent.
+ */
+public abstract class AgentRunner implements Runner {
+
+    private static final Duration TRANSFER_TIMEOUT = Duration.ofMinutes(10);
+    /** Extra time for the agent to end a command that timed out and to report it. */
+    private static final Duration EXEC_MARGIN = Duration.ofSeconds(30);
+
+    private final JsonMapper json = new JsonMapper();
+
+    /**
+     * Sends one request to the agent and copies the answer to {@code answer} as it arrives.
+     *
+     * @throws RunnerException if the agent can't be reached, refuses, or takes longer than {@code timeout}
+     */
+    protected abstract void call(
+            String containerId, AgentRequest request, OutputStream answer, Duration timeout);
+
+    public record AgentRequest(String method, String path, InputStream body, long bodyLength) {}
+
+    @Override
+    public void upload(String containerId, Path archive) {
+        try (InputStream body = Files.newInputStream(archive)) {
+            var request = new AgentRequest("PUT", "/v1/files", body, Files.size(archive));
+            call(containerId, request, OutputStream.nullOutputStream(), TRANSFER_TIMEOUT);
+        } catch (IOException e) {
+            throw new RunnerException("Could not read the project archive", e);
+        }
+    }
+
+    @Override
+    public ExecResult exec(String containerId, Command command, OutputListener output) {
+        var answer = new ExecAnswer(json, output);
+        long seconds = Math.max(1, command.timeout().toSeconds());
+        var body = Map.of(
+                "command", command.arguments(), "env", command.environment(), "timeout_seconds", seconds);
+        call(containerId, post("/v1/exec", body), answer, Duration.ofSeconds(seconds).plus(EXEC_MARGIN));
+        return answer.result();
+    }
+
+    @Override
+    public void download(String containerId, List<String> paths, long maxBytes, Path target) {
+        // Compression can add a little, so allow some more than the files themselves.
+        long limit = maxBytes + (maxBytes >> 4) + (1 << 20);
+        try (OutputStream file = new LimitedOutputStream(Files.newOutputStream(target), limit)) {
+            call(containerId, post("/v1/collect", Map.of("paths", paths, "max_bytes", maxBytes)), file, TRANSFER_TIMEOUT);
+        } catch (IOException e) {
+            throw new RunnerException("Could not store the results", e);
+        }
+    }
+
+    private AgentRequest post(String path, Object body) {
+        byte[] bytes = json.writeValueAsString(body).getBytes(StandardCharsets.UTF_8);
+        return new AgentRequest("POST", path, new ByteArrayInputStream(bytes), bytes.length);
+    }
+}
