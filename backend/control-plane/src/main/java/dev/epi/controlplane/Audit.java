@@ -10,7 +10,7 @@ import org.springframework.stereotype.Component;
 @Component
 class Audit {
 
-    enum Kind { GRANT, HOST, AI }
+    enum Kind { GRANT, HOST, AI, HIDDEN }
 
     record Entry(Kind kind, String target, boolean allowed, long times, Instant firstAt, Instant lastAt) {}
 

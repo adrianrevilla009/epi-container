@@ -17,6 +17,8 @@ import (
 type collectRequest struct {
 	Paths    []string `json:"paths"`
 	MaxBytes int64    `json:"max_bytes"`
+	// Links also includes symbolic links, to save a workspace as it is.
+	Links bool `json:"links"`
 }
 
 // uploadHandler unpacks a .tar.gz into the workspace. os.Root keeps every
@@ -90,8 +92,8 @@ func extractEntry(root *os.Root, name string, header *tar.Header, content io.Rea
 	}
 }
 
-// collectHandler answers with a .tar.gz of the requested paths. Only regular
-// files and directories are included; missing paths are skipped. The archive is
+// collectHandler answers with a .tar.gz of the regular files in the requested
+// paths, and of the symbolic links if asked for. Missing paths are skipped. The archive is
 // built first so that a failure can still be reported as an error.
 func collectHandler(workspace string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -142,10 +144,14 @@ func collect(workspace string, request collectRequest, out io.Writer) error {
 			if err != nil {
 				return err
 			}
-			if !entry.Type().IsRegular() || seen[name] {
+			link := request.Links && entry.Type() == fs.ModeSymlink
+			if !(entry.Type().IsRegular() || link) || seen[name] {
 				return nil
 			}
 			seen[name] = true
+			if link {
+				return addLink(archive, root, name)
+			}
 			size, err := addFile(archive, root, name, remaining)
 			remaining -= size
 			return err
@@ -155,6 +161,14 @@ func collect(workspace string, request collectRequest, out io.Writer) error {
 		}
 	}
 	return errors.Join(archive.Close(), compressed.Close())
+}
+
+func addLink(archive *tar.Writer, root *os.Root, name string) error {
+	target, err := root.Readlink(name)
+	if err != nil {
+		return err
+	}
+	return archive.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeSymlink, Linkname: target, Mode: 0o777})
 }
 
 func addFile(archive *tar.Writer, root *os.Root, name string, remaining int64) (int64, error) {

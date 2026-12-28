@@ -1,6 +1,8 @@
 package dev.epi.controlplane;
 
 import dev.epi.runner.Runner;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -21,12 +23,16 @@ public class Cleanup {
 
     private final RunStore store;
     private final RunService runs;
+    private final SavedRuns savedRuns;
+    private final Duration keepSaved;
 
-    public Cleanup(RunStore store, RunService runs, SingleInstance onlyBackend) {
+    Cleanup(RunStore store, RunService runs, SavedRuns savedRuns, EpiProperties properties, SingleInstance onlyBackend) {
         // SingleInstance is a parameter so that it is certain to hold: with a second
         // backend on the same database, each would clean up the other's runs.
         this.store = store;
         this.runs = runs;
+        this.savedRuns = savedRuns;
+        this.keepSaved = properties.limits().keepSaved();
     }
 
     @EventListener(ContextRefreshedEvent.class)
@@ -48,6 +54,11 @@ public class Cleanup {
                 runner.destroy(run);
             }
         }
+        for (UUID run : store.savedBefore(Instant.now().minus(keepSaved))) {
+            if (!runs.isActive(run)) {
+                runs.endSaved(run, "Nobody continued this run in time");
+            }
+        }
         for (Run run : store.unfinished()) {
             if (run.runner().equals(runner.name()) && !runs.isActive(run.id())) {
                 close(run);
@@ -61,9 +72,14 @@ public class Cleanup {
         if (run.state() == RunState.DESTROYED) {
             return;
         }
+        if (run.state().canBecome(RunState.SAVED) && savedRuns.exists(run.id())) {
+            store.transition(run.id(), RunState.SAVED, null);
+            return;
+        }
         if (run.state() != RunState.FAILED) {
             store.transition(run.id(), RunState.FAILED, "The backend stopped during this run");
         }
         store.transition(run.id(), RunState.DESTROYED, null);
+        savedRuns.delete(run.id());
     }
 }

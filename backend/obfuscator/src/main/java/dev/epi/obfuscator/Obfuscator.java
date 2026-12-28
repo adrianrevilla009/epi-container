@@ -1,0 +1,204 @@
+package dev.epi.obfuscator;
+
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpRequest.BodyPublishers;
+import java.net.http.HttpResponse;
+import java.net.http.HttpResponse.BodyHandlers;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.SecureRandom;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.Executors;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ObjectNode;
+
+/**
+ * Stands between Traefik and the AI provider. It replaces secrets and personal data in requests, and
+ * puts them back in the answers. A request that it can't read is refused, never passed on as it is.
+ */
+public final class Obfuscator {
+
+    /** Set by the backend's answer to Traefik. Values get different placeholders in each run. */
+    private static final String RUN = "X-Epi-Run";
+    private static final int MAX_REQUEST = 64 << 20;
+    private static final Set<String> NOT_PASSED_ON = Set.of("host", "connection", "content-length", "transfer-encoding",
+            "expect", "upgrade", "accept-encoding", "x-epi-run", "x-real-ip", "te", "trailer", "keep-alive");
+    private static final Set<String> NOT_PASSED_BACK = Set.of("connection", "content-length", "transfer-encoding", "keep-alive");
+
+    private final String provider;
+    private final URI report;
+    private final Path secrets;
+    private final byte[] key = new byte[32];
+    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(20)).build();
+
+    /**
+     * @param report where to tell the backend what was hidden, or null
+     * @param secrets the secrets file, as {@code NAME=value} lines; need not exist
+     */
+    Obfuscator(String provider, URI report, Path secrets) {
+        this.provider = provider;
+        this.report = report;
+        this.secrets = secrets;
+        new SecureRandom().nextBytes(key);
+    }
+
+    public static void main(String[] args) throws IOException {
+        var obfuscator = new Obfuscator(System.getenv("EPI_AI_URL"), URI.create(System.getenv("EPI_REPORT_URL")),
+                Path.of(System.getenv("EPI_SECRETS_FILE")));
+        obfuscator.start(new InetSocketAddress(7800));
+    }
+
+    HttpServer start(InetSocketAddress address) throws IOException {
+        HttpServer server = HttpServer.create(address, 0);
+        server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
+        server.createContext("/", exchange -> {
+            try (exchange) {
+                handle(exchange);
+            } catch (IOException | RuntimeException e) {
+                // Without the message, which could repeat a part of the request.
+                System.err.println("An AI request failed: " + e.getClass().getName());
+                if (exchange.getResponseCode() == -1) {
+                    refuse(exchange, 502, "the AI request failed");
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        server.start();
+        return server;
+    }
+
+    private void handle(HttpExchange exchange) throws IOException, InterruptedException {
+        String run = exchange.getRequestHeaders().getFirst(RUN);
+        if (run == null) {
+            refuse(exchange, 403, "this request did not come through the gateway");
+            return;
+        }
+        byte[] body = exchange.getRequestBody().readNBytes(MAX_REQUEST + 1);
+        if (body.length > MAX_REQUEST) {
+            refuse(exchange, 413, "the AI request is too large");
+            return;
+        }
+        var placeholders = new Placeholders(new Detector(knownSecrets()), key, run);
+        var messages = new Messages(placeholders);
+        if (body.length > 0) {
+            try {
+                ObjectNode request = (ObjectNode) Messages.JSON.readTree(body);
+                messages.hide(request);
+                body = Messages.JSON.writeValueAsBytes(request);
+            } catch (JacksonException | ClassCastException e) {
+                refuse(exchange, 400, "the AI request is not a JSON object");
+                return;
+            }
+            report(run, placeholders);
+        }
+        HttpResponse<InputStream> answer = http.send(forward(exchange, body), BodyHandlers.ofInputStream());
+        answer.headers().map().forEach((name, values) -> {
+            if (!name.startsWith(":") && !NOT_PASSED_BACK.contains(name.toLowerCase())) {
+                exchange.getResponseHeaders().put(name, values);
+            }
+        });
+        try (InputStream from = answer.body()) {
+            if (answer.headers().firstValue("Content-Type").orElse("").startsWith("text/event-stream")) {
+                exchange.sendResponseHeaders(answer.statusCode(), 0);
+                restoreStream(from, exchange.getResponseBody(), messages);
+            } else {
+                byte[] restored = restore(from.readAllBytes(), messages);
+                exchange.sendResponseHeaders(answer.statusCode(), restored.length == 0 ? -1 : restored.length);
+                exchange.getResponseBody().write(restored);
+            }
+        }
+    }
+
+    private HttpRequest forward(HttpExchange exchange, byte[] body) {
+        var request = HttpRequest.newBuilder(URI.create(provider + exchange.getRequestURI()))
+                .method(exchange.getRequestMethod(), body.length == 0 ? BodyPublishers.noBody() : BodyPublishers.ofByteArray(body));
+        exchange.getRequestHeaders().forEach((name, values) -> {
+            String lower = name.toLowerCase();
+            if (!NOT_PASSED_ON.contains(lower) && !lower.startsWith("x-forwarded-")) {
+                values.forEach(value -> request.header(name, value));
+            }
+        });
+        return request.build();
+    }
+
+    private static byte[] restore(byte[] answer, Messages messages) {
+        try {
+            JsonNode json = Messages.JSON.readTree(answer);
+            return json == null || json.isMissingNode() ? answer : Messages.JSON.writeValueAsBytes(messages.restore(json));
+        } catch (JacksonException notJson) {
+            return answer; // it can only contain placeholders
+        }
+    }
+
+    /** Server-sent events. The API puts the data of each event on one line. */
+    static void restoreStream(InputStream from, OutputStream to, Messages messages) throws IOException {
+        var lines = new BufferedReader(new InputStreamReader(from, StandardCharsets.UTF_8));
+        for (String line = lines.readLine(); line != null; line = lines.readLine()) {
+            if (line.startsWith("event:")) {
+                continue; // written below, because the number of events can change
+            }
+            if (!line.startsWith("data:")) {
+                if (!line.isEmpty()) {
+                    to.write((line + "\n\n").getBytes(StandardCharsets.UTF_8));
+                }
+                continue;
+            }
+            JsonNode event = Messages.JSON.readTree(line.substring("data:".length()));
+            for (JsonNode restored : messages.restoreEvent(event)) {
+                String text = "event: " + restored.path("type").asString("message") + "\ndata: "
+                        + Messages.JSON.writeValueAsString(restored) + "\n\n";
+                to.write(text.getBytes(StandardCharsets.UTF_8));
+            }
+            to.flush();
+        }
+    }
+
+    /** Read for each request, so that a changed file counts at once. */
+    private List<String> knownSecrets() throws IOException {
+        List<String> values = new ArrayList<>();
+        if (Files.exists(secrets)) {
+            for (String line : Files.readAllLines(secrets)) {
+                if (!line.startsWith("#") && line.contains("=")) {
+                    values.add(line.substring(line.indexOf('=') + 1).strip());
+                }
+            }
+        }
+        return values;
+    }
+
+    /** Tells the backend's audit log how many values were hidden, but not which. */
+    private void report(String run, Placeholders placeholders) {
+        if (report == null || placeholders.counts().isEmpty()) {
+            return;
+        }
+        String body = Messages.JSON.writeValueAsString(Map.of("run", run, "hidden", placeholders.counts()));
+        var request = HttpRequest.newBuilder(report).header("Content-Type", "application/json")
+                .POST(BodyPublishers.ofString(body)).build();
+        http.sendAsync(request, BodyHandlers.discarding());
+    }
+
+    private static void refuse(HttpExchange exchange, int status, String reason) throws IOException {
+        byte[] body = Messages.JSON.writeValueAsBytes(Map.of("type", "error",
+                "error", Map.of("type", "invalid_request_error", "message", "Epi: " + reason)));
+        exchange.getResponseHeaders().set("Content-Type", "application/json");
+        exchange.sendResponseHeaders(status, body.length);
+        exchange.getResponseBody().write(body);
+    }
+}

@@ -102,6 +102,8 @@ class Gateway {
         if (requests.describe().isEmpty()) {
             return Access.NONE;
         }
+        // A run that continues in a new container gets a new token, and the old one stops working.
+        db.sql("delete from run_grants where run_id = ?").param(run).update();
         String token = randomText();
         List<String> hosts = new ArrayList<>(requests.network());
         requests.secrets().forEach(secret -> hosts.add(secret.host()));
@@ -165,15 +167,17 @@ class Gateway {
         return new HostDecision(true, null, values);
     }
 
+    record AiAccess(UUID run, String key) {}
+
     /** @return the AI provider key, if the run may make this call */
-    Optional<String> authorizeAi(String token, String method, String path) {
+    Optional<AiAccess> authorizeAi(String token, String method, String path) {
         Grant grant = find(token).orElse(null);
         if (grant == null) {
             return Optional.empty();
         }
         boolean allowed = grant.ai() && AI_PATHS.matcher(path).matches();
         audit.record(grant.runId(), Audit.Kind.AI, method + " " + path.split("\\?")[0], allowed);
-        return allowed ? secrets.find(Secrets.AI_KEY) : Optional.empty();
+        return allowed ? secrets.find(Secrets.AI_KEY).map(key -> new AiAccess(grant.runId(), key)) : Optional.empty();
     }
 
     private Optional<Grant> find(String token) {

@@ -19,14 +19,18 @@ spring:
 epi:
   token-file: ${EPI_TOKEN_FILE:${user.home}/.epi/token}
   secrets-file: ${EPI_SECRETS_FILE:${user.home}/.epi/secrets}
+  saved-directory: ${EPI_SAVED_DIRECTORY:${user.home}/.epi/saved}
   cleanup-interval: 15s
   limits:
     max-running: 4
     max-cpu: 8
     max-memory: 16GB
-    # The longest that AWS allows, so that a project that works here also fits there.
-    max-duration: 8h
+    # AWS allows a container 8 hours at most, pauses included, so this and keep-paused must stay below that.
+    max-duration: 7h
     max-hook-duration: 15m
+    keep-paused: ${EPI_KEEP_PAUSED:30m}
+    keep-saved: 7d
+    max-saved-size: 1GB
     max-result-size: 50MB
     max-log-size: 10MB
   # infra/local/compose.yaml has the other half of these settings.

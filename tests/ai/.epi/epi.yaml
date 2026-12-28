@@ -8,5 +8,5 @@ workflows:
     steps:
       - agent: { spec: .epi/specs/feature.md }
         timeout: 2m
-      - run: test -s feature.txt
+      - run: grep maria.lopez@acme-mail.com feature.txt
     keep: { branch: "epi/*" }

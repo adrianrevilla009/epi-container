@@ -16,7 +16,7 @@ backend=epi-e2e-backend-1
 
 finish() {
   status=$?
-  if [ $status != 0 ]; then docker compose logs --tail 40 backend proxy ai 2>&1 | cut -c1-400; fi
+  if [ $status != 0 ]; then docker compose logs --tail 40 backend proxy ai obfuscator 2>&1 | cut -c1-400; fi
   docker compose down -v >/dev/null 2>&1 || true
   rm -rf "$work"
   exit $status
@@ -49,6 +49,11 @@ cat >>"$work/project/.epi/epi.yaml" <<'YAML'
   slow:
     steps:
       - run: echo working; sleep 8
+  review:
+    steps:
+      - run: echo from-before > note
+      - wait: Look at the note
+      - run: cat note
 YAML
 cp -r "$root/tests/hostile" "$work/hostile"
 cp -r "$root/tests/npm" "$work/npm"
@@ -101,9 +106,28 @@ step "Claude Code works on a spec, and its changes come back as a branch"
 epi approve ai >/dev/null
 epi run ai feature || fail "the AI workflow failed"
 branch=$(git -C ai branch --list 'epi/*' --format '%(refname:short)')
-[ "$(git -C ai show "$branch:feature.txt")" = made-by-the-ai ] || fail "the branch does not have the change"
+[ "$(git -C ai show "$branch:feature.txt")" = "made-by-the-ai for maria.lopez@acme-mail.com" ] || fail "the branch does not have the change"
 [ ! -e ai/feature.txt ] || fail "the working folder was changed"
 epi run ai feature 2>&1 | grep -q "RUN npm" && fail "the image was built again"
+
+step "the AI provider never saw a planted value"
+docker compose exec -T service cat /tmp/ai-requests >"$work/ai-requests"
+for kind in EMAIL SECRET PHONE; do
+  grep -q "EPI_${kind}_" "$work/ai-requests" || fail "no $kind was hidden, so this proves nothing"
+done
+if grep -q "maria.lopez\|real-service-value\|612 345 678" "$work/ai-requests"; then fail "a value got out"; fi
+run=$(epi list 2>/dev/null | awk '$2 == "ai" { print $1; exit }')
+epi audit "$run" | grep "HIDDEN" || fail "the audit log does not say that values were hidden"
+
+step "a run waits for a person, also while the backend restarts"
+status=0; epi run project review >"$work/cli.log" 2>&1 || status=$?
+[ $status = 3 ] || fail "expected the code for waiting, got $status"
+grep -q "The run is paused: Look at the note" "$work/cli.log" || fail "it does not say what it waits for"
+run=$(sed -n 's/^Run //p' "$work/cli.log")
+docker kill -s KILL "$backend" >/dev/null
+"$root/bin/epi-server" start >/dev/null 2>&1
+retry 20 is_gone "$run" || fail "the container is still there"
+epi resume "$run" --project project | grep -q from-before || fail "the note got lost"
 
 step "stopping the CLI stops the run"
 # A script's background programs ignore Ctrl-C, so this sends TERM, which the CLI handles the same way.

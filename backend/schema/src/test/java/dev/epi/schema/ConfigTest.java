@@ -19,7 +19,7 @@ class ConfigTest {
     void readsTheFullExample() {
         EpiConfig config = parser.parse("""
                 version: 1
-                resources: { cpu: 2, memory: 4gb, max_duration: 2h, idle_pause: 15m }
+                resources: { cpu: 2, memory: 4gb, max_duration: 2h }
                 hooks:
                   after_start: ./scripts/seed-db.sh
                 workflows:
@@ -27,6 +27,7 @@ class ConfigTest {
                     inputs: [issue]
                     steps:
                       - agent: { spec: .epi/specs/fix-issue.md }
+                      - wait: Look at the changes
                       - run: npm test
                         timeout: 90s
                     keep: { branch: "epi/*", files: [report/] }
@@ -38,12 +39,13 @@ class ConfigTest {
                 """);
 
         assertThat(config.resources())
-                .isEqualTo(new EpiConfig.Resources(2, 4L << 30, Duration.ofHours(2), Duration.ofMinutes(15)));
+                .isEqualTo(new EpiConfig.Resources(2, 4L << 30, Duration.ofHours(2)));
         EpiConfig.Workflow workflow = config.workflows().get("fix-issue");
         assertThat(workflow.inputs()).containsExactly("issue");
         assertThat(workflow.steps()).containsExactly(
-                new EpiConfig.Step(null, ".epi/specs/fix-issue.md", null),
-                new EpiConfig.Step("npm test", null, Duration.ofSeconds(90)));
+                new EpiConfig.Step(null, ".epi/specs/fix-issue.md", null, null),
+                new EpiConfig.Step(null, null, "Look at the changes", null),
+                new EpiConfig.Step("npm test", null, null, Duration.ofSeconds(90)));
         assertThat(workflow.keep().files()).containsExactly("report/");
         assertThat(config.requests().secrets()).containsExactly(new EpiConfig.Secret("STRIPE_TEST_KEY", "api.stripe.com"));
         assertThat(config.requests().describe()).containsExactly(
@@ -55,7 +57,7 @@ class ConfigTest {
     @Test
     void fillsInDefaults() {
         EpiConfig config = parser.parse("{version: 1, workflows: {test: {steps: [{run: make}]}}}");
-        assertThat(config.resources()).isEqualTo(new EpiConfig.Resources(1, 2L << 30, Duration.ofHours(1), null));
+        assertThat(config.resources()).isEqualTo(new EpiConfig.Resources(1, 2L << 30, Duration.ofHours(1)));
         assertThat(config.requests().network()).isEmpty();
         assertThat(config.workflows().get("test").keep().files()).isEmpty();
     }

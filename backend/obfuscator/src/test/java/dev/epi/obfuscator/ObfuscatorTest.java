@@ -1,0 +1,174 @@
+package dev.epi.obfuscator;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.sun.net.httpserver.HttpServer;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Pattern;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ObjectNode;
+
+class ObfuscatorTest {
+
+    private static final String EMAIL = "maria.lopez@acme-mail.com";
+    private static final String KEY = "-----BEGIN PRIVATE KEY-----\nabc\"def\n-----END PRIVATE KEY-----";
+
+    @TempDir Path temp;
+
+    private HttpServer provider;
+    private HttpServer obfuscator;
+    /** What the provider got, and what it answers. */
+    private volatile String received;
+    private volatile HttpRequestInfo info;
+    private volatile String answer = "{}";
+
+    private record HttpRequestInfo(String path, String key, String run) {}
+
+    @BeforeEach
+    void start() throws IOException {
+        var local = new InetSocketAddress(InetAddress.getLoopbackAddress(), 0);
+        provider = HttpServer.create(local, 0);
+        provider.createContext("/", exchange -> {
+            received = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            info = new HttpRequestInfo(exchange.getRequestURI().toString(),
+                    exchange.getRequestHeaders().getFirst("X-Api-Key"), exchange.getRequestHeaders().getFirst("X-Epi-Run"));
+            byte[] body = answer.replace("$PLACEHOLDER", firstPlaceholder()).getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        provider.start();
+        Path secrets = Files.writeString(temp.resolve("secrets"), "# comment=not-a-secret\nVAULT=blue elephant 7\n");
+        obfuscator = new Obfuscator("http://127.0.0.1:" + provider.getAddress().getPort(), null, secrets).start(local);
+    }
+
+    @AfterEach
+    void stop() {
+        obfuscator.stop(0);
+        provider.stop(0);
+    }
+
+    private String firstPlaceholder() {
+        var matcher = Pattern.compile(Placeholders.SHAPE).matcher(received);
+        return matcher.find() ? matcher.group() : "none";
+    }
+
+    private HttpResponse<String> send(String body, String run) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + obfuscator.getAddress().getPort() + "/v1/messages?beta=true"))
+                .header("X-Api-Key", "the-key").POST(HttpRequest.BodyPublishers.ofString(body));
+        if (run != null) {
+            request.header("X-Epi-Run", run);
+        }
+        try (var client = HttpClient.newHttpClient()) {
+            return client.send(request.build(), HttpResponse.BodyHandlers.ofString());
+        }
+    }
+
+    @Test
+    void hidesValuesInRequestsAndRestoresThemInAnswers() throws Exception {
+        answer = """
+                {"content":[{"type":"text","text":"I wrote to $PLACEHOLDER."},
+                            {"type":"tool_use","id":"t","name":"Bash","input":{"type":"$PLACEHOLDER"}}]}""";
+        var response = send("""
+                {"model":"m","system":"The vault says blue elephant 7","messages":[
+                  {"role":"user","content":"Write to maria.lopez@acme-mail.com"},
+                  {"role":"assistant","content":[{"type":"tool_use","id":"t","name":"Bash","input":{"type":"maria.lopez@acme-mail.com"}}]},
+                  {"role":"user","content":[{"type":"tool_result","tool_use_id":"t","content":[{"type":"text","text":"cc maria.lopez@acme-mail.com"}]}]}]}
+                """, "run-1");
+
+        assertThat(received).doesNotContain("maria", "elephant").contains("\"model\":\"m\"");
+        assertThat(Pattern.compile("EPI_EMAIL_[0-9a-f]{12}").matcher(received).results().map(r -> r.group()).distinct())
+                .hasSize(1);
+        assertThat(info).isEqualTo(new HttpRequestInfo("/v1/messages?beta=true", "the-key", null));
+        // The first placeholder in the request is the vault's.
+        assertThat(response.body()).contains("I wrote to blue elephant 7.", "\"input\":{\"type\":\"blue elephant 7\"}");
+    }
+
+    @Test
+    void givesTheSameValueADifferentPlaceholderInAnotherRun() throws Exception {
+        String request = "{\"messages\":[{\"role\":\"user\",\"content\":\"" + EMAIL + "\"}]}";
+        send(request, "run-1");
+        String first = firstPlaceholder();
+        send(request, "run-1");
+        assertThat(firstPlaceholder()).isEqualTo(first);
+        send(request, "run-2");
+        assertThat(firstPlaceholder()).isNotEqualTo(first);
+    }
+
+    @Test
+    void leavesSignedThinkingAlone() throws Exception {
+        send("""
+                {"messages":[{"role":"assistant","content":[{"type":"thinking","thinking":"a@b-corp.com","signature":"s"}]}]}
+                """, "run-1");
+        assertThat(received).contains("a@b-corp.com");
+    }
+
+    @Test
+    void refusesWhatItCantRead() throws Exception {
+        assertThat(send("not json " + EMAIL, "run-1").statusCode()).isEqualTo(400);
+        assertThat(send("[]", "run-1").statusCode()).isEqualTo(400);
+        assertThat(send("{}", null).statusCode()).isEqualTo(403);
+        assertThat(received).isNull();
+    }
+
+    @Test
+    void restoresStreamsWhereverThePlaceholderIsSplit() throws Exception {
+        for (int size = 1; size < 25; size++) {
+            var placeholders = new Placeholders(new Detector(List.of()), new byte[32], "run");
+            String email = placeholders.hide(EMAIL);
+            String key = placeholders.hide(KEY);
+            assertThat(email).matches(Placeholders.SHAPE);
+
+            String text = "To " + email + ", END EPI_";
+            String json = Messages.JSON.writeValueAsString(Map.of("command", "echo " + key + email));
+            var stream = new StringBuilder("event: ping\ndata: {\"type\":\"ping\"}\n\n");
+            append(stream, 0, "text_delta", "text", text, size);
+            append(stream, 1, "input_json_delta", "partial_json", json, size);
+            var out = new ByteArrayOutputStream();
+            Obfuscator.restoreStream(new ByteArrayInputStream(stream.toString().getBytes(StandardCharsets.UTF_8)), out,
+                    new Messages(placeholders));
+
+            assertThat(collect(out, 0, "text")).isEqualTo("To " + EMAIL + ", END EPI_");
+            assertThat(Messages.JSON.readTree(collect(out, 1, "partial_json")).path("command").asString())
+                    .isEqualTo("echo " + KEY + EMAIL);
+            assertThat(out.toString(StandardCharsets.UTF_8)).contains("event: ping\n");
+        }
+    }
+
+    private static void append(StringBuilder stream, int index, String type, String field, String text, int size) {
+        for (int i = 0; i < text.length(); i += size) {
+            ObjectNode event = Messages.JSON.createObjectNode().put("type", "content_block_delta").put("index", index);
+            event.putObject("delta").put("type", type).put(field, text.substring(i, Math.min(text.length(), i + size)));
+            stream.append("event: content_block_delta\ndata: ").append(event).append("\n\n");
+        }
+        stream.append("event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":").append(index).append("}\n\n");
+    }
+
+    private static String collect(ByteArrayOutputStream stream, int index, String field) {
+        var text = new StringBuilder();
+        stream.toString(StandardCharsets.UTF_8).lines().filter(line -> line.startsWith("data: ")).forEach(line -> {
+            JsonNode event = Messages.JSON.readTree(line.substring(6));
+            if (event.path("index").asInt(-1) == index) {
+                text.append(event.path("delta").path(field).asString(""));
+            }
+        });
+        return text.toString();
+    }
+}

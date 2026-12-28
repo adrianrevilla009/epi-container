@@ -96,6 +96,20 @@ class RunController {
         runs.cancel(id);
     }
 
+    @PostMapping("/{id}/pause")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    void pause(@PathVariable UUID id) {
+        get(id);
+        runs.pause(id);
+    }
+
+    @PostMapping("/{id}/resume")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    void resume(@PathVariable UUID id) {
+        get(id);
+        runs.resume(id);
+    }
+
     @ResponseStatus(HttpStatus.NOT_FOUND)
     private static class NotFound extends RuntimeException {}
 }

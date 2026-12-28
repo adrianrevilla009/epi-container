@@ -17,6 +17,7 @@ public record Run(
         RunState state,
         Outcome outcome,
         String reason,
+        String waitingFor,
         Instant createdAt,
         Instant expiresAt,
         Instant finishedAt) {}

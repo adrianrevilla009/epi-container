@@ -118,6 +118,14 @@ final class Backend {
         send(request("/v1/runs/" + run + "/cancel").POST(BodyPublishers.noBody()));
     }
 
+    void pause(UUID run) throws IOException, InterruptedException {
+        send(request("/v1/runs/" + run + "/pause").POST(BodyPublishers.noBody()));
+    }
+
+    void resume(UUID run) throws IOException, InterruptedException {
+        send(request("/v1/runs/" + run + "/resume").POST(BodyPublishers.noBody()));
+    }
+
     void cancelQuietly(UUID run) {
         try {
             cancel(run);

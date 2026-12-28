@@ -1,0 +1,41 @@
+# Texts with planted values between << and >>. Lines under "missed" have values that the
+# detector is known not to find, so that the miss rate says something about real texts.
+[found]
+Contact <<maria.lopez@acme-mail.com>> about the invoice.
+From: "Li Wei" <<<li.wei+work@corp.co.uk>>>
+{"user":"x","email":"<<anna_k@mail.server.de>>"}
+Call me on <<+34 612 345 678>> tomorrow.
+Phone: <<+1 (415) 555-0132>>
+Tel. <<415-555-0132>>, ask for billing
+card=<<4111 1111 1111 1111>> exp 12/29
+Paid with <<5500000000000004>>.
+Transfer to <<DE89 3704 0044 0532 0130 00>>
+IBAN <<ES9121000418450200051332>>
+SSN: <<219-09-9999>>
+aws_access_key_id = <<AKIAIOSFODNN7EXAMPLE>>
+aws_secret_access_key = <<wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY>>
+GITHUB_TOKEN=<<ghp_0123456789abcdefghijklmnopqrstuvwxyz>>
+export STRIPE=<<sk_live_0123456789abcdefABCDEF>>
+slack: <<xoxb-123456789012-abcdefABCDEF>>
+Authorization: Bearer <<eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N>>
+DATABASE_URL=postgres://app:<<s3cr3tpw>>@db.internal:5432/app
+spring.datasource.password=<<Tr0ub4dor&3xyz>>
+"api_key": "<<a8f5f167f44f4964e6c998dee827110c>>"
+the vault says <<correct horse battery staple>> today
+[missed]
+Ship it to <<Calle Mayor 5, 28013 Madrid>>
+The customer is <<Juan Carlos Pérez>>.
+password: <<sunshine>>
+She was born on <<14 March 1987>>.
+[clean]
+git clone git@github.com:acme/app.git
+const password = getPassword(user);
+token = process.env.TOKEN2
+version 10.15.7 build 20240115, took 1234567890123 ns
+commit 3f2a9c1b7d4e5f60718293a4b5c6d7e8f9012345
+see https://example.com/a?b=1 or admin@example.com
+@Override public void run() { a[1] = 2 - 3 - 4; }
+uuid 123e4567-e89b-12d3-a456-426614174000
+range 2024-01-15 to 2024-02-20
+@media (min-width: 100px) { .a { color: #112233 } }
+npm install @types/node@20.11.5
