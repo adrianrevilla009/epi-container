@@ -191,47 +191,44 @@ branch=$(docker compose exec -T git git -C /tmp/git/demo.git branch --list 'epi/
 [ "$(docker compose exec -T git git -C /tmp/git/demo.git show "$branch:greeting.txt")" = $'Hello, Ada\nChecked' ] ||
   fail "the pushed branch is wrong"
 
-# Not on AWS yet.
-if [ "$where" = local ]; then
-  state() { epi workspace list 2>/dev/null | awk '$1 == "dev" { print $2 }'; }
-  is_state() { [ "$(state)" = "$1" ]; }
-  inside() { epi ssh dev "$1" 2>"$work/ssh.log" || { cat "$work/ssh.log" >&2; fail "ssh: $1"; }; }
+state() { epi workspace list 2>/dev/null | awk '$1 == "dev" { print $2 }'; }
+is_state() { [ "$(state)" = "$1" ]; }
+inside() { epi ssh dev "$1" 2>"$work/ssh.log" || { cat "$work/ssh.log" >&2; fail "ssh: $1"; }; }
 
-  step "a workspace is a machine to work in, over SSH"
-  epi workspace create dev https://git.test/demo.git --idle 20s >/dev/null
-  epi workspace start dev --approve >"$work/start.log" 2>&1 || { cat "$work/start.log"; fail "it did not start"; }
-  [ "$(inside 'pwd')" = /workspace ] || fail "not in the project"
-  inside 'git log --oneline | grep -q "A demo project"' # a real clone, with its history
-  inside 'echo kept >kept.txt'
+step "a workspace is a machine to work in, over SSH"
+epi workspace create dev https://git.test/demo.git --on "$where" --idle 20s >/dev/null
+epi workspace start dev --approve >"$work/start.log" 2>&1 || { cat "$work/start.log"; fail "it did not start"; }
+[ "$(inside 'pwd')" = /workspace ] || fail "not in the project"
+inside 'git log --oneline | grep -q "A demo project"' # a real clone, with its history
+inside 'echo kept >kept.txt'
 
-  step "git works from inside, and the token stays outside"
-  token=$(inside 'echo $GIT_TOKEN_GIT_TEST')
-  [[ $token == epi-secret-* ]] || fail "expected a placeholder, got $token"
-  inside 'git config user.name Test && git config user.email test@localhost &&
-    git checkout -qb from-workspace && git add kept.txt && git commit -qm "From a workspace" &&
-    git push -q origin from-workspace'
-  [ "$(docker compose exec -T git git -C /tmp/git/demo.git show from-workspace:kept.txt)" = kept ] || fail "nothing was pushed"
+step "git works from inside, and the token stays outside"
+token=$(inside 'echo $GIT_TOKEN_GIT_TEST')
+[[ $token == epi-secret-* ]] || fail "expected a placeholder, got $token"
+inside 'git config user.name Test && git config user.email test@localhost &&
+  git checkout -qb from-workspace && git add kept.txt && git commit -qm "From a workspace" &&
+  git push -q origin from-workspace'
+[ "$(docker compose exec -T git git -C /tmp/git/demo.git show from-workspace:kept.txt)" = kept ] || fail "nothing was pushed"
 
-  step "an open SSH connection keeps a machine alive, and without one it stops by itself"
-  inside 'sleep 30'
-  is_state RUNNING || fail "it stopped while someone was connected"
-  retry 90 is_state STOPPED || fail "it did not stop"
-  run=$(epi list 2>/dev/null | awk '$2 == "dev" { print $1; exit }')
-  epi logs "$run" 2>&1 | grep "not in use" >/dev/null || fail "not for being idle"
-  is_gone "$run" || fail "the container is still there"
+step "an open SSH connection keeps a machine alive, and without one it stops by itself"
+inside 'sleep 30'
+is_state RUNNING || fail "it stopped while someone was connected"
+retry 90 is_state STOPPED || fail "it did not stop"
+run=$(epi list 2>/dev/null | awk '$2 == "dev" { print $1; exit }')
+epi logs "$run" 2>&1 | grep "not in use" >/dev/null || fail "not for being idle"
+is_gone "$run" || fail "the container is still there"
 
-  step "the project folder is there again on the next start, also after the backend was killed"
-  [ "$(inside 'cat kept.txt; git branch --show-current')" = $'kept\nfrom-workspace' ] || fail "the work got lost" # ssh starts it
-  inside 'echo more >more.txt'
-  run=$(epi list 2>/dev/null | awk '$2 == "dev" { print $1; exit }')
-  docker kill -s KILL "$backend" >/dev/null
-  start >/dev/null 2>&1
-  retry 30 is_gone "$run" || fail "the container is still there"
-  epi workspace start dev >/dev/null 2>&1 || fail "it did not start again"
-  [ "$(inside 'cat more.txt')" = more ] || fail "what was not saved yet got lost"
-  epi workspace stop dev 2>/dev/null || fail "it did not stop"
-  epi workspace delete dev
-fi
+step "the project folder is there again on the next start, also after the backend was killed"
+[ "$(inside 'cat kept.txt; git branch --show-current')" = $'kept\nfrom-workspace' ] || fail "the work got lost" # ssh starts it
+inside 'echo more >more.txt'
+run=$(epi list 2>/dev/null | awk '$2 == "dev" { print $1; exit }')
+docker kill -s KILL "$backend" >/dev/null
+start >/dev/null 2>&1
+retry 30 is_gone "$run" || fail "the container is still there"
+epi workspace start dev >/dev/null 2>&1 || fail "it did not start again"
+[ "$(inside 'cat more.txt')" = more ] || fail "what was not saved yet got lost"
+epi workspace stop dev 2>/dev/null || fail "it did not stop"
+epi workspace delete dev
 
 step "stopping the CLI stops the run"
 # A script's background programs ignore Ctrl-C, so this sends TERM, which the CLI handles the same way.

@@ -26,7 +26,8 @@ function New({ onDone }: { onDone: () => void }) {
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
   const [branch, setBranch] = useState("");
-  const [runner, setRunner] = useState("local");
+  const [chosen, setRunner] = useState("");
+  const runner = chosen || (runners?.includes("local") === false ? runners[0] : "local");
   const [idle, setIdle] = useState("30");
   const { busy, error, act } = useAction();
 

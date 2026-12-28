@@ -27,6 +27,7 @@ final class RunWork {
 
     /** How long a machine for a person can live at all. It is saved before that. */
     private static final Duration WORKSPACE_LIFETIME = Duration.ofDays(7);
+    private static final Duration WORKSPACE_SAVE_MARGIN = Duration.ofMinutes(15);
 
     private final UUID id;
     private final ActiveRun run;
@@ -161,7 +162,11 @@ final class RunWork {
     private void holdWorkspace() throws InterruptedException {
         advance(RunState.PROVISIONING);
         plan.container().warnings().forEach(warning -> output.note("Warning: " + warning));
-        createContainer(WORKSPACE_LIFETIME);
+        Duration lifetime = runner.longestLifetime().filter(limit -> limit.compareTo(WORKSPACE_LIFETIME) < 0)
+                .orElse(WORKSPACE_LIFETIME);
+        // Early enough to save the project folder before the place takes the machine away.
+        Instant end = Instant.now().plus(lifetime).minus(WORKSPACE_SAVE_MARGIN);
+        createContainer(lifetime);
 
         advance(RunState.PREPARING);
         runner.upload(container, project);
@@ -177,7 +182,6 @@ final class RunWork {
         advance(RunState.RUNNING);
         output.note("Ready. It stops after " + describe(session.idleLimit) + " without use");
 
-        Instant end = Instant.now().plus(WORKSPACE_LIFETIME).minus(SELF_DESTRUCT_MARGIN);
         Duration pace = Duration.ofMillis(Math.clamp(session.idleLimit.toMillis() / 5, 500, 10_000));
         int silent = 0;
         while (true) {

@@ -56,7 +56,7 @@ bin/epi workspace stop demo
 - **What is kept** between starts is the project folder, `/workspace`, with its git history. Everything else is lost, also the home folder, so a login or shell history there is gone after a stop.
 - **Changes to the configuration** in the repository apply at the next start. The project folder keeps your version of the files, so `git pull` there brings them up to date.
 - **Git push** works from inside if you added a `GIT_TOKEN_…` secret (below). The container only sees a placeholder.
-- A workspace stops by itself after 7 days at the latest. Workspaces run on your computer only for now.
+- A workspace stops by itself, and keeps its project folder, after 7 days at the latest, or after somewhat less than 8 hours on AWS, which ends every MicroVM then. Start it again to go on.
 
 A workspace needs only `.devcontainer/devcontainer.json`. Add `.epi/epi.yaml` for `resources`, `requests` and `hooks`. Claude Code finds its own files (`CLAUDE.md`, `.claude/`, `.mcp.json`) in the project folder.
 
@@ -129,7 +129,7 @@ bin/epi-server
 bin/epi run examples/hello greet --on aws
 ```
 
-Epi itself still runs on your computer then. It must stay on, and projects with `requests` don't work on AWS, because the gateway isn't there. To put the backend, its database and the gateway on AWS too:
+Epi itself still runs on your computer then. It must stay on, and projects with `requests` don't work on AWS, because the gateway isn't there. Workspaces work the same way, with `--on aws` or **Where** in the app. To put the backend, its database and the gateway on AWS too:
 
 ```sh
 bin/epi-aws deploy                      # prints where to enter your secrets, in AWS Secrets Manager

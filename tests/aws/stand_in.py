@@ -195,7 +195,56 @@ class Aws(BaseHTTPRequestHandler):
 
     # --- the address of a MicroVM
 
+    def forward_socket(self, path):
+        """AWS takes the token and port from protocols of its own, and does not pass those on."""
+        offered = [each.strip() for each in self.headers.get("Sec-WebSocket-Protocol", "").split(",")]
+        given = dict(each.removeprefix("lambda-microvms.").split(".", 1) for each in offered if each.count(".") > 0)
+        machine = machines.get(path.split("/")[2])
+        self.close_connection = True
+        if "lambda-microvms" not in offered or not machine or given.get("authentication") not in machine["tokens"] \
+                or given.get("port") != "7070":
+            return self.send(403)
+        if machine["state"] != "RUNNING":
+            return self.send(502)
+        inside = socket.create_connection((machine["address"], 7070), timeout=60)
+        request = [f"GET /{self.path.split('/', 3)[3]} HTTP/1.1", f"Host: {machine['address']}:7070"]
+        request += [f"{name}: {value}" for name, value in self.headers.items()
+                    if name.lower() not in ("host", "sec-websocket-protocol")]
+        inside.sendall(("\r\n".join(request) + "\r\n\r\n").encode())
+        answer = b""
+        while b"\r\n\r\n" not in answer:
+            data = inside.recv(4096)
+            if not data:
+                return self.send(502)
+            answer += data
+        head, rest = answer.split(b"\r\n\r\n", 1)
+        if b" 101 " not in head.split(b"\r\n", 1)[0]:
+            return self.send(502)
+        self.wfile.write(head + b"\r\nSec-WebSocket-Protocol: lambda-microvms\r\n\r\n" + rest)
+        self.wfile.flush()
+        inside.settimeout(None)
+
+        def pipe(read, write, end):
+            try:
+                while data := read(65536):
+                    write(data)
+            except OSError:
+                pass
+            finally:
+                try:
+                    end.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+
+        back = threading.Thread(target=pipe, args=(inside.recv, self.connection.sendall, self.connection), daemon=True)
+        back.start()
+        pipe(self.rfile.read1, inside.sendall, inside)
+        back.join()
+        inside.close()
+
     def forward(self, path, body):
+        if self.headers.get("Upgrade", "").lower() == "websocket":
+            return self.forward_socket(path)
         machine = machines.get(path.split("/")[2])
         if not machine or self.headers.get("X-aws-proxy-auth") not in machine["tokens"] \
                 or self.headers.get("X-aws-proxy-port") != "7070":
