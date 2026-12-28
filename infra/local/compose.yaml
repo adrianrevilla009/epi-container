@@ -63,14 +63,11 @@ services:
 
   # The way out for everything except AI requests.
   proxy:
-    image: mitmproxy/mitmproxy:12.3.2
+    build: ../../gateway/proxy
     container_name: ${EPI_NAME:-epi}-proxy
-    command: mitmdump --listen-port 8080 -s /addon/epi_proxy.py --set flow_detail=0 --set termlog_verbosity=warn
     environment:
       EPI_PRIVATE_HOSTS: ${EPI_PRIVATE_HOSTS:-}
-      PYTHONDONTWRITEBYTECODE: "1"
     volumes:
-      - ../../gateway/proxy:/addon:ro
       - proxy-ca:/home/mitmproxy/.mitmproxy
     networks: [gateway, outside]
     healthcheck:
@@ -79,17 +76,11 @@ services:
       retries: 60
 
   ai:
-    image: traefik:v3.8.3
+    build: ../../gateway/ai
     container_name: ${EPI_NAME:-epi}-ai
-    command:
-      - --entrypoints.ai.address=:8080
-      - --entrypoints.ping.address=127.0.0.1:8082
-      - --ping.entrypoint=ping
-      - --providers.file.filename=/routes.yaml
-      - --global.checknewversion=false
-      - --global.sendanonymoususage=false
-    volumes:
-      - ../../gateway/ai/routes.yaml:/routes.yaml:ro
+    environment:
+      EPI_BACKEND: http://backend:7700
+      EPI_OBFUSCATOR: http://obfuscator:7800
     networks: [gateway]
     healthcheck:
       test: ["CMD", "traefik", "healthcheck", "--ping", "--entrypoints.ping.address=127.0.0.1:8082", "--ping.entrypoint=ping"]

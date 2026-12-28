@@ -1,0 +1,88 @@
+# What infra/aws/backend.yaml has around its task, played by Docker. tests/end-to-end.sh aws uses it
+# together with the output of render.py. The services that projects use are in tests/services/compose.yaml.
+name: epi-e2e
+
+services:
+  # The task's network, which its programs share.
+  task:
+    image: alpine:3.22
+    command: sleep infinity
+    init: true
+    ports:
+      - "127.0.0.1:${EPI_PORT}:17600" # see "tunnel"
+    networks:
+      outside:
+        aliases: [task]
+      runs:
+        ipv4_address: 10.77.200.10
+
+  # Plays the tunnel of "bin/epi-aws connect", which ends inside the task.
+  tunnel:
+    image: alpine:3.22
+    command: nc -lk -p 17600 -e nc 127.0.0.1 7600
+    init: true
+    network_mode: service:task
+
+  aws:
+    image: python:3.14
+    command: python -u /aws/stand_in.py
+    init: true
+    volumes:
+      - ../../tests/aws:/aws:ro
+      - ${TEST_DIR}/task:/task:ro
+      - ${EPI_DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
+    networks:
+      outside:
+        ipv4_address: 10.78.200.20 # a name would make the SDK look for the bucket at another address
+      runs:
+      closed:
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 4566), 1)"]
+      interval: 1s
+      retries: 30
+
+  database:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: epi
+      POSTGRES_PASSWORD: database-password
+    # Like on RDS, connections are encrypted.
+    entrypoint: >-
+      sh -c "install -o postgres -m 600 /test/key.pem /test/cert.pem /var/lib/postgresql/ && exec docker-entrypoint.sh postgres
+      -c ssl=on -c ssl_key_file=/var/lib/postgresql/key.pem -c ssl_cert_file=/var/lib/postgresql/cert.pem"
+    volumes:
+      - ${TEST_DIR}:/test:ro
+    networks: [outside]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "epi"]
+      interval: 1s
+      retries: 60
+
+  # --- what differs from AWS in the programs themselves
+  backend:
+    environment:
+      AWS_ENDPOINT_URL: http://10.78.200.20:4566
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      ECS_CONTAINER_METADATA_URI_V4: http://10.78.200.20:4566/metadata
+      EPI_EXTRA_CERTIFICATES_FILE: /epi-home/extra-ca.pem
+      EPI_KEEP_PAUSED: ${EPI_KEEP_PAUSED:-30m}
+    volumes:
+      - ${EPI_HOME}/extra-ca.pem:/epi-home/extra-ca.pem:ro
+  proxy:
+    environment:
+      EPI_PRIVATE_HOSTS: ${EPI_PRIVATE_HOSTS}
+  obfuscator:
+    environment:
+      EPI_AI_URL: http://service:9000
+
+networks:
+  outside:
+    ipam: { config: [{ subnet: 10.78.200.0/24 }] }
+  runs:
+    internal: true
+    driver_opts: { com.docker.network.bridge.gateway_mode_ipv4: isolated }
+    ipam: { config: [{ subnet: 10.77.200.0/24 }] }
+  closed:
+    internal: true
+    driver_opts: { com.docker.network.bridge.gateway_mode_ipv4: isolated }

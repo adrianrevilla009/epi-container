@@ -1,4 +1,5 @@
 # What Epi needs in an AWS account to run containers there. "bin/epi-aws create" uses this.
+# backend.yaml adds the backend itself, for those who want it on AWS too.
 AWSTemplateFormatVersion: "2010-09-09"
 Description: Epi - a network without a way out, roles, and a bucket
 
@@ -30,6 +31,16 @@ Resources:
       VpcId: !Ref Network
       CidrBlock: 10.77.4.0/22
       AvailabilityZone: !Select [1, !GetAZs ""]
+  Routes: # empty, so that only this network can be reached. backend.yaml adds a way to the gateway
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Network
+  RoutesA:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: { SubnetId: !Ref SubnetA, RouteTableId: !Ref Routes }
+  RoutesB:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: { SubnetId: !Ref SubnetB, RouteTableId: !Ref Routes }
   NoAccess:
     Type: AWS::EC2::SecurityGroup
     Properties:
@@ -90,6 +101,16 @@ Resources:
       LifecycleConfiguration:
         Rules: # an image is only built from its files once
           - { Id: image-files, Prefix: images/, Status: Enabled, ExpirationInDays: 1 }
+
+  Programs: # the images of Epi's own backend, if it runs here
+    Type: AWS::ECR::Repository
+    Properties:
+      EmptyOnDelete: true
+      ImageScanningConfiguration: { ScanOnPush: true }
+      LifecyclePolicy:
+        LifecyclePolicyText: |
+          {"rules": [{"rulePriority": 1, "selection": {"tagStatus": "any", "countType": "imageCountMoreThan",
+          "countNumber": 12}, "action": {"type": "expire"}}]}
 
   BuildRole:
     Type: AWS::IAM::Role
@@ -172,3 +193,8 @@ Outputs:
   BuildRole: { Value: !GetAtt BuildRole.Arn }
   ClosedConnector: { Value: !Ref ClosedConnector }
   User: { Value: !Ref User }
+  Access: { Value: !Ref Access }
+  Network: { Value: !Ref Network }
+  Routes: { Value: !Ref Routes }
+  Subnets: { Value: !Join [",", [!Ref SubnetA, !Ref SubnetB]] }
+  Programs: { Value: !GetAtt Programs.RepositoryUri }

@@ -11,11 +11,11 @@ http:
   middlewares:
     authorize:
       forwardAuth:
-        address: http://backend:7700/internal/ai/authorize
+        address: '{{ env "EPI_BACKEND" }}/internal/ai/authorize'
         # Authorization is listed so that the run's token is removed: the answer never has this header.
         authResponseHeaders: [X-Api-Key, X-Epi-Run, Authorization]
   services:
     obfuscator:
       loadBalancer:
         servers:
-          - url: http://obfuscator:7800
+          - url: '{{ env "EPI_OBFUSCATOR" }}'

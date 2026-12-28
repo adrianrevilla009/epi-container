@@ -1,0 +1,13 @@
+version: 1
+resources: { cpu: 1, memory: 512mb, max_duration: 5m }
+requests:
+  network: [pypi.org, files.pythonhosted.org]
+workflows:
+  test:
+    steps:
+      - run: |
+          python -m venv /tmp/venv
+          /tmp/venv/bin/pip install --quiet -r requirements/tests.txt .
+      - run: /tmp/venv/bin/pytest --junitxml report/tests.xml
+    keep:
+      files: [report/]

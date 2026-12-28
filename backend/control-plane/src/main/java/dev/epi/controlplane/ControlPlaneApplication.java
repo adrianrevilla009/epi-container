@@ -34,7 +34,9 @@ public class ControlPlaneApplication {
         return new EpiConfigParser();
     }
 
+    /** Not on AWS, where there is no Docker. */
     @Bean
+    @ConditionalOnProperty(name = "epi.docker", havingValue = "true", matchIfMissing = true)
     @Order(0)
     DockerRunner dockerRunner(RunStore store, EpiProperties properties) {
         EpiProperties.Gateway gateway = properties.gateway();
@@ -62,7 +64,7 @@ public class ControlPlaneApplication {
                 S3Client.builder().region(region).httpClient(http).build(),
                 CloudWatchLogsClient.builder().region(region).httpClient(http).build(),
                 new AwsSettings(aws.region(), Architecture.valueOf(aws.architecture()), aws.bucket(), aws.buildRole(),
-                        aws.closedConnector(), null, Duration.ofSeconds(1)),
+                        aws.closedConnector(), aws.gatewayConnector(), Duration.ofSeconds(1)),
                 store.installationId());
     }
 

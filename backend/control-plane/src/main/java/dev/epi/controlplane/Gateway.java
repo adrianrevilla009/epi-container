@@ -69,6 +69,8 @@ class Gateway {
     private final Secrets secrets;
     private final Audit audit;
     private final EpiProperties.Gateway settings;
+    private final String proxyAddress;
+    private final String aiAddress;
     private final SecureRandom random = new SecureRandom();
 
     Gateway(JdbcClient db, Secrets secrets, Audit audit, EpiProperties properties) {
@@ -76,6 +78,8 @@ class Gateway {
         this.secrets = secrets;
         this.audit = audit;
         this.settings = properties.gateway();
+        this.proxyAddress = TaskAddress.complete(settings.proxyAddress());
+        this.aiAddress = TaskAddress.complete(settings.aiAddress());
     }
 
     /** Finds out before a run starts whether it could get what it was approved for. */
@@ -124,12 +128,12 @@ class Gateway {
         }
         requests.describe().forEach(line -> audit.record(run, Audit.Kind.GRANT, line, true));
 
-        String proxy = "http://epi:" + token + "@" + settings.proxyAddress();
+        String proxy = "http://epi:" + token + "@" + proxyAddress;
         environment.put("EPI_PROXY", proxy);
         for (String name : List.of("HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy")) {
             environment.put(name, "http://" + RELAY_HOST + ":" + RELAY_PORT);
         }
-        String direct = "localhost,127.0.0.1," + settings.aiAddress().split(":")[0];
+        String direct = "localhost,127.0.0.1," + aiAddress.split(":")[0];
         environment.put("NO_PROXY", direct);
         environment.put("no_proxy", direct);
         environment.put("NODE_USE_ENV_PROXY", "1");
@@ -143,7 +147,7 @@ class Gateway {
         // Maven ignores the settings above unless it is told not to.
         environment.put("MAVEN_ARGS", "-Daether.connector.http.useSystemProperties=true");
         if (requests.ai()) {
-            environment.put("ANTHROPIC_BASE_URL", "http://" + settings.aiAddress());
+            environment.put("ANTHROPIC_BASE_URL", "http://" + aiAddress);
             environment.put("ANTHROPIC_AUTH_TOKEN", token);
             // Claude Code would otherwise try to reach hosts that are not part of the AI route.
             environment.put("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");

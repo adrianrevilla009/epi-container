@@ -47,6 +47,6 @@ epi:
     certificate-file: /proxy-ca/mitmproxy-ca-cert.pem
     extra-certificates-file: ${EPI_EXTRA_CERTIFICATES_FILE:${user.home}/.epi/extra-ca.pem}
     proxy-container: ${EPI_PROXY_CONTAINER:epi-proxy}
-    proxy-address: epi-proxy:8080
+    proxy-address: ${EPI_PROXY_ADDRESS:epi-proxy:8080}
     ai-container: ${EPI_AI_CONTAINER:epi-ai}
-    ai-address: epi-ai:8080
+    ai-address: ${EPI_AI_ADDRESS:epi-ai:8080}

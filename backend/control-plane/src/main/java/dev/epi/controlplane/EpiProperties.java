@@ -36,8 +36,13 @@ public record EpiProperties(
             DataSize maxResultSize,
             DataSize maxLogSize) {}
 
-    /** The outputs of infra/aws/network.yaml. Null if Epi does not use AWS. */
-    public record Aws(String region, String bucket, String buildRole, String closedConnector, @DefaultValue("ARM_64") String architecture) {}
+    /**
+     * What infra/aws creates. Null if Epi does not use AWS.
+     *
+     * @param gatewayConnector null if the gateway is not on AWS. Projects there can't request anything then
+     */
+    public record Aws(String region, String bucket, String buildRole, String closedConnector, String gatewayConnector,
+            @DefaultValue("ARM_64") String architecture) {}
 
     /**
      * @param enabled if not, projects can't request anything outside their container
@@ -45,7 +50,7 @@ public record EpiProperties(
      * @param certificateFile the outbound proxy's certificate authority
      * @param extraCertificatesFile more authorities for containers to trust, such as a company's own; need not exist
      * @param proxyContainer the Docker container of the outbound proxy
-     * @param proxyAddress the outbound proxy, as host and port, as a run's container sees it
+     * @param proxyAddress the outbound proxy, as host and port, as a run's container sees it; see {@link TaskAddress}
      * @param aiContainer the Docker container of the AI route
      * @param aiAddress the AI route, as host and port, as a run's container sees it
      */

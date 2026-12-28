@@ -2,21 +2,32 @@
 # Uses the real programs the way a person does, with a project that tries to get out,
 # and then kills them in the middle of a run.
 # Needs Docker and a finished build (mvn -f backend/pom.xml package).
+#
+# usage: end-to-end.sh [local|aws]
+# "aws" does the same with the programs as infra/aws/backend.yaml sets them up, and a stand-in for AWS itself.
+# It needs Python with PyYAML too.
 set -euo pipefail
+where=${1:-local}
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 chmod 755 "$work"
-export EPI_NAME=epi-e2e EPI_PORT=7610 EPI_URL=http://127.0.0.1:7610
+export EPI_RUNNER=$where EPI_NAME=epi-e2e EPI_PORT=7610 EPI_URL=http://127.0.0.1:7610
 export EPI_HOME=$work/home EPI_TOKEN_FILE=$work/home/token
 export EPI_AI_URL=http://service:9000 EPI_PRIVATE_HOSTS="service.test second.test"
 export TEST_DIR=$work/test
 # bin/epi-server uses the normal setup and the services that this test needs.
 export COMPOSE_FILE=$root/infra/local/compose.yaml:$root/tests/services/compose.yaml
 backend=epi-e2e-backend-1
+if [ "$where" = aws ]; then
+  export COMPOSE_FILE=$root/tests/services/compose.yaml:$TEST_DIR/task/task.json:$root/tests/aws/compose.yaml
+fi
+start() {
+  if [ "$where" = aws ]; then docker compose up -d --build --wait; else "$root/bin/epi-server" start; fi
+}
 
 finish() {
   status=$?
-  if [ $status != 0 ]; then docker compose logs --tail 40 backend proxy ai obfuscator git 2>&1 | cut -c1-400; fi
+  if [ $status != 0 ]; then docker compose logs --tail 40 2>&1 | cut -c1-400; fi
   docker compose down -v >/dev/null 2>&1 || true
   rm -rf "$work"
   exit $status
@@ -25,7 +36,10 @@ trap finish EXIT
 
 fail() { echo "FAILED: $1" >&2; exit 1; }
 step() { echo "== $1"; }
-epi() { "$root/bin/epi" "$@"; }
+epi() {
+  if [ "$1" = run ]; then set -- "$@" --on "$where"; fi
+  "$root/bin/epi" "$@"
+}
 
 retry() { # retry SECONDS COMMAND...
   local end=$((SECONDS + $1)); shift
@@ -65,14 +79,23 @@ cp -r "$root/tests/demo" "$TEST_DIR/demo"
 git -C "$TEST_DIR/demo" init -q
 git -C "$TEST_DIR/demo" add -A
 git -C "$TEST_DIR/demo" -c user.name=Test -c user.email=test@localhost commit -qm "A demo project"
+git -C "$TEST_DIR/demo" checkout -qb asks-more
+sed -i 's/service.test/second.test/' "$TEST_DIR/demo/.epi/epi.yaml"
+git -C "$TEST_DIR/demo" -c user.name=Test -c user.email=test@localhost commit -qam "Ask for another host"
+git -C "$TEST_DIR/demo" checkout -q -
 chmod -R a+rX "$TEST_DIR/demo"
 cd "$work"
 
 step "one command starts everything"
 mkdir "$EPI_HOME"
 cat "$TEST_DIR/cert.pem" ${EXTRA_CA:+"$EXTRA_CA"} >"$EPI_HOME/extra-ca.pem"
-"$root/bin/epi-server" start 2>&1 | tail -3
-cat >>"$EPI_HOME/secrets" <<'TEXT'
+if [ "$where" = aws ]; then
+  mkdir "$TEST_DIR/task"
+  python3 "$root/tests/aws/render.py" "$TEST_DIR/task"
+  printf 'e2e%.0s' {1..20} >"$EPI_TOKEN_FILE" # as in render.py, which has the secrets below too
+fi
+start 2>&1 | tail -3
+[ "$where" = aws ] || cat >>"$EPI_HOME/secrets" <<'TEXT'
 ANTHROPIC_API_KEY=real-ai-key
 SERVICE_TOKEN=real-service-value
 GIT_TOKEN_GIT_TEST=real-git-token
@@ -101,13 +124,39 @@ if grep -q "real-" "$work/audit.log"; then fail "a secret is in the audit log"; 
 
 step "a run's token stops working when the run ends"
 proxy=$(epi run hostile leak 2>/dev/null | sed -n 's/^leaked //p')
+case $where in
+  local) proxy=${proxy/epi-proxy/epi-e2e-proxy} ;;
+  aws) proxy=${proxy/10.77.200.10/task} ;;
+esac
 answer=$(docker run --rm --network epi-e2e_outside curlimages/curl:8.17.0 \
-  -sS -i -m 10 --proxy "${proxy/epi-proxy/epi-e2e-proxy}" -k https://second.test/ 2>&1 || true)
+  -sS -i -m 10 --proxy "$proxy" -k https://second.test/ 2>&1 || true)
 grep -q 403 <<<"$answer" || fail "it still works: $answer"
 
 step "npm install works for approved hosts only"
 epi approve npm >/dev/null
 epi run npm install || fail "npm could not install from an approved host"
+
+step "two projects made by others run their own tests, with only the project files added"
+download() { # download URL SHA256
+  curl -fsSL --retry 3 -o "$work/download" "$1"
+  echo "$2  $work/download" | sha256sum -c --quiet || fail "$1 changed"
+}
+mkdir python
+download https://files.pythonhosted.org/packages/9c/cb/8ac0172223afbccb63986cc25049b154ecfb5e85932587206f42317be31d/itsdangerous-2.2.0.tar.gz \
+  e0050c0b7da1eea53ffaf149c0cfbb5c6e2e2b69c4bef22c81fa6eb73e5f6173
+tar -xzf download -C python --strip-components=1
+download https://proxy.golang.org/github.com/spf13/cobra/@v/v1.8.0.zip \
+  ba12924bbf9b40c3dfaddee45fb971a43908eb73fe0ffbbf7fd9e659e285c99c
+unzip -q download
+mv github.com/spf13/cobra@v1.8.0 go
+for project in python go; do
+  cp -r "$root/tests/real/$project/." "$project"
+  git -C "$project" init -q
+  epi approve "$project" >/dev/null
+  epi run "$project" test --out "$work/$project-out" >"$work/$project.log" 2>&1 || { tail -30 "$work/$project.log"; fail "$project"; }
+done
+grep -q 'errors="0" failures="0" .*tests="[1-9]' python-out/report/tests.xml || fail "pytest did not run"
+[ "$(grep -c '"Action":"pass".*"Test":' go-out/report/tests.json)" -gt 100 ] || fail "go test did not run"
 
 step "Claude Code works on a spec, and its changes come back as a branch"
 epi approve ai >/dev/null
@@ -132,7 +181,7 @@ status=0; epi run project review >"$work/cli.log" 2>&1 || status=$?
 grep -q "The run is paused: Look at the note" "$work/cli.log" || fail "it does not say what it waits for"
 run=$(sed -n 's/^Run //p' "$work/cli.log")
 docker kill -s KILL "$backend" >/dev/null
-"$root/bin/epi-server" start >/dev/null 2>&1
+start >/dev/null 2>&1
 retry 20 is_gone "$run" || fail "the container is still there"
 epi resume "$run" --project project | grep -q from-before || fail "the note got lost"
 
@@ -144,16 +193,16 @@ branch=$(docker compose exec -T git git -C /tmp/git/demo.git branch --list 'epi/
 
 step "stopping the CLI stops the run"
 # A script's background programs ignore Ctrl-C, so this sends TERM, which the CLI handles the same way.
-epi run project slow >"$work/cli.log" 2>&1 &
+"$root/bin/epi" run project slow --on "$where" >"$work/cli.log" 2>&1 & # not the function, so that $! is the CLI
 retry 20 grep -q working "$work/cli.log" || fail "the run did not start"
-pkill -TERM -P $! || fail "no CLI to stop"
+kill -TERM $! || fail "no CLI to stop"
 run=$(sed -n 's/^Run //p' "$work/cli.log")
 retry 5 is_gone "$run" || fail "the container is still there"
 
 step "a killed CLI leaves no container behind"
-epi run project slow >"$work/cli.log" 2>&1 &
+"$root/bin/epi" run project slow --on "$where" >"$work/cli.log" 2>&1 & # not the function, so that $! is the CLI
 retry 20 grep -q working "$work/cli.log" || fail "the run did not start"
-pkill -KILL -P $! || fail "no CLI to kill"
+kill -KILL $! || fail "no CLI to kill"
 run=$(sed -n 's/^Run //p' "$work/cli.log")
 retry 20 is_gone "$run" || fail "the container is still there"
 epi list | grep "$run" | grep -q SUCCEEDED || fail "the run did not finish"
@@ -163,12 +212,20 @@ run=$(epi run hostile slow --detach 2>/dev/null)
 retry 20 is_running "$run" || fail "the run did not start"
 docker kill -s KILL "$backend" >/dev/null
 ! is_gone "$run" || fail "expected the container to survive the kill"
-"$root/bin/epi-server" start >/dev/null 2>&1
+start >/dev/null 2>&1
 retry 20 is_gone "$run" || fail "the container is still there"
 epi list | grep "$run" | grep -q "DESTROYED *FAILED" || fail "the run was not closed"
 
 step "a second backend on the same database refuses to start"
 docker compose run --rm --no-deps backend >"$work/second.log" 2>&1 && fail "it started"
 grep -q "Another Epi backend" "$work/second.log" || fail "wrong reason"
+
+step "no secret is in a log"
+if docker compose logs 2>&1 | grep -n "real-ai-key\|real-service-value\|real-git-token\|$(cat "$EPI_TOKEN_FILE")"; then fail "there is one"; fi
+
+if [ "$where" = aws ]; then
+  step "the backend did only what its role allows"
+  if docker compose logs aws | grep "NOT ALLOWED"; then fail "it needs more than infra/aws gives it"; fi
+fi
 
 echo "All good."

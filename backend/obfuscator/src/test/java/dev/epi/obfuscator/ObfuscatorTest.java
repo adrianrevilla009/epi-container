@@ -56,7 +56,7 @@ class ObfuscatorTest {
         });
         provider.start();
         Path secrets = Files.writeString(temp.resolve("secrets"), "# comment=not-a-secret\nVAULT=blue elephant 7\n");
-        obfuscator = new Obfuscator("http://127.0.0.1:" + provider.getAddress().getPort(), null, secrets).start(local);
+        obfuscator = new Obfuscator("http://127.0.0.1:" + provider.getAddress().getPort(), null, secrets, null).start(local);
     }
 
     @AfterEach
