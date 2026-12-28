@@ -16,6 +16,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -34,13 +35,15 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 /** The whole backend with a real Postgres and real containers. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = {"epi.cleanup-interval=1h", "epi.limits.max-log-size=2KB"})
+        properties = {"epi.cleanup-interval=1h", "epi.limits.max-log-size=6KB", "epi.gateway.enabled=true",
+            "epi.gateway.internal-port=17700"})
 @Testcontainers
 class ControlPlaneTest {
 
@@ -50,16 +53,43 @@ class ControlPlaneTest {
     @ServiceConnection
     static final PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:17-alpine");
 
+    /** These play the gateway. For the backend they only need to exist. */
+    @Container
+    static final GenericContainer<?> proxyContainer = new GenericContainer<>(IMAGE).withCommand("sleep", "600");
+    @Container
+    static final GenericContainer<?> aiContainer = new GenericContainer<>(IMAGE).withCommand("sleep", "600");
+
     @TempDir
     static Path home;
 
     @DynamicPropertySource
-    static void tokenFile(DynamicPropertyRegistry registry) {
+    static void settings(DynamicPropertyRegistry registry) throws IOException {
+        Files.writeString(home.resolve("secrets"), "# comment\nANTHROPIC_API_KEY=real-ai-key\nTOKEN = real-token\n");
+        Files.writeString(home.resolve("ca.pem"), aCertificate());
         registry.add("epi.token-file", () -> home.resolve("token"));
+        registry.add("epi.secrets-file", () -> home.resolve("secrets"));
+        registry.add("epi.gateway.certificate-file", () -> home.resolve("ca.pem"));
+        registry.add("epi.gateway.proxy-container", proxyContainer::getContainerId);
+        registry.add("epi.gateway.ai-container", aiContainer::getContainerId);
+    }
+
+    private static String aCertificate() {
+        try {
+            var factory = javax.net.ssl.TrustManagerFactory.getInstance("PKIX");
+            factory.init((java.security.KeyStore) null);
+            var certificate = ((javax.net.ssl.X509TrustManager) factory.getTrustManagers()[0]).getAcceptedIssuers()[0];
+            return "-----BEGIN CERTIFICATE-----\n" + java.util.Base64.getMimeEncoder().encodeToString(certificate.getEncoded())
+                    + "\n-----END CERTIFICATE-----\n";
+        } catch (java.security.GeneralSecurityException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     @Autowired RunService runs;
     @Autowired RunStore store;
+    @Autowired Approvals approvals;
+    @Autowired Audit audit;
+    @Autowired Gateway gateway;
     @Autowired Cleanup cleanup;
     @Autowired DockerRunner docker;
     @LocalServerPort int port;
@@ -91,9 +121,71 @@ class ControlPlaneTest {
     void stopsAtAFailedStepButKeepsTheFiles() throws Exception {
         Run run = waitUntilOver(start(workflow("echo partial > report; exit 4", "echo never"), "test", Map.of()));
         assertThat(run.outcome()).isEqualTo(Outcome.FAILED);
-        assertThat(run.reason()).isEqualTo("Step 1 ended with exit code 4");
+        assertThat(run.reason()).isEqualTo("Step 1 of 2 ended with exit code 4");
         assertThat(logOf(run)).doesNotContain("never");
         assertThat(resultsOf(run)).isEqualTo("report=partial\n");
+    }
+
+    @Test
+    void preparesTheContainerInOrderAndAlwaysRunsBeforeCollect() throws Exception {
+        String config = """
+                version: 1
+                hooks: { after_start: "echo 2 >> order", before_collect: "echo 4 >> order; exit 1" }
+                workflows: { test: { steps: [{ run: "echo 3 >> order; exit 7" }], keep: { files: [order] } } }
+                """;
+        Run run = waitUntilOver(runs.start("p", "s", "test", "local", Map.of(), archive(config,
+                "{\"image\": \"" + IMAGE + "\", \"postCreateCommand\": [\"sh\", \"-c\", \"echo 1 >> order\"]}")));
+        assertThat(run.reason()).isEqualTo("Step 1 of 1 ended with exit code 7");
+        assertThat(resultsOf(run)).isEqualTo("order=1\n2\n3\n4\n");
+    }
+
+    @Test
+    void doesNotStartTheStepsIfTheSetupFails() throws Exception {
+        String config = "{version: 1, hooks: {after_start: exit 3}, workflows: {test: {steps: [{run: echo never-shown}]}}}";
+        Run run = waitUntilOver(start(config, "test", Map.of()));
+        assertThat(run.reason()).isEqualTo("after_start ended with exit code 3");
+        assertThat(logOf(run)).doesNotContain("never-shown");
+    }
+
+    @Test
+    void buildsTheProjectsImage() throws Exception {
+        String unique = UUID.randomUUID().toString();
+        Run run = waitUntilOver(runs.start("p", "s", "test", "local", Map.of(), archive(workflow("cat /made"),
+                "{\"build\": {\"args\": {\"TEXT\": \"" + unique + "\"}}}",
+                Map.of(".devcontainer/Dockerfile", "FROM " + IMAGE + "\nARG TEXT\nRUN echo made-with-$TEXT > /made\n"))));
+        assertThat(run.outcome()).as(logOf(run)).isEqualTo(Outcome.SUCCEEDED);
+        assertThat(logOf(run)).endsWith("made-with-" + unique + "\n");
+    }
+
+    /** A script plays Claude Code. The real one is tested in tests/end-to-end.sh. */
+    @Test
+    void keepsWhatTheAiChangedAsAPatch() throws Exception {
+        String config = """
+                version: 1
+                requests: { ai: true }
+                workflows:
+                  fix:
+                    inputs: [issue]
+                    steps: [{ agent: { spec: spec.md } }, { run: git log --oneline }]
+                    keep: { branch: "epi/*" }
+                """;
+        approvals.approve("s", List.of("use the AI, paid with your key"));
+        String claude = """
+                #!/bin/sh
+                cat > prompt
+                git add prompt && git commit -qm "the AI can commit too"
+                echo changed > src/note.txt
+                echo '{"type":"assistant","message":{"content":[{"type":"text","text":"I am on it"},{"type":"tool_use","name":"Bash","input":{"command":"make"}}]}}'
+                """;
+        Run run = waitUntilOver(runs.start("p", "s", "fix", "local", Map.of("issue", "42"), archive(config,
+                "{\"image\": \"alpine/git:latest\", \"containerEnv\": {\"PATH\": \"/workspace/bin:/usr/bin:/bin\"}}",
+                Map.of("bin/claude", claude, "spec.md", "Do it."))));
+        assertThat(run.outcome()).as(logOf(run)).isEqualTo(Outcome.SUCCEEDED);
+        assertThat(run.branch()).isEqualTo("epi/fix-" + run.id().toString().substring(0, 8));
+        assertThat(logOf(run)).contains("I am on it\n> Bash: make\n");
+        assertThat(new String(store.patch(run.id()).orElseThrow(), StandardCharsets.UTF_8))
+                .contains("-a note\n+changed\n", "+++ b/prompt", "+Do it.", "+- issue: 42")
+                .doesNotContain("bin/claude");
     }
 
     @Test
@@ -127,17 +219,17 @@ class ControlPlaneTest {
     void limitsTheStoredLog() throws Exception {
         Run run = waitUntilOver(start(workflow("head -c 100000 /dev/zero | tr '\\0' x"), "test", Map.of()));
         assertThat(run.outcome()).isEqualTo(Outcome.SUCCEEDED);
-        assertThat(logOf(run).length()).isBetween(2048, 2500);
+        assertThat(logOf(run).length()).isBetween(6144, 6600);
         assertThat(logOf(run)).contains("log is full");
     }
 
     @Test
     void cleansUpWhatADeadBackendLeftBehind() {
         // A run that no thread of this process knows, as after a crash, and a container without any run.
-        Run abandoned = store.create(UUID.randomUUID(), "p", "s", "test", "local");
+        Run abandoned = store.create(UUID.randomUUID(), "p", "s", "test", "local", null);
         store.transition(abandoned.id(), RunState.PROVISIONING, null);
-        docker.create(new ContainerSpec(abandoned.id(), IMAGE, 1, 64L << 20, Duration.ofMinutes(5), null));
-        docker.create(new ContainerSpec(UUID.randomUUID(), IMAGE, 1, 64L << 20, Duration.ofMinutes(5), null));
+        docker.create(new ContainerSpec(abandoned.id(), IMAGE, 1, 64L << 20, Duration.ofMinutes(5), false, Map.of(), Map.of()));
+        docker.create(new ContainerSpec(UUID.randomUUID(), IMAGE, 1, 64L << 20, Duration.ofMinutes(5), false, Map.of(), Map.of()));
 
         cleanup.cleanUp();
 
@@ -158,7 +250,7 @@ class ControlPlaneTest {
 
     @Test
     void refusesInvalidStateChanges() {
-        Run run = store.create(UUID.randomUUID(), "p", "s", "test", "local");
+        Run run = store.create(UUID.randomUUID(), "p", "s", "test", "local", null);
         assertThatThrownBy(() -> store.transition(run.id(), RunState.RUNNING, null))
                 .isInstanceOf(IllegalStateException.class);
         assertThat(store.find(run.id()).orElseThrow().state()).isEqualTo(RunState.REQUESTED);
@@ -173,11 +265,51 @@ class ControlPlaneTest {
         assertThatThrownBy(() -> runs.start("p", "s", "test", "aws", Map.of(), archive(workflow("true"), "{}")))
                 .hasMessageContaining("Available: local");
         assertThatThrownBy(() -> start(
-                "{version: 1, hooks: {after_start: a}, workflows: {test: {steps: [{run: a}]}}}", "test", Map.of()))
-                .hasMessageContaining("Not supported yet");
+                "{version: 1, requests: {network: [example.com]}, workflows: {test: {steps: [{run: a}]}}}", "test", Map.of()))
+                .hasMessageContaining("need your approval");
+        assertThatThrownBy(() -> runs.start("p", "s", "test", "local", Map.of(), archive(workflow("true"),
+                "{\"build\": {}}", Map.of(".devcontainer/Dockerfile", "FROM a\nadd http://127.0.0.1/ /x"))))
+                .hasMessageContaining("ADD is not allowed");
         assertThatThrownBy(() -> start(
                 "{version: 1, resources: {memory: 900gb}, workflows: {test: {steps: [{run: a}]}}}", "test", Map.of()))
                 .hasMessageContaining("limit");
+    }
+
+    @Test
+    void aTokenIsGoodForWhatWasGrantedUntilTheRunEnds() throws Exception {
+        String config = """
+                version: 1
+                requests: { network: [one.test], secrets: [{ name: TOKEN, host: two.test }] }
+                workflows: { test: { steps: [{ run: "echo $EPI_PROXY; echo $TOKEN; sleep 60" }] } }
+                """;
+        approvals.approve("s", List.of("use the secret TOKEN with two.test", "reach one.test"));
+        Run run = start(config, "test", Map.of());
+        waitFor(() -> logOf(run).contains("epi-secret-"));
+        String token = logOf(run).replaceAll("(?s).*http://epi:(\\w+)@.*", "$1");
+        String placeholder = logOf(run).replaceAll("(?s).*(epi-secret-\\w+).*", "$1");
+
+        assertThat(gateway.authorizeHost(token, "one.test", 443)).isEqualTo(new Gateway.HostDecision(true, null, Map.of()));
+        assertThat(gateway.authorizeHost(token, "two.test", 443).secrets()).isEqualTo(Map.of(placeholder, "real-token"));
+        assertThat(gateway.authorizeHost(token, "three.test", 443).allowed()).isFalse();
+        assertThat(gateway.authorizeHost("wrong", "one.test", 443).allowed()).isFalse();
+        assertThat(gateway.authorizeAi(token, "POST", "/v1/messages")).isEmpty(); // not requested
+        assertThat(audit.of(run.id())).filteredOn(entry -> !entry.allowed())
+                .extracting(Audit.Entry::target).containsExactly("three.test:443", "POST /v1/messages");
+
+        runs.cancel(run.id());
+        waitUntilOver(run);
+        assertThat(gateway.authorizeHost(token, "one.test", 443).allowed()).isFalse();
+    }
+
+    @Test
+    void keepsTheInternalPortApart() throws Exception {
+        String token = Files.readString(home.resolve("token"));
+        assertThat(status("/internal/ai/authorize", token)).isEqualTo(404);
+        try (var client = HttpClient.newHttpClient()) {
+            var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:17700/v1/runs"))
+                    .header("Authorization", "Bearer " + token).build();
+            assertThat(client.send(request, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(404);
+        }
     }
 
     @Test
@@ -210,13 +342,20 @@ class ControlPlaneTest {
     }
 
     private static Path archive(String epiYaml, String devContainer) throws IOException {
+        return archive(epiYaml, devContainer, Map.of());
+    }
+
+    private static Path archive(String epiYaml, String devContainer, Map<String, String> more) throws IOException {
         Path file = Files.createTempFile("epi-test-", ".tar.gz");
         try (var tar = new TarArchiveOutputStream(new GzipCompressorOutputStream(Files.newOutputStream(file)))) {
-            var files = Map.of(".epi/epi.yaml", epiYaml, ".devcontainer/devcontainer.json", devContainer, "src/note.txt", "a note\n");
+            var files = new HashMap<>(more);
+            files.putAll(Map.of(
+                    ".epi/epi.yaml", epiYaml, ".devcontainer/devcontainer.json", devContainer, "src/note.txt", "a note\n"));
             for (var item : files.entrySet()) {
                 byte[] content = item.getValue().getBytes(StandardCharsets.UTF_8);
                 var entry = new TarArchiveEntry(item.getKey());
                 entry.setSize(content.length);
+                entry.setMode(0755);
                 tar.putArchiveEntry(entry);
                 tar.write(content);
                 tar.closeArchiveEntry();

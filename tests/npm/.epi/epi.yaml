@@ -5,10 +5,7 @@ requests:
 workflows:
   install:
     steps:
-      # The extra authority is empty, unless the computer that runs the tests has a proxy of its own.
       - run: |
-          cat "$NODE_EXTRA_CA_CERTS" extra-ca.pem > /tmp/ca.pem
-          export NODE_EXTRA_CA_CERTS=/tmp/ca.pem
           npm install --no-audit --no-fund
           node -e 'if (!require("is-odd")(3)) process.exit(1)'
       - run: "! npm view is-odd --registry https://registry.yarnpkg.com --fetch-retries 0"

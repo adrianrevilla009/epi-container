@@ -11,6 +11,7 @@ services:
       EPI_DB_URL: jdbc:postgresql://postgres:5432/epi
       EPI_TOKEN_FILE: /epi-home/token
       EPI_SECRETS_FILE: /epi-home/secrets
+      EPI_EXTRA_CERTIFICATES_FILE: /epi-home/extra-ca.pem
       EPI_GATEWAY: "true"
       EPI_PROXY_CONTAINER: ${EPI_NAME:-epi}-proxy
       EPI_AI_CONTAINER: ${EPI_NAME:-epi}-ai

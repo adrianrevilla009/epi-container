@@ -28,10 +28,53 @@ class Service(BaseHTTPRequestHandler):
 
 
 class Ai(Service):
+    """Answers like Anthropic's API. Given tools, it first asks to run a command, and then is done."""
+
+    COMMAND = "echo made-by-the-ai > feature.txt"
+
     def do_POST(self):
-        self.rfile.read(int(self.headers.get("Content-Length", 0)))
-        real = self.headers.get("X-Api-Key") == "real-ai-key" and "Authorization" not in self.headers
-        self.answer(200 if real else 401, {"content": "hello from the AI" if real else "wrong key"})
+        request = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+        if self.headers.get("X-Api-Key") != "real-ai-key" or "Authorization" in self.headers:
+            self.answer(401, {"content": "wrong key"})
+        elif not request.get("stream"):
+            self.answer(200, self.message([{"type": "text", "text": "hello from the AI"}], "end_turn"))
+        else:
+            self.stream(request)
+
+    def message(self, content, stop_reason):
+        usage = {"input_tokens": 1, "output_tokens": 1}
+        return {"id": "msg_1", "type": "message", "role": "assistant", "model": "test", "content": content,
+                "stop_reason": stop_reason, "stop_sequence": None, "usage": usage}
+
+    def stream(self, request):
+        used_a_tool = "tool_result" in json.dumps(request["messages"])
+        if "Bash" in [tool.get("name") for tool in request.get("tools", [])] and not used_a_tool:
+            block = {"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {}}
+            text = json.dumps({"command": self.COMMAND, "description": "Make the file"})
+            # In two pieces, as the real API does.
+            deltas = [{"type": "input_json_delta", "partial_json": part} for part in (text[:15], text[15:])]
+            stop_reason = "tool_use"
+        else:
+            block = {"type": "text", "text": ""}
+            deltas = [{"type": "text_delta", "text": part} for part in ("The file ", "is there.")]
+            stop_reason = "end_turn"
+        events = [
+            {"type": "message_start", "message": self.message([], None)},
+            {"type": "content_block_start", "index": 0, "content_block": block},
+            *({"type": "content_block_delta", "index": 0, "delta": delta} for delta in deltas),
+            {"type": "content_block_stop", "index": 0},
+            {"type": "message_delta", "delta": {"stop_reason": stop_reason, "stop_sequence": None},
+             "usage": {"output_tokens": 1}},
+            {"type": "message_stop"},
+        ]
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        for event in events:
+            self.wfile.write(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n".encode())
+            self.wfile.flush()
+        self.close_connection = True
 
 
 ai = ThreadingHTTPServer(("", 9000), Ai)

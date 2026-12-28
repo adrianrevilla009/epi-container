@@ -16,6 +16,7 @@ public record EpiProperties(
             double maxCpu,
             DataSize maxMemory,
             Duration maxDuration,
+            Duration maxHookDuration,
             DataSize maxResultSize,
             DataSize maxLogSize) {}
 
@@ -23,6 +24,7 @@ public record EpiProperties(
      * @param enabled if not, projects can't request anything outside their container
      * @param internalPort where the gateway reaches the backend
      * @param certificateFile the outbound proxy's certificate authority
+     * @param extraCertificatesFile more authorities for containers to trust, such as a company's own; need not exist
      * @param proxyContainer the Docker container of the outbound proxy
      * @param proxyAddress the outbound proxy, as host and port, as a run's container sees it
      * @param aiContainer the Docker container of the AI route
@@ -32,6 +34,7 @@ public record EpiProperties(
             boolean enabled,
             int internalPort,
             Path certificateFile,
+            Path extraCertificatesFile,
             String proxyContainer,
             String proxyAddress,
             String aiContainer,

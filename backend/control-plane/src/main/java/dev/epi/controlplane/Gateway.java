@@ -2,14 +2,15 @@ package dev.epi.controlplane;
 
 import dev.epi.runner.ContainerSpec;
 import dev.epi.schema.EpiConfig;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
-import java.security.MessageDigest;
 import java.security.SecureRandom;
-import java.security.cert.X509Certificate;
+import java.security.cert.Certificate;
+import java.security.cert.CertificateFactory;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HexFormat;
@@ -27,15 +28,19 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Decides what the gateway lets through. Each run gets a token that is only good for what the
- * run was granted, and only while its steps run.
+ * run was granted, and only from building its image to the end of its steps.
  */
 @Component
 class Gateway {
 
-    /** What a container needs in order to use the gateway. */
-    record Access(String certificates, Map<String, String> environment) {
+    /**
+     * What a container needs in order to use the gateway.
+     *
+     * @param proxy the outbound proxy with the run's token, or null if the run has no network
+     */
+    record Access(String proxy, Map<String, String> environment, Map<String, byte[]> files) {
 
-        static final Access NONE = new Access(null, Map.of());
+        static final Access NONE = new Access(null, Map.of(), Map.of());
     }
 
     /** @param secrets the real value of each placeholder that may be used with the host */
@@ -48,6 +53,15 @@ class Gateway {
     /** Programs differ in where they look for certificate authorities. */
     private static final List<String> CERTIFICATE_VARIABLES = List.of("SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS",
             "CURL_CA_BUNDLE", "GIT_SSL_CAINFO", "REQUESTS_CA_BUNDLE", "PIP_CERT", "CARGO_HTTP_CAINFO");
+
+    /** The Epi agent listens here and passes everything on to the outbound proxy with the run's token. */
+    private static final String RELAY_HOST = "127.0.0.1";
+    private static final int RELAY_PORT = 7071;
+
+    private static final String PEM_FILE = "certificates.pem";
+    private static final String JAVA_FILE = "certificates.p12";
+    /** Java wants one, although the file has only public certificates in it. */
+    private static final String JAVA_FILE_PASSWORD = "changeit";
 
     private record Grant(UUID runId, boolean ai, List<String> hosts) {}
 
@@ -106,19 +120,30 @@ class Gateway {
         requests.describe().forEach(line -> audit.record(run, Audit.Kind.GRANT, line, true));
 
         String proxy = "http://epi:" + token + "@" + settings.proxyAddress();
+        environment.put("EPI_PROXY", proxy);
         for (String name : List.of("HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy")) {
-            environment.put(name, proxy);
+            environment.put(name, "http://" + RELAY_HOST + ":" + RELAY_PORT);
         }
         String direct = "localhost,127.0.0.1," + settings.aiAddress().split(":")[0];
         environment.put("NO_PROXY", direct);
         environment.put("no_proxy", direct);
         environment.put("NODE_USE_ENV_PROXY", "1");
-        CERTIFICATE_VARIABLES.forEach(name -> environment.put(name, ContainerSpec.CERTIFICATES_FILE));
+        CERTIFICATE_VARIABLES.forEach(name -> environment.put(name, ContainerSpec.FILES + PEM_FILE));
+        environment.put("JAVA_TOOL_OPTIONS", String.join(" ",
+                "-Dhttp.proxyHost=" + RELAY_HOST, "-Dhttp.proxyPort=" + RELAY_PORT,
+                "-Dhttps.proxyHost=" + RELAY_HOST, "-Dhttps.proxyPort=" + RELAY_PORT,
+                "-Dhttp.nonProxyHosts=localhost|127.0.0.1",
+                "-Djavax.net.ssl.trustStore=" + ContainerSpec.FILES + JAVA_FILE,
+                "-Djavax.net.ssl.trustStorePassword=" + JAVA_FILE_PASSWORD));
+        // Maven ignores the settings above unless it is told not to.
+        environment.put("MAVEN_ARGS", "-Daether.connector.http.useSystemProperties=true");
         if (requests.ai()) {
             environment.put("ANTHROPIC_BASE_URL", "http://" + settings.aiAddress());
             environment.put("ANTHROPIC_AUTH_TOKEN", token);
+            // Claude Code would otherwise try to reach hosts that are not part of the AI route.
+            environment.put("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");
         }
-        return new Access(certificates(), environment);
+        return new Access(proxy, environment, certificates());
     }
 
     HostDecision authorizeHost(String token, String host, int port) {
@@ -154,7 +179,7 @@ class Gateway {
     private Optional<Grant> find(String token) {
         return db.sql("""
                 select run_id, ai, hosts from run_grants join runs on runs.id = run_id
-                 where token_hash = ? and state in ('PREPARING', 'RUNNING')
+                 where token_hash = ? and state in ('PROVISIONING', 'PREPARING', 'RUNNING')
                 """)
                 .param(hash(token))
                 .query((row, n) -> new Grant(row.getObject("run_id", UUID.class), row.getBoolean("ai"),
@@ -169,32 +194,41 @@ class Gateway {
     }
 
     private static byte[] hash(String token) {
-        try {
-            return MessageDigest.getInstance("SHA-256").digest(token.getBytes(StandardCharsets.UTF_8));
-        } catch (GeneralSecurityException e) {
-            throw new IllegalStateException(e);
-        }
+        return ProjectArchive.sha256().digest(token.getBytes(StandardCharsets.UTF_8));
     }
 
     /**
      * The usual public authorities and the outbound proxy's own, which signs its
-     * certificates for hosts that need a secret.
+     * certificates for hosts that need a secret, and those that you added. Once for Java and once for everything else.
      */
-    private String certificates() {
-        var pem = new StringBuilder();
-        try {
-            pem.append(Files.readString(settings.certificateFile())).append('\n');
+    private Map<String, byte[]> certificates() {
+        try (var own = Files.newInputStream(settings.certificateFile())) {
+            List<Certificate> authorities = new ArrayList<>();
+            authorities.add(CertificateFactory.getInstance("X.509").generateCertificate(own));
+            if (Files.exists(settings.extraCertificatesFile())) {
+                try (var extra = Files.newInputStream(settings.extraCertificatesFile())) {
+                    authorities.addAll(CertificateFactory.getInstance("X.509").generateCertificates(extra));
+                }
+            }
             var factory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
             factory.init((KeyStore) null);
+            authorities.addAll(List.of(((X509TrustManager) factory.getTrustManagers()[0]).getAcceptedIssuers()));
+
+            var pem = new StringBuilder();
+            var forJava = KeyStore.getInstance("PKCS12");
+            forJava.load(null, null);
             var encoder = Base64.getMimeEncoder(64, new byte[] {'\n'});
-            for (X509Certificate authority : ((X509TrustManager) factory.getTrustManagers()[0]).getAcceptedIssuers()) {
+            for (Certificate authority : authorities) {
                 pem.append("-----BEGIN CERTIFICATE-----\n")
                         .append(encoder.encodeToString(authority.getEncoded()))
                         .append("\n-----END CERTIFICATE-----\n");
+                forJava.setCertificateEntry("authority-" + forJava.size(), authority);
             }
+            var javaFile = new ByteArrayOutputStream();
+            forJava.store(javaFile, JAVA_FILE_PASSWORD.toCharArray());
+            return Map.of(PEM_FILE, pem.toString().getBytes(StandardCharsets.US_ASCII), JAVA_FILE, javaFile.toByteArray());
         } catch (IOException | GeneralSecurityException e) {
             throw new IllegalStateException("Could not read the gateway's certificate", e);
         }
-        return pem.toString();
     }
 }

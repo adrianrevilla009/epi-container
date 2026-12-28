@@ -70,10 +70,9 @@ class DockerRunnerTest extends RunnerContract {
                 var withGateway = new DockerRunner(UUID.randomUUID(), Map.of(gateway, "epi-proxy"))) {
             UUID run = UUID.randomUUID();
             String container = withGateway.create(
-                    new ContainerSpec(run, image(), 1, 256L << 20, LIFETIME, "a certificate"));
+                    new ContainerSpec(run, image(), 1, 256L << 20, LIFETIME, true, Map.of(), Map.of()));
             try {
                 assertThat(output(withGateway, container, "wget -T 3 -q -O- http://epi-proxy:8080/f")).isEqualTo("hi\n");
-                assertThat(output(withGateway, container, "cat " + ContainerSpec.CERTIFICATES_FILE)).isEqualTo("a certificate");
                 assertThat(output(withGateway, container, "wget -T 3 -q -O- http://1.1.1.1; timeout 5 nslookup -type=a example.com"))
                         .doesNotContain("Name:\texample.com");
                 assertThat(output(withGateway, container, "ip route")).doesNotContain("default");

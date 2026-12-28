@@ -52,12 +52,15 @@ cat >>"$work/project/.epi/epi.yaml" <<'YAML'
 YAML
 cp -r "$root/tests/hostile" "$work/hostile"
 cp -r "$root/tests/npm" "$work/npm"
-cp "${EXTRA_CA:-/dev/null}" "$work/npm/extra-ca.pem"
-for project in project hostile npm; do git -C "$work/$project" init -q; done
+cp -r "$root/tests/ai" "$work/ai"
+# EXTRA_CA is for computers whose own proxy signs certificates.
+cp "${EXTRA_CA:-/dev/null}" "$work/ai/extra-ca.pem"
+for project in project hostile npm ai; do git -C "$work/$project" init -q; done
 cd "$work"
 
 step "one command starts everything"
 "$root/bin/epi-server" start 2>&1 | tail -3
+[ -z "${EXTRA_CA:-}" ] || cp "$EXTRA_CA" "$EPI_HOME/extra-ca.pem"
 cat >>"$EPI_HOME/secrets" <<'TEXT'
 ANTHROPIC_API_KEY=real-ai-key
 SERVICE_TOKEN=real-service-value
@@ -93,6 +96,14 @@ grep -q 403 <<<"$answer" || fail "it still works: $answer"
 step "npm install works for approved hosts only"
 epi approve npm >/dev/null
 epi run npm install || fail "npm could not install from an approved host"
+
+step "Claude Code works on a spec, and its changes come back as a branch"
+epi approve ai >/dev/null
+epi run ai feature || fail "the AI workflow failed"
+branch=$(git -C ai branch --list 'epi/*' --format '%(refname:short)')
+[ "$(git -C ai show "$branch:feature.txt")" = made-by-the-ai ] || fail "the branch does not have the change"
+[ ! -e ai/feature.txt ] || fail "the working folder was changed"
+epi run ai feature 2>&1 | grep -q "RUN npm" && fail "the image was built again"
 
 step "stopping the CLI stops the run"
 # A script's background programs ignore Ctrl-C, so this sends TERM, which the CLI handles the same way.

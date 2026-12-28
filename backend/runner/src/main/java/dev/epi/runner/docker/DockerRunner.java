@@ -2,8 +2,12 @@ package dev.epi.runner.docker;
 
 import com.github.dockerjava.api.DockerClient;
 import com.github.dockerjava.api.async.ResultCallback;
+import com.github.dockerjava.api.command.BuildImageResultCallback;
 import com.github.dockerjava.api.exception.ConflictException;
+import com.github.dockerjava.api.exception.DockerClientException;
+import com.github.dockerjava.api.exception.DockerException;
 import com.github.dockerjava.api.exception.NotFoundException;
+import com.github.dockerjava.api.model.BuildResponseItem;
 import com.github.dockerjava.api.model.Capability;
 import com.github.dockerjava.api.model.Container;
 import com.github.dockerjava.api.model.ContainerNetwork;
@@ -18,6 +22,8 @@ import com.github.dockerjava.core.DockerClientImpl;
 import com.github.dockerjava.httpclient5.ApacheDockerHttpClient;
 import dev.epi.runner.AgentRunner;
 import dev.epi.runner.ContainerSpec;
+import dev.epi.runner.ImageBuild;
+import dev.epi.runner.OutputListener;
 import dev.epi.runner.RunnerException;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -26,7 +32,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -91,10 +99,70 @@ public final class DockerRunner extends AgentRunner implements Closeable {
     }
 
     @Override
+    public String build(ImageBuild build, OutputListener output) {
+        String image = "epi-image:" + build.key();
+        try {
+            docker.inspectImageCmd(image).exec();
+            return image;
+        } catch (NotFoundException notBuiltYet) {
+            // build it below
+        }
+        // Docker's classic builder, because the newer one can't use a run's own network.
+        try (InputStream context = Files.newInputStream(build.context()); var progress = new BuildProgress(output)) {
+            var command = docker.buildImageCmd()
+                    .withTarInputStream(context)
+                    .withDockerfilePath(build.dockerfile())
+                    .withTags(Set.of(image))
+                    .withLabels(Map.of("dev.epi.image", "true"))
+                    .withForcerm(true)
+                    .withMemory(build.memoryBytes())
+                    .withMemswap(build.memoryBytes())
+                    .withNetworkMode(build.proxy() == null ? "none" : network(build.runId()));
+            build.arguments().forEach(command::withBuildArg);
+            if (build.target() != null) {
+                command.withTarget(build.target());
+            }
+            if (build.proxy() != null) {
+                // Docker keeps arguments with these names out of the image and its history.
+                for (String name : List.of("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy")) {
+                    command.withBuildArg(name, build.proxy());
+                }
+            }
+            command.exec(progress);
+            progress.awaitImageId(build.timeout().toMillis(), TimeUnit.MILLISECONDS);
+        } catch (IOException e) {
+            throw new RunnerException("Could not read the build context", e);
+        } catch (DockerClientException | DockerException e) {
+            if (Thread.currentThread().isInterrupted()) {
+                throw new RunnerException("Interrupted", e);
+            }
+            throw new RunnerException("The image could not be built: " + e.getMessage(), e);
+        }
+        return image;
+    }
+
+    private static final class BuildProgress extends BuildImageResultCallback {
+
+        private final OutputListener output;
+
+        BuildProgress(OutputListener output) {
+            this.output = output;
+        }
+
+        @Override
+        public void onNext(BuildResponseItem item) {
+            if (item.getStream() != null) {
+                output.onOutput(OutputListener.Stream.STDOUT, item.getStream().getBytes(StandardCharsets.UTF_8));
+            }
+            super.onNext(item);
+        }
+    }
+
+    @Override
     public String create(ContainerSpec spec) {
         String architecture = architectureOf(spec.image());
         HostConfig host = HostConfig.newHostConfig()
-                .withNetworkMode(spec.usesGateway() ? createNetwork(spec.runId()) : "none")
+                .withNetworkMode(spec.usesGateway() ? network(spec.runId()) : "none")
                 .withCapDrop(Capability.ALL)
                 .withSecurityOpts(List.of("no-new-privileges"))
                 .withPrivileged(false)
@@ -106,13 +174,15 @@ public final class DockerRunner extends AgentRunner implements Closeable {
                 .withAutoRemove(true)
                 .withLogConfig(new LogConfig(LogConfig.LoggingType.JSON_FILE, Map.of("max-size", "1m", "max-file", "1")));
 
+        List<String> environment = new ArrayList<>(List.of("HOME=/home/epi"));
+        spec.environment().forEach((name, value) -> environment.add(name + "=" + value));
         String id = attempt("create the container", () -> docker.createContainerCmd(spec.image())
                 .withName(nameOf(spec.runId()))
                 .withLabels(labels(spec.runId()))
                 .withHostConfig(host)
                 .withUser(USER + ":" + USER)
                 .withWorkingDir("/workspace")
-                .withEnv("HOME=/home/epi")
+                .withEnv(environment)
                 .withHealthcheck(new HealthCheck().withTest(List.of("NONE")))
                 .withEntrypoint(AGENT, "serve", "-max-lifetime", spec.maxLifetime().toSeconds() + "s")
                 .withCmd(List.of())
@@ -120,7 +190,7 @@ public final class DockerRunner extends AgentRunner implements Closeable {
                 .getId());
         attempt("prepare the container", () -> docker.copyArchiveToContainerCmd(id)
                 .withRemotePath("/")
-                .withTarInputStream(new ByteArrayInputStream(containerFiles(architecture, spec.certificates())))
+                .withTarInputStream(new ByteArrayInputStream(containerFiles(architecture, spec.files())))
                 .exec());
         attempt("start the container", () -> docker.startContainerCmd(id).exec());
         waitForAgent(id);
@@ -138,8 +208,13 @@ public final class DockerRunner extends AgentRunner implements Closeable {
     /**
      * Each run gets a network of its own, so runs can't reach each other. "internal" means that it has no
      * way out, and "isolated" that this computer's own services can't be reached through it either.
+     * If the run built an image, its network already exists.
      */
-    private String createNetwork(UUID run) {
+    private String network(UUID run) {
+        List<Network> existing = networks(run);
+        if (!existing.isEmpty()) {
+            return existing.getFirst().getId();
+        }
         if (gateway.isEmpty()) {
             throw new RunnerException("This backend runs without a gateway, so containers can't have a network");
         }
@@ -174,7 +249,7 @@ public final class DockerRunner extends AgentRunner implements Closeable {
     }
 
     /** The agent, owned by root so that project code can't replace it, and directories that project code can use. */
-    private static byte[] containerFiles(String architecture, String certificates) {
+    private static byte[] containerFiles(String architecture, Map<String, byte[]> files) {
         var bytes = new ByteArrayOutputStream();
         try (InputStream agent = DockerRunner.class.getResourceAsStream("/epi-agent/" + architecture);
                 var tar = new TarArchiveOutputStream(bytes)) {
@@ -184,9 +259,10 @@ public final class DockerRunner extends AgentRunner implements Closeable {
             byte[] program = agent.readAllBytes();
             addEntry(tar, "epi/", 0, 0755, new byte[0]);
             addEntry(tar, "epi/agent", 0, 0755, program);
-            if (certificates != null) {
-                addEntry(tar, ContainerSpec.CERTIFICATES_FILE.substring(1), 0, 0644,
-                        certificates.getBytes(StandardCharsets.UTF_8));
+            String directory = ContainerSpec.FILES.substring(1);
+            addEntry(tar, directory, 0, 0755, new byte[0]);
+            for (var file : files.entrySet()) {
+                addEntry(tar, directory + file.getKey(), 0, 0644, file.getValue());
             }
             addEntry(tar, "home/epi/", USER, 0755, new byte[0]);
             addEntry(tar, "workspace/", USER, 0755, new byte[0]);

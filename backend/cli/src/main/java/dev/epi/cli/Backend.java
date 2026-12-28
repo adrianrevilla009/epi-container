@@ -99,9 +99,18 @@ final class Backend {
         return json(send(request("/v1/runs/" + run + "/logs?after=" + after)));
     }
 
-    /** @return the archive, or null if the run kept nothing */
+    /** @return the archive, or null if the run kept no files */
     byte[] results(UUID run) throws IOException, InterruptedException {
-        HttpResponse<byte[]> response = http.send(request("/v1/runs/" + run + "/results").build(), BodyHandlers.ofByteArray());
+        return optional("/v1/runs/" + run + "/results");
+    }
+
+    /** @return the run's changes, or null if it kept none */
+    byte[] patch(UUID run) throws IOException, InterruptedException {
+        return optional("/v1/runs/" + run + "/patch");
+    }
+
+    private byte[] optional(String path) throws IOException, InterruptedException {
+        HttpResponse<byte[]> response = http.send(request(path).build(), BodyHandlers.ofByteArray());
         return response.statusCode() == 404 ? null : checked(response);
     }
 

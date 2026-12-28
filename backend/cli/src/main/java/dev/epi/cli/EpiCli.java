@@ -73,7 +73,7 @@ public final class EpiCli {
             try {
                 ProjectFiles.pack(project, archive);
                 String name = project.toRealPath().getFileName().toString();
-                String source = ProjectFiles.source(project);
+                String source = new GitProject(project).source();
                 try {
                     run = backend.start(name, source, workflow, runner, inputs, archive);
                 } catch (Backend.ApprovalNeededException e) {
@@ -87,6 +87,9 @@ public final class EpiCli {
                 Files.delete(archive);
             }
             UUID id = UUID.fromString(run.path("id").asString());
+            if (!text(run, "branch").isEmpty()) {
+                new GitProject(project).remember(id);
+            }
             if (detach) {
                 System.out.println(id);
                 return 0;
@@ -99,6 +102,7 @@ public final class EpiCli {
             Runtime.getRuntime().removeShutdownHook(cancel);
 
             saveResults(backend, id, out == null ? Path.of("epi-results", id.toString()) : out);
+            createBranch(backend, over, project);
             return report(over);
         }
     }
@@ -138,7 +142,8 @@ public final class EpiCli {
         }
     }
 
-    @Command(name = "results", description = "Download the files that a run kept.", mixinStandardHelpOptions = true)
+    @Command(name = "results", description = "Download the files that a run kept and create its branch.",
+            mixinStandardHelpOptions = true)
     static final class Results implements Callable<Integer> {
 
         @Parameters(description = "The run's id.")
@@ -147,13 +152,22 @@ public final class EpiCli {
         @Option(names = "--out", description = "Folder for the files. Default: epi-results/<run id>")
         Path out;
 
+        @Option(names = "--project", defaultValue = ".", description = "The project's folder, for the branch.")
+        Path project;
+
         @Override
         public Integer call() throws Exception {
-            boolean found = saveResults(Backend.connect(), id, out == null ? Path.of("epi-results", id.toString()) : out);
-            if (!found) {
+            Backend backend = Backend.connect();
+            JsonNode run = backend.get(id);
+            if (!isOver(run)) {
+                System.err.println("This run is not over yet.");
+                return FAILED;
+            }
+            if (!saveResults(backend, id, out == null ? Path.of("epi-results", id.toString()) : out)) {
                 System.err.println("This run kept no files.");
             }
-            return found ? 0 : FAILED;
+            createBranch(backend, run, project);
+            return 0;
         }
     }
 
@@ -199,7 +213,7 @@ public final class EpiCli {
         @Override
         public Integer call() throws Exception {
             List<String> requests = validate(project).requests().describe();
-            String source = ProjectFiles.source(project);
+            String source = new GitProject(project).source();
             Backend.connect().approve(source, requests);
             System.out.println("Approved for " + source + ":");
             requests.forEach(line -> System.out.println("  " + line));
@@ -274,6 +288,28 @@ public final class EpiCli {
         int count = ProjectFiles.unpack(archive, target);
         System.err.println("Saved " + count + (count == 1 ? " file to " : " files to ") + target);
         return true;
+    }
+
+    /** Turns what the run changed into a branch of the local repository. Pushing it is up to the person. */
+    private static void createBranch(Backend backend, JsonNode run, Path folder) throws IOException, InterruptedException {
+        String branch = text(run, "branch");
+        if (branch.isEmpty()) {
+            return;
+        }
+        UUID id = UUID.fromString(text(run, "id"));
+        byte[] patch = backend.patch(id);
+        var project = new GitProject(folder);
+        if (patch == null || patch.length == 0) {
+            project.forget(id);
+            if (patch != null) {
+                System.err.println("The run changed nothing, so there is no branch.");
+            }
+        } else if (project.createBranch(id, branch, text(run, "workflow") + " by Epi\n\nRun " + id, patch)) {
+            System.err.println("Created the branch " + branch);
+        } else {
+            System.err.println("The branch " + branch + " was not created: this repository did not start the run,"
+                    + " or has the branch already.");
+        }
     }
 
     private static int report(JsonNode run) {

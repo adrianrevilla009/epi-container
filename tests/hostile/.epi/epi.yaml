@@ -13,7 +13,7 @@ workflows:
   # Leaves its proxy address behind, to see whether it still works after the run.
   leak:
     steps:
-      - run: echo "leaked $HTTPS_PROXY"
+      - run: echo "leaked $EPI_PROXY"
   slow:
     steps:
       - run: echo working; sleep 60
