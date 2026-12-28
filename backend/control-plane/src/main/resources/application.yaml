@@ -1,0 +1,29 @@
+server:
+  # Local mode: nothing outside this computer can connect.
+  address: 127.0.0.1
+  port: 7600
+spring:
+  application:
+    name: epi
+  datasource:
+    url: ${EPI_DB_URL:jdbc:postgresql://127.0.0.1:7601/epi}
+    username: ${EPI_DB_USER:epi}
+    password: ${EPI_DB_PASSWORD:epi}
+  servlet:
+    multipart:
+      max-file-size: 200MB
+      max-request-size: 201MB
+  threads:
+    virtual:
+      enabled: true
+epi:
+  token-file: ${EPI_TOKEN_FILE:${user.home}/.epi/token}
+  cleanup-interval: 15s
+  limits:
+    max-running: 4
+    max-cpu: 8
+    max-memory: 16GB
+    # The longest that AWS allows, so that a project that works here also fits there.
+    max-duration: 8h
+    max-result-size: 50MB
+    max-log-size: 10MB

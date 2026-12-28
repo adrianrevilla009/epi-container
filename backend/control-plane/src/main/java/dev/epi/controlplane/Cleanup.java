@@ -1,0 +1,66 @@
+package dev.epi.controlplane;
+
+import dev.epi.runner.ContainerInfo;
+import dev.epi.runner.Runner;
+import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.context.event.ContextRefreshedEvent;
+import org.springframework.context.event.EventListener;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Component;
+
+/**
+ * Destroys containers that nothing takes care of any more, and closes their runs.
+ * That happens when the backend was killed, when destroying failed, or when a run expired.
+ * It compares what exists with the database, so it does not matter how things went wrong.
+ */
+@Component
+public class Cleanup {
+
+    private static final Logger log = LoggerFactory.getLogger(Cleanup.class);
+
+    private final RunStore store;
+    private final RunService runs;
+
+    public Cleanup(RunStore store, RunService runs, SingleInstance onlyBackend) {
+        // SingleInstance is a parameter so that it is certain to hold: with a second
+        // backend on the same database, each would clean up the other's runs.
+        this.store = store;
+        this.runs = runs;
+    }
+
+    @EventListener(ContextRefreshedEvent.class)
+    @Scheduled(fixedDelayString = "${epi.cleanup-interval}", initialDelayString = "${epi.cleanup-interval}")
+    public void cleanUp() {
+        for (Runner runner : runs.runners().values()) {
+            try {
+                cleanUp(runner);
+            } catch (RuntimeException e) {
+                log.warn("Cleanup on '{}' failed and will be tried again", runner.name(), e);
+            }
+        }
+    }
+
+    private void cleanUp(Runner runner) {
+        for (ContainerInfo container : runner.list()) {
+            UUID run = container.runId();
+            if (!runs.isActive(run) || runs.isExpired(run)) {
+                log.info("Destroying the leftover container of run {}", run);
+                runner.destroy(container.id());
+            }
+        }
+        for (Run run : store.unfinished()) {
+            if (run.runner().equals(runner.name()) && !runs.isActive(run.id())) {
+                close(run);
+            }
+        }
+    }
+
+    private void close(Run run) {
+        if (run.state() != RunState.FAILED) {
+            store.transition(run.id(), RunState.FAILED, "The backend stopped during this run");
+        }
+        store.transition(run.id(), RunState.DESTROYED, null);
+    }
+}

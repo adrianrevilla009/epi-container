@@ -1,0 +1,133 @@
+package dev.epi.cli;
+
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.ConnectException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpRequest.BodyPublisher;
+import java.net.http.HttpRequest.BodyPublishers;
+import java.net.http.HttpResponse;
+import java.net.http.HttpResponse.BodyHandlers;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.Map;
+import java.util.UUID;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/** The Epi backend's API. */
+final class Backend {
+
+    private static final JsonMapper JSON = new JsonMapper();
+
+    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+    private final String url;
+    private final String token;
+
+    private Backend(String url, String token) {
+        this.url = url;
+        this.token = token;
+    }
+
+    static Backend connect() throws IOException {
+        Path file = Path.of(environment("EPI_TOKEN_FILE", Path.of(System.getProperty("user.home"), ".epi", "token").toString()));
+        if (Files.notExists(file)) {
+            throw new IOException("There is no token in " + file + ". Start the backend once with bin/epi-server.");
+        }
+        return new Backend(environment("EPI_URL", "http://127.0.0.1:7600"), Files.readString(file).strip());
+    }
+
+    private static String environment(String name, String fallback) {
+        String value = System.getenv(name);
+        return value == null || value.isBlank() ? fallback : value;
+    }
+
+    JsonNode start(String project, String workflow, String runner, Map<String, String> inputs, Path archive)
+            throws IOException, InterruptedException {
+        String boundary = "epi-" + UUID.randomUUID();
+        String request = JSON.writeValueAsString(
+                Map.of("project", project, "workflow", workflow, "runner", runner, "inputs", inputs));
+        BodyPublisher body = BodyPublishers.concat(
+                BodyPublishers.ofString("--" + boundary + "\r\nContent-Disposition: form-data; name=\"request\"\r\n"
+                        + "Content-Type: application/json\r\n\r\n" + request + "\r\n--" + boundary
+                        + "\r\nContent-Disposition: form-data; name=\"archive\"; filename=\"project.tar.gz\"\r\n"
+                        + "Content-Type: application/gzip\r\n\r\n"),
+                BodyPublishers.ofFile(archive),
+                BodyPublishers.ofString("\r\n--" + boundary + "--\r\n"));
+        return json(send(request("").header("Content-Type", "multipart/form-data; boundary=" + boundary).POST(body)));
+    }
+
+    JsonNode list() throws IOException, InterruptedException {
+        return json(send(request("")));
+    }
+
+    JsonNode get(UUID run) throws IOException, InterruptedException {
+        return json(send(request("/" + run)));
+    }
+
+    JsonNode logs(UUID run, long after) throws IOException, InterruptedException {
+        return json(send(request("/" + run + "/logs?after=" + after)));
+    }
+
+    /** @return the archive, or null if the run kept nothing */
+    byte[] results(UUID run) throws IOException, InterruptedException {
+        HttpResponse<byte[]> response = http.send(request("/" + run + "/results").build(), BodyHandlers.ofByteArray());
+        return response.statusCode() == 404 ? null : checked(response);
+    }
+
+    void cancel(UUID run) throws IOException, InterruptedException {
+        send(request("/" + run + "/cancel").POST(BodyPublishers.noBody()));
+    }
+
+    void cancelQuietly(UUID run) {
+        try {
+            cancel(run);
+        } catch (IOException e) {
+            System.err.println("Could not stop the run: " + e.getMessage());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private HttpRequest.Builder request(String path) {
+        return HttpRequest.newBuilder(URI.create(url + "/v1/runs" + path)).header("Authorization", "Bearer " + token);
+    }
+
+    private byte[] send(HttpRequest.Builder request) throws IOException, InterruptedException {
+        try {
+            return checked(http.send(request.build(), BodyHandlers.ofByteArray()));
+        } catch (ConnectException e) {
+            throw new IOException("No backend at " + url + ". Start it with bin/epi-server.", e);
+        }
+    }
+
+    private static byte[] checked(HttpResponse<byte[]> response) throws IOException {
+        if (response.statusCode() < 300) {
+            return response.body();
+        }
+        String detail = switch (response.statusCode()) {
+            case 401 -> "The backend does not accept this token";
+            case 404 -> "There is no such run";
+            default -> detailOf(response.body());
+        };
+        throw new IOException(detail == null ? "The backend answered with status " + response.statusCode() : detail);
+    }
+
+    private static String detailOf(byte[] body) {
+        try {
+            return JSON.readTree(body).path("detail").asString(null);
+        } catch (RuntimeException notJson) {
+            return null;
+        }
+    }
+
+    private static JsonNode json(byte[] body) throws IOException {
+        try (InputStream in = new ByteArrayInputStream(body)) {
+            return JSON.readTree(in);
+        }
+    }
+}

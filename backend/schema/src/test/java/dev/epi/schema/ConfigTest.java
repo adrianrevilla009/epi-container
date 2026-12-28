@@ -1,0 +1,110 @@
+package dev.epi.schema;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.time.Duration;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+
+class ConfigTest {
+
+    private final EpiConfigParser parser = new EpiConfigParser();
+
+    @Test
+    void readsTheFullExample() {
+        EpiConfig config = parser.parse("""
+                version: 1
+                resources: { cpu: 2, memory: 4gb, max_duration: 2h, idle_pause: 15m }
+                hooks:
+                  after_start: ./scripts/seed-db.sh
+                workflows:
+                  fix-issue:
+                    inputs: [issue]
+                    steps:
+                      - agent: { spec: .epi/specs/fix-issue.md }
+                      - run: npm test
+                        timeout: 90s
+                    keep: { branch: "epi/*", files: [report/] }
+                requests:
+                  network: [registry.npmjs.org]
+                  secrets:
+                    - { name: STRIPE_TEST_KEY, host: api.stripe.com }
+                """);
+
+        assertThat(config.resources())
+                .isEqualTo(new EpiConfig.Resources(2, 4L << 30, Duration.ofHours(2), Duration.ofMinutes(15)));
+        EpiConfig.Workflow workflow = config.workflows().get("fix-issue");
+        assertThat(workflow.inputs()).containsExactly("issue");
+        assertThat(workflow.steps()).containsExactly(
+                new EpiConfig.Step(null, ".epi/specs/fix-issue.md", null),
+                new EpiConfig.Step("npm test", null, Duration.ofSeconds(90)));
+        assertThat(workflow.keep().files()).containsExactly("report/");
+        assertThat(config.requests().secrets()).containsExactly(new EpiConfig.Secret("STRIPE_TEST_KEY", "api.stripe.com"));
+    }
+
+    @Test
+    void fillsInDefaults() {
+        EpiConfig config = parser.parse("{version: 1, workflows: {test: {steps: [{run: make}]}}}");
+        assertThat(config.resources()).isEqualTo(new EpiConfig.Resources(1, 2L << 30, Duration.ofHours(1), null));
+        assertThat(config.requests().network()).isEmpty();
+        assertThat(config.workflows().get("test").keep().files()).isEmpty();
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            {workflows: {t: {steps: [{run: a}]}}}                                          | version
+            {version: 2, workflows: {t: {steps: [{run: a}]}}}                              | /version
+            {version: 1}                                                                   | workflows
+            {version: 1, workflow: {}, workflows: {t: {steps: [{run: a}]}}}                | workflow
+            {version: 1, workflows: {t: {steps: []}}}                                      | /workflows/t/steps
+            {version: 1, workflows: {t: {steps: [{timeout: 5m}]}}}                         | exactly one of
+            {version: 1, workflows: {t: {steps: [{run: a, agent: {spec: b}}]}}}            | exactly one of
+            {version: 1, workflows: {t: {steps: [{run: a}], keep: {files: [../x]}}}}       | inside the project
+            {version: 1, workflows: {t: {steps: [{run: a}], keep: {files: [/etc]}}}}       | inside the project
+            {version: 1, resources: {memory: lots}, workflows: {t: {steps: [{run: a}]}}}   | /resources/memory
+            {version: 1, requests: {network: ['*']}, workflows: {t: {steps: [{run: a}]}}}  | /requests/network/0
+            {version: 1, version: 1, workflows: {t: {steps: [{run: a}]}}}                  | not valid YAML
+            {version: 1                                                                    | not valid YAML
+            hello                                                                          | not a set of keys
+            """)
+    void explainsWhatIsWrong(String yaml, String expected) {
+        assertThatThrownBy(() -> parser.parse(yaml))
+                .isInstanceOf(InvalidConfigException.class)
+                .hasMessageContaining(expected);
+    }
+
+    @Test
+    void readsTheImageFromADevContainerWithComments() {
+        DevContainer container = DevContainer.parse("""
+                {
+                  // the base image
+                  "image": "node:22",
+                  "privileged": false,
+                  "postCreateCommand": "npm ci",
+                }
+                """);
+        assertThat(container.image()).isEqualTo("node:22");
+        assertThat(container.warnings()).singleElement().asString().contains("postCreateCommand");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "\"privileged\": true", "\"capAdd\": [\"SYS_ADMIN\"]", "\"securityOpt\": [\"seccomp=unconfined\"]",
+        "\"mounts\": [\"source=/,target=/host,type=bind\"]", "\"runArgs\": [\"--network=host\"]",
+        "\"initializeCommand\": \"rm -rf ~\""})
+    void refusesSettingsThatWeakenIsolation(String setting) {
+        assertThatThrownBy(() -> DevContainer.parse("{\"image\": \"node:22\", " + setting + "}"))
+                .isInstanceOf(InvalidConfigException.class)
+                .hasMessageContaining("not allowed");
+    }
+
+    @Test
+    void refusesADevContainerWithoutAnImage() {
+        assertThatThrownBy(() -> DevContainer.parse("{\"build\": {\"dockerfile\": \"Dockerfile\"}}"))
+                .hasMessageContaining("not supported yet")
+                .hasMessageContaining("'image' is required");
+    }
+}
