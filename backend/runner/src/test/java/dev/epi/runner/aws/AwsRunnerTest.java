@@ -62,6 +62,16 @@ class AwsRunnerTest extends RunnerContract {
     }
 
     @Test
+    void repeatsWhatGotNoAnswer() {
+        aws.loseNextAnswer.set(true);
+        String container = create(LIFETIME);
+        assertThat(aws.loseNextAnswer).isFalse();
+        aws.loseNextAnswer.set(true);
+        assertThat(sh(container, "echo x >> count; cat count").stdout()).isEqualTo("x\n");
+        assertThat(aws.loseNextAnswer).isFalse();
+    }
+
+    @Test
     void refusesAGatewayThatDoesNotExist() {
         assertThatThrownBy(() -> runner.create(
                 new ContainerSpec(UUID.randomUUID(), image(), 1, 1, LIFETIME, true, Map.of(), Map.of())))

@@ -23,6 +23,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
 import org.apache.commons.compress.archivers.zip.ZipFile;
@@ -77,6 +78,8 @@ import software.amazon.awssdk.services.s3.model.S3Object;
  */
 final class StandInForAws implements AutoCloseable {
 
+    /** Carries out the next request to any container, but breaks the connection instead of answering. */
+    final AtomicBoolean loseNextAnswer = new AtomicBoolean();
     private final String network = "epi-aws-" + UUID.randomUUID();
     private final Map<String, byte[]> objects = new ConcurrentHashMap<>();
     private final Map<String, String> images = new ConcurrentHashMap<>();
@@ -136,6 +139,9 @@ final class StandInForAws implements AutoCloseable {
                 } catch (IOException e) {
                     exchange.sendResponseHeaders(502, -1);
                     return;
+                }
+                if (loseNextAnswer.getAndSet(false)) {
+                    return; // closes the connection
                 }
                 exchange.sendResponseHeaders(response.statusCode(), response.statusCode() == 204 ? -1 : 0);
                 if (response.statusCode() != 204) {
@@ -339,11 +345,6 @@ final class StandInForAws implements AutoCloseable {
         @Override
         public void close() {}
     };
-
-    /** Forgets which containers exist, as if the backend had crashed at a bad moment. */
-    void loseRecords() {
-        objects.keySet().removeIf(key -> key.startsWith("runs/"));
-    }
 
     @Override
     public void close() {

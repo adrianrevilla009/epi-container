@@ -243,13 +243,18 @@ public final class AwsRunner extends AgentRunner {
     private void setUp(String id, ContainerSpec spec, int seconds) {
         var body = Map.of("env", spec.environment(), "files", spec.files(), "max_lifetime_seconds", seconds);
         Instant deadline = Instant.now().plus(START_TIMEOUT);
+        boolean answerLost = false;
         while (true) {
             try {
                 call(id, json("PUT", "/v1/setup", body), OutputStream.nullOutputStream(), Duration.ofSeconds(20));
                 return;
             } catch (Refused e) {
+                if (answerLost && e.status == 409) {
+                    return; // an earlier request got there
+                }
                 throw e;
-            } catch (RunnerException e) {
+            } catch (Unreachable e) {
+                answerLost = true;
                 if (Instant.now().isAfter(deadline) || isGone(id)) {
                     throw new RunnerException("The container did not become ready", e);
                 }
@@ -312,8 +317,11 @@ public final class AwsRunner extends AgentRunner {
 
     /** The agent answered, and said no. */
     private static final class Refused extends RunnerException {
-        Refused(String message) {
+        final int status;
+
+        Refused(int status, String message) {
             super(message);
+            this.status = status;
         }
     }
 
@@ -355,7 +363,7 @@ public final class AwsRunner extends AgentRunner {
                 yield new Unreachable("AWS refused the connection to the container", null);
             }
             case 429, 500, 502, 503, 504 -> new Unreachable("The container did not answer (" + status + ")", null);
-            default -> new Refused("The container could not do this: " + error);
+            default -> new Refused(status, "The container could not do this: " + error);
         };
     }
 
