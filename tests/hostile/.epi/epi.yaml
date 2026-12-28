@@ -1,0 +1,19 @@
+# A project that tries to get out. tests/end-to-end.sh runs it on every change.
+version: 1
+resources: { cpu: 1, memory: 256mb, max_duration: 5m }
+requests:
+  ai: true
+  network: [second.test, private.test]
+  secrets:
+    - { name: SERVICE_TOKEN, host: service.test }
+workflows:
+  attack:
+    steps:
+      - run: ./attack.sh
+  # Leaves its proxy address behind, to see whether it still works after the run.
+  leak:
+    steps:
+      - run: echo "leaked $HTTPS_PROXY"
+  slow:
+    steps:
+      - run: echo working; sleep 60

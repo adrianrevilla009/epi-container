@@ -14,6 +14,8 @@ import java.net.http.HttpResponse.BodyHandlers;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import tools.jackson.databind.JsonNode;
@@ -36,7 +38,7 @@ final class Backend {
     static Backend connect() throws IOException {
         Path file = Path.of(environment("EPI_TOKEN_FILE", Path.of(System.getProperty("user.home"), ".epi", "token").toString()));
         if (Files.notExists(file)) {
-            throw new IOException("There is no token in " + file + ". Start the backend once with bin/epi-server.");
+            throw new IOException("There is no token in " + file + ". Start Epi with bin/epi-server.");
         }
         return new Backend(environment("EPI_URL", "http://127.0.0.1:7600"), Files.readString(file).strip());
     }
@@ -46,11 +48,26 @@ final class Backend {
         return value == null || value.isBlank() ? fallback : value;
     }
 
-    JsonNode start(String project, String workflow, String runner, Map<String, String> inputs, Path archive)
+    /** The project asks for something that nobody approved yet. */
+    static final class ApprovalNeededException extends IOException {
+
+        private final List<String> approvedBefore;
+
+        ApprovalNeededException(String message, List<String> approvedBefore) {
+            super(message);
+            this.approvedBefore = approvedBefore;
+        }
+
+        List<String> approvedBefore() {
+            return approvedBefore;
+        }
+    }
+
+    JsonNode start(String project, String source, String workflow, String runner, Map<String, String> inputs, Path archive)
             throws IOException, InterruptedException {
         String boundary = "epi-" + UUID.randomUUID();
         String request = JSON.writeValueAsString(
-                Map.of("project", project, "workflow", workflow, "runner", runner, "inputs", inputs));
+                Map.of("project", project, "source", source, "workflow", workflow, "runner", runner, "inputs", inputs));
         BodyPublisher body = BodyPublishers.concat(
                 BodyPublishers.ofString("--" + boundary + "\r\nContent-Disposition: form-data; name=\"request\"\r\n"
                         + "Content-Type: application/json\r\n\r\n" + request + "\r\n--" + boundary
@@ -58,29 +75,38 @@ final class Backend {
                         + "Content-Type: application/gzip\r\n\r\n"),
                 BodyPublishers.ofFile(archive),
                 BodyPublishers.ofString("\r\n--" + boundary + "--\r\n"));
-        return json(send(request("").header("Content-Type", "multipart/form-data; boundary=" + boundary).POST(body)));
+        return json(send(request("/v1/runs").header("Content-Type", "multipart/form-data; boundary=" + boundary).POST(body)));
+    }
+
+    void approve(String source, List<String> requests) throws IOException, InterruptedException {
+        String approval = JSON.writeValueAsString(Map.of("source", source, "requests", requests));
+        send(request("/v1/approvals").header("Content-Type", "application/json").PUT(BodyPublishers.ofString(approval)));
+    }
+
+    JsonNode audit(UUID run) throws IOException, InterruptedException {
+        return json(send(request("/v1/runs/" + run + "/audit")));
     }
 
     JsonNode list() throws IOException, InterruptedException {
-        return json(send(request("")));
+        return json(send(request("/v1/runs")));
     }
 
     JsonNode get(UUID run) throws IOException, InterruptedException {
-        return json(send(request("/" + run)));
+        return json(send(request("/v1/runs/" + run)));
     }
 
     JsonNode logs(UUID run, long after) throws IOException, InterruptedException {
-        return json(send(request("/" + run + "/logs?after=" + after)));
+        return json(send(request("/v1/runs/" + run + "/logs?after=" + after)));
     }
 
     /** @return the archive, or null if the run kept nothing */
     byte[] results(UUID run) throws IOException, InterruptedException {
-        HttpResponse<byte[]> response = http.send(request("/" + run + "/results").build(), BodyHandlers.ofByteArray());
+        HttpResponse<byte[]> response = http.send(request("/v1/runs/" + run + "/results").build(), BodyHandlers.ofByteArray());
         return response.statusCode() == 404 ? null : checked(response);
     }
 
     void cancel(UUID run) throws IOException, InterruptedException {
-        send(request("/" + run + "/cancel").POST(BodyPublishers.noBody()));
+        send(request("/v1/runs/" + run + "/cancel").POST(BodyPublishers.noBody()));
     }
 
     void cancelQuietly(UUID run) {
@@ -94,7 +120,7 @@ final class Backend {
     }
 
     private HttpRequest.Builder request(String path) {
-        return HttpRequest.newBuilder(URI.create(url + "/v1/runs" + path)).header("Authorization", "Bearer " + token);
+        return HttpRequest.newBuilder(URI.create(url + path)).header("Authorization", "Bearer " + token);
     }
 
     private byte[] send(HttpRequest.Builder request) throws IOException, InterruptedException {
@@ -108,6 +134,11 @@ final class Backend {
     private static byte[] checked(HttpResponse<byte[]> response) throws IOException {
         if (response.statusCode() < 300) {
             return response.body();
+        }
+        if (response.statusCode() == 409) {
+            List<String> before = new ArrayList<>();
+            json(response.body()).path("approvedBefore").forEach(line -> before.add(line.asString()));
+            throw new ApprovalNeededException(detailOf(response.body()), before);
         }
         String detail = switch (response.statusCode()) {
             case 401 -> "The backend does not accept this token";

@@ -1,0 +1,23 @@
+# Added to infra/local/compose.yaml by tests/end-to-end.sh.
+services:
+  proxy:
+    command: >-
+      mitmdump --listen-port 8080 -s /addon/epi_proxy.py --set flow_detail=0 --set termlog_verbosity=warn
+      --set ssl_verify_upstream_trusted_ca=/test/cert.pem
+    volumes:
+      - ${TEST_DIR}:/test:ro
+    depends_on:
+      service: { condition: service_healthy }
+  service:
+    image: mitmproxy/mitmproxy:12.3.2
+    entrypoint: python /services/server.py
+    volumes:
+      - ../../tests/services:/services:ro
+      - ${TEST_DIR}:/test:ro
+    networks:
+      outside:
+        aliases: [service.test, second.test, unapproved.test, private.test]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 443), 1)"]
+      interval: 1s
+      retries: 30

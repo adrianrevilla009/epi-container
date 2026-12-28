@@ -2,6 +2,7 @@ package dev.epi.cli;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 import tools.jackson.databind.JsonNode;
 
@@ -34,6 +35,10 @@ final class LogPrinter {
             System.out.flush();
             System.err.flush();
         }
+    }
+
+    static String withoutControlCharacters(String text) {
+        return new String(withoutControlCharacters(text.getBytes(StandardCharsets.UTF_8)), StandardCharsets.UTF_8);
     }
 
     /**

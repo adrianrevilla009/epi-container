@@ -19,6 +19,7 @@ record RunPlan(
         List<EpiConfig.Step> steps,
         Map<String, String> environment,
         List<String> keepFiles,
+        EpiConfig.Requests requests,
         List<String> warnings) {
 
     static RunPlan create(
@@ -40,7 +41,7 @@ record RunPlan(
         checkSupported(config, workflow);
         checkLimits(config.resources(), limits);
         return new RunPlan(container.image(), config.resources(), workflow.steps(),
-                environment(workflow, inputs), workflow.keep().files(), container.warnings());
+                environment(workflow, inputs), workflow.keep().files(), config.requests(), container.warnings());
     }
 
     /** Valid settings that this version can't carry out are refused, so that nothing is skipped silently. */
@@ -54,9 +55,6 @@ record RunPlan(
         }
         if (config.hooks().afterStart() != null || config.hooks().beforeCollect() != null) {
             missing.add("'hooks'");
-        }
-        if (!config.requests().network().isEmpty() || !config.requests().secrets().isEmpty()) {
-            missing.add("'requests' (containers have no network yet)");
         }
         if (config.resources().idlePause() != null) {
             missing.add("'resources.idle_pause'");

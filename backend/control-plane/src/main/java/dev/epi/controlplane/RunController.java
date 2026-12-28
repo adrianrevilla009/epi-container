@@ -1,6 +1,5 @@
 package dev.epi.controlplane;
 
-import dev.epi.schema.InvalidConfigException;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -9,9 +8,7 @@ import java.util.Map;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
-import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -30,24 +27,26 @@ class RunController {
 
     private final RunService runs;
     private final RunStore store;
+    private final Audit audit;
 
-    RunController(RunService runs, RunStore store) {
+    RunController(RunService runs, RunStore store, Audit audit) {
         this.runs = runs;
         this.store = store;
+        this.audit = audit;
     }
 
-    record StartRequest(String project, String workflow, String runner, Map<String, String> inputs) {}
+    record StartRequest(String project, String source, String workflow, String runner, Map<String, String> inputs) {}
 
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @ResponseStatus(HttpStatus.CREATED)
     Run start(@RequestPart StartRequest request, @RequestPart MultipartFile archive) throws IOException {
-        if (request.project() == null || request.workflow() == null || request.runner() == null) {
-            throw new BadRequestException("project, workflow and runner are required");
+        if (request.project() == null || request.source() == null || request.workflow() == null || request.runner() == null) {
+            throw new BadRequestException("project, source, workflow and runner are required");
         }
         Path file = Files.createTempFile("epi-project-", ".tar.gz");
         archive.transferTo(file);
         Map<String, String> inputs = request.inputs() == null ? Map.of() : request.inputs();
-        return runs.start(request.project(), request.workflow(), request.runner(), inputs, file);
+        return runs.start(request.project(), request.source(), request.workflow(), request.runner(), inputs, file);
     }
 
     @GetMapping
@@ -64,6 +63,12 @@ class RunController {
     List<RunStore.Event> events(@PathVariable UUID id) {
         get(id);
         return store.events(id);
+    }
+
+    @GetMapping("/{id}/audit")
+    List<Audit.Entry> audit(@PathVariable UUID id) {
+        get(id);
+        return audit.of(id);
     }
 
     @GetMapping("/{id}/logs")
@@ -87,9 +92,4 @@ class RunController {
 
     @ResponseStatus(HttpStatus.NOT_FOUND)
     private static class NotFound extends RuntimeException {}
-
-    @ExceptionHandler({BadRequestException.class, InvalidConfigException.class})
-    ProblemDetail badRequest(RuntimeException e) {
-        return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, e.getMessage());
-    }
 }

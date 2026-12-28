@@ -3,6 +3,7 @@ package dev.epi.schema;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeSet;
 
 /** A valid {@code epi.yaml}, with defaults filled in. */
 public record EpiConfig(Resources resources, Hooks hooks, Map<String, Workflow> workflows, Requests requests) {
@@ -20,7 +21,20 @@ public record EpiConfig(Resources resources, Hooks hooks, Map<String, Workflow> 
     /** {@code branch} can be null. */
     public record Keep(String branch, List<String> files) {}
 
-    public record Requests(List<String> network, List<Secret> secrets) {}
+    /** What the project wants to reach outside its container. */
+    public record Requests(boolean ai, List<String> network, List<Secret> secrets) {
+
+        /** One line for each request, always in the same order. This is what a person approves. */
+        public List<String> describe() {
+            var lines = new TreeSet<String>();
+            if (ai) {
+                lines.add("use the AI, paid with your key");
+            }
+            network.forEach(host -> lines.add("reach " + host));
+            secrets.forEach(secret -> lines.add("use the secret " + secret.name() + " with " + secret.host()));
+            return List.copyOf(lines);
+        }
+    }
 
     public record Secret(String name, String host) {}
 }

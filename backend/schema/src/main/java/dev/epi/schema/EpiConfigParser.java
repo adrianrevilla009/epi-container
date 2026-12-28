@@ -72,6 +72,9 @@ public final class EpiConfigParser {
                     problems.add(where + "a step needs exactly one of 'run' and 'agent'");
                 }
                 if (step.has("agent")) {
+                    if (!root.path("requests").path("ai").asBoolean(false)) {
+                        problems.add(where + "an 'agent' step needs 'ai: true' in 'requests'");
+                    }
                     checkPath(where, step.path("agent").path("spec").asString(), problems);
                 }
             }
@@ -107,7 +110,9 @@ public final class EpiConfigParser {
                         duration(resources, "idle_pause")),
                 new EpiConfig.Hooks(text(hooks, "after_start"), text(hooks, "before_collect")),
                 Map.copyOf(workflows),
-                new EpiConfig.Requests(strings(root.path("requests").path("network")), List.copyOf(secrets)));
+                new EpiConfig.Requests(
+                        root.path("requests").path("ai").asBoolean(false),
+                        strings(root.path("requests").path("network")), List.copyOf(secrets)));
     }
 
     private static EpiConfig.Workflow workflow(JsonNode node) {

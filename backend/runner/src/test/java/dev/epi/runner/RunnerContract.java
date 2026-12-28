@@ -38,11 +38,15 @@ public abstract class RunnerContract {
 
     @AfterEach
     void destroyEverything() {
-        runner().list().forEach(container -> runner().destroy(container.id()));
+        runner().list().forEach(runner()::destroy);
     }
 
     protected String create(Duration lifetime) {
-        return runner().create(new ContainerSpec(UUID.randomUUID(), image(), 1, 256L << 20, lifetime));
+        return create(UUID.randomUUID(), lifetime);
+    }
+
+    private String create(UUID run, Duration lifetime) {
+        return runner().create(new ContainerSpec(run, image(), 1, 256L << 20, lifetime, null));
     }
 
     protected record Outcome(ExecResult result, String stdout, String stderr) {}
@@ -149,20 +153,21 @@ public abstract class RunnerContract {
 
     @Test
     void listsAndDestroysContainers() {
-        var spec = new ContainerSpec(UUID.randomUUID(), image(), 1, 256L << 20, LIFETIME);
-        String container = runner().create(spec);
-        assertThat(runner().list()).containsExactly(new ContainerInfo(container, spec.runId()));
-        runner().destroy(container);
+        UUID run = UUID.randomUUID();
+        create(run, LIFETIME);
+        assertThat(runner().list()).containsExactly(run);
+        runner().destroy(run);
         assertThat(runner().list()).isEmpty();
-        runner().destroy(container); // a second time is fine
+        runner().destroy(run); // a second time is fine
     }
 
     @Test
     void failsClearlyWhenTheContainerIsDestroyedDuringACommand() {
-        String container = create(LIFETIME);
+        UUID run = UUID.randomUUID();
+        String container = create(run, LIFETIME);
         assertThatThrownBy(() -> runner().exec(container,
                 Command.shell("echo started; sleep 60", Map.of(), Duration.ofSeconds(60)),
-                (stream, data) -> CompletableFuture.runAsync(() -> runner().destroy(container))))
+                (stream, data) -> CompletableFuture.runAsync(() -> runner().destroy(run))))
                 .isInstanceOf(RunnerException.class);
     }
 

@@ -29,6 +29,7 @@ class ConfigTest {
                         timeout: 90s
                     keep: { branch: "epi/*", files: [report/] }
                 requests:
+                  ai: true
                   network: [registry.npmjs.org]
                   secrets:
                     - { name: STRIPE_TEST_KEY, host: api.stripe.com }
@@ -43,6 +44,10 @@ class ConfigTest {
                 new EpiConfig.Step("npm test", null, Duration.ofSeconds(90)));
         assertThat(workflow.keep().files()).containsExactly("report/");
         assertThat(config.requests().secrets()).containsExactly(new EpiConfig.Secret("STRIPE_TEST_KEY", "api.stripe.com"));
+        assertThat(config.requests().describe()).containsExactly(
+                "reach registry.npmjs.org",
+                "use the AI, paid with your key",
+                "use the secret STRIPE_TEST_KEY with api.stripe.com");
     }
 
     @Test
@@ -62,6 +67,7 @@ class ConfigTest {
             {version: 1, workflows: {t: {steps: []}}}                                      | /workflows/t/steps
             {version: 1, workflows: {t: {steps: [{timeout: 5m}]}}}                         | exactly one of
             {version: 1, workflows: {t: {steps: [{run: a, agent: {spec: b}}]}}}            | exactly one of
+            {version: 1, workflows: {t: {steps: [{agent: {spec: b}}]}}}                    | needs 'ai: true'
             {version: 1, workflows: {t: {steps: [{run: a}], keep: {files: [../x]}}}}       | inside the project
             {version: 1, workflows: {t: {steps: [{run: a}], keep: {files: [/etc]}}}}       | inside the project
             {version: 1, resources: {memory: lots}, workflows: {t: {steps: [{run: a}]}}}   | /resources/memory

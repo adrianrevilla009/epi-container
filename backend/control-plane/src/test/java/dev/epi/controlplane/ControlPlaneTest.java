@@ -117,7 +117,7 @@ class ControlPlaneTest {
 
     @Test
     void failsClearlyWhenTheImageDoesNotExist() throws Exception {
-        Run run = waitUntilOver(runs.start("p", "test", "local", Map.of(),
+        Run run = waitUntilOver(runs.start("p", "s", "test", "local", Map.of(),
                 archive(workflow("true"), "{\"image\": \"epi.invalid/none:1\"}")));
         assertThat(run.outcome()).isEqualTo(Outcome.FAILED);
         assertThat(run.reason()).contains("epi.invalid/none:1");
@@ -134,10 +134,10 @@ class ControlPlaneTest {
     @Test
     void cleansUpWhatADeadBackendLeftBehind() {
         // A run that no thread of this process knows, as after a crash, and a container without any run.
-        Run abandoned = store.create(UUID.randomUUID(), "p", "test", "local");
+        Run abandoned = store.create(UUID.randomUUID(), "p", "s", "test", "local");
         store.transition(abandoned.id(), RunState.PROVISIONING, null);
-        docker.create(new ContainerSpec(abandoned.id(), IMAGE, 1, 64L << 20, Duration.ofMinutes(5)));
-        docker.create(new ContainerSpec(UUID.randomUUID(), IMAGE, 1, 64L << 20, Duration.ofMinutes(5)));
+        docker.create(new ContainerSpec(abandoned.id(), IMAGE, 1, 64L << 20, Duration.ofMinutes(5), null));
+        docker.create(new ContainerSpec(UUID.randomUUID(), IMAGE, 1, 64L << 20, Duration.ofMinutes(5), null));
 
         cleanup.cleanUp();
 
@@ -158,7 +158,7 @@ class ControlPlaneTest {
 
     @Test
     void refusesInvalidStateChanges() {
-        Run run = store.create(UUID.randomUUID(), "p", "test", "local");
+        Run run = store.create(UUID.randomUUID(), "p", "s", "test", "local");
         assertThatThrownBy(() -> store.transition(run.id(), RunState.RUNNING, null))
                 .isInstanceOf(IllegalStateException.class);
         assertThat(store.find(run.id()).orElseThrow().state()).isEqualTo(RunState.REQUESTED);
@@ -170,10 +170,10 @@ class ControlPlaneTest {
     void refusesWhatItCantDo() {
         assertThatThrownBy(() -> start(workflow("true"), "other", Map.of())).hasMessageContaining("has: test");
         assertThatThrownBy(() -> start(workflow("true"), "test", Map.of("x", "1"))).hasMessageContaining("Unknown inputs");
-        assertThatThrownBy(() -> runs.start("p", "test", "aws", Map.of(), archive(workflow("true"), "{}")))
+        assertThatThrownBy(() -> runs.start("p", "s", "test", "aws", Map.of(), archive(workflow("true"), "{}")))
                 .hasMessageContaining("Available: local");
         assertThatThrownBy(() -> start(
-                "{version: 1, requests: {network: [example.com]}, workflows: {test: {steps: [{run: a}]}}}", "test", Map.of()))
+                "{version: 1, hooks: {after_start: a}, workflows: {test: {steps: [{run: a}]}}}", "test", Map.of()))
                 .hasMessageContaining("Not supported yet");
         assertThatThrownBy(() -> start(
                 "{version: 1, resources: {memory: 900gb}, workflows: {test: {steps: [{run: a}]}}}", "test", Map.of()))
@@ -206,7 +206,7 @@ class ControlPlaneTest {
     }
 
     private Run start(String epiYaml, String workflow, Map<String, String> inputs) throws IOException {
-        return runs.start("p", workflow, "local", inputs, archive(epiYaml, "{\"image\": \"" + IMAGE + "\"}"));
+        return runs.start("p", "s", workflow, "local", inputs, archive(epiYaml, "{\"image\": \"" + IMAGE + "\"}"));
     }
 
     private static Path archive(String epiYaml, String devContainer) throws IOException {
