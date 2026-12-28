@@ -18,6 +18,7 @@ spring:
       enabled: true
 epi:
   token-file: ${EPI_TOKEN_FILE:${user.home}/.epi/token}
+  secrets-file: ${EPI_SECRETS_FILE:${user.home}/.epi/secrets}
   cleanup-interval: 15s
   limits:
     max-running: 4
@@ -27,3 +28,12 @@ epi:
     max-duration: 8h
     max-result-size: 50MB
     max-log-size: 10MB
+  # infra/local/compose.yaml has the other half of these settings.
+  gateway:
+    enabled: ${EPI_GATEWAY:false}
+    internal-port: 7700
+    certificate-file: /proxy-ca/mitmproxy-ca-cert.pem
+    proxy-container: ${EPI_PROXY_CONTAINER:epi-proxy}
+    proxy-address: epi-proxy:8080
+    ai-container: ${EPI_AI_CONTAINER:epi-ai}
+    ai-address: epi-ai:8080

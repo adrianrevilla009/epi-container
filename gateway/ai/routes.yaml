@@ -1,0 +1,21 @@
+# The AI route. A container sends its run's token; the backend checks it and answers with
+# the real key, which Traefik puts into the request in place of the token.
+http:
+  routers:
+    ai:
+      entryPoints: [ai]
+      rule: PathPrefix(`/v1/`)
+      middlewares: [authorize]
+      service: provider
+  middlewares:
+    authorize:
+      forwardAuth:
+        address: http://backend:7700/internal/ai/authorize
+        # Authorization is listed so that the run's token is removed: the answer never has this header.
+        authResponseHeaders: [X-Api-Key, Authorization]
+  services:
+    provider:
+      loadBalancer:
+        passHostHeader: false
+        servers:
+          - url: '{{ env "EPI_AI_URL" }}'

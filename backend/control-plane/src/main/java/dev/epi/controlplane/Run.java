@@ -7,6 +7,7 @@ import java.util.UUID;
 public record Run(
         UUID id,
         String project,
+        String source,
         String workflow,
         String runner,
         RunState state,

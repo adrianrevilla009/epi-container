@@ -17,15 +17,17 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
- * Lets only callers with the token in. The backend creates it on its first start,
+ * Lets only callers with the token in, except on {@link InternalPort}. The backend creates it on its first start,
  * in a file that only the current user can read, and the CLI reads it from there.
  */
 @Component
 class ApiToken extends OncePerRequestFilter {
 
     private final byte[] expected;
+    private final InternalPort internalPort;
 
-    ApiToken(EpiProperties properties) throws IOException {
+    ApiToken(EpiProperties properties, InternalPort internalPort) throws IOException {
+        this.internalPort = internalPort;
         expected = ("Bearer " + readOrCreate(properties.tokenFile())).getBytes(StandardCharsets.UTF_8);
     }
 
@@ -50,6 +52,15 @@ class ApiToken extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
+        boolean internal = request.getRequestURI().startsWith(InternalPort.PATH);
+        if (internal != internalPort.received(request)) {
+            response.sendError(HttpServletResponse.SC_NOT_FOUND);
+            return;
+        }
+        if (internal) {
+            chain.doFilter(request, response);
+            return;
+        }
         String header = request.getHeader("Authorization");
         if (header == null || !MessageDigest.isEqual(expected, header.getBytes(StandardCharsets.UTF_8))) {
             response.sendError(HttpServletResponse.SC_UNAUTHORIZED);

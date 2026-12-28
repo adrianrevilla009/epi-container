@@ -2,7 +2,6 @@ package dev.epi.controlplane;
 
 import dev.epi.controlplane.RunStore.LogStream;
 import dev.epi.runner.Command;
-import dev.epi.runner.ContainerInfo;
 import dev.epi.runner.ContainerSpec;
 import dev.epi.runner.ExecResult;
 import dev.epi.runner.OutputListener;
@@ -17,6 +16,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -41,6 +41,8 @@ public class RunService {
     private final RunStore store;
     private final Map<String, Runner> runners;
     private final EpiConfigParser parser;
+    private final Approvals approvals;
+    private final Gateway gateway;
     private final EpiProperties.Limits limits;
     private final Semaphore slots;
     /** Runs that a thread of this process takes care of. Cleanup leaves these alone until they expire. */
@@ -78,10 +80,13 @@ public class RunService {
     /** Ends a run early, on request. */
     private static final class CancelledException extends RuntimeException {}
 
-    public RunService(RunStore store, List<Runner> runners, EpiConfigParser parser, EpiProperties properties) {
+    RunService(RunStore store, List<Runner> runners, EpiConfigParser parser, Approvals approvals, Gateway gateway,
+            EpiProperties properties) {
         this.store = store;
         this.runners = runners.stream().collect(Collectors.toMap(Runner::name, Function.identity()));
         this.parser = parser;
+        this.approvals = approvals;
+        this.gateway = gateway;
         this.limits = properties.limits();
         this.slots = new Semaphore(limits.maxRunning(), true);
     }
@@ -89,9 +94,11 @@ public class RunService {
     /**
      * Checks the request and starts the run in the background.
      *
+     * @param source where the project comes from, such as its repository. Approvals belong to it
      * @param archive the project; this method takes over the file and deletes it
      */
-    public Run start(String project, String workflow, String runnerName, Map<String, String> inputs, Path archive) {
+    public Run start(String project, String source, String workflow, String runnerName, Map<String, String> inputs,
+            Path archive) {
         boolean started = false;
         try {
             Runner runner = runners.get(runnerName);
@@ -102,6 +109,8 @@ public class RunService {
             Map<String, String> files =
                     ProjectArchive.read(archive, Set.of(EpiConfigParser.FILE, DevContainer.FILE));
             RunPlan plan = RunPlan.create(files, workflow, inputs, parser, limits);
+            approvals.check(source, plan.requests().describe());
+            gateway.checkAvailable(plan.requests());
 
             UUID id = UUID.randomUUID();
             var activeRun = new ActiveRun();
@@ -109,7 +118,7 @@ public class RunService {
             active.put(id, activeRun);
             Run run;
             try {
-                run = store.create(id, project, workflow, runnerName);
+                run = store.create(id, project, source, workflow, runnerName);
             } catch (RuntimeException e) {
                 active.remove(id);
                 throw e;
@@ -189,14 +198,15 @@ public class RunService {
 
         advance(id, run, RunState.PROVISIONING);
         output.note("Creating a container from " + plan.image());
+        Gateway.Access access = gateway.open(id, plan.requests());
         String container = runner.create(new ContainerSpec(id, plan.image(), plan.resources().cpu(),
-                plan.resources().memoryBytes(), maxDuration.plus(SELF_DESTRUCT_MARGIN)));
+                plan.resources().memoryBytes(), maxDuration.plus(SELF_DESTRUCT_MARGIN), access.certificates()));
 
         advance(id, run, RunState.PREPARING);
         runner.upload(container, archive);
 
         advance(id, run, RunState.RUNNING);
-        String problem = runSteps(run, plan, runner, container, output);
+        String problem = runSteps(run, plan, access, runner, container, output);
 
         advance(id, run, RunState.COLLECTING);
         if (!plan.keepFiles().isEmpty()) {
@@ -206,14 +216,17 @@ public class RunService {
     }
 
     /** @return why the workflow failed, or null if every step succeeded */
-    private String runSteps(ActiveRun run, RunPlan plan, Runner runner, String container, RunLog output) {
+    private String runSteps(ActiveRun run, RunPlan plan, Gateway.Access access, Runner runner, String container,
+            RunLog output) {
+        Map<String, String> environment = new HashMap<>(plan.environment());
+        environment.putAll(access.environment());
         int number = 0;
         for (EpiConfig.Step step : plan.steps()) {
             number++;
             Duration remaining = Duration.between(Instant.now(), run.expiresAt);
             Duration timeout = plan.timeoutOf(step).compareTo(remaining) < 0 ? plan.timeoutOf(step) : remaining;
             output.note("Step " + number + " of " + plan.steps().size() + ": " + step.run());
-            ExecResult result = runner.exec(container, Command.shell(step.run(), plan.environment(), timeout),
+            ExecResult result = runner.exec(container, Command.shell(step.run(), environment, timeout),
                     (stream, data) -> output.output(
                             stream == OutputListener.Stream.STDOUT ? LogStream.STDOUT : LogStream.STDERR, data));
             if (!result.succeeded()) {
@@ -269,19 +282,10 @@ public class RunService {
 
     private void finish(UUID id, Runner runner) {
         try {
-            destroyContainers(runner, id);
+            runner.destroy(id);
             store.transition(id, RunState.DESTROYED, null);
         } catch (RuntimeException e) {
             log.error("Could not finish run {}; cleanup will", id, e);
-        }
-    }
-
-    /** Looks the container up by run, because a failed creation can leave one behind whose id nobody got. */
-    static void destroyContainers(Runner runner, UUID run) {
-        for (ContainerInfo container : runner.list()) {
-            if (container.runId().equals(run)) {
-                runner.destroy(container.id());
-            }
         }
     }
 

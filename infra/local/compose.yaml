@@ -1,17 +1,95 @@
-name: epi
+# Everything that Epi needs on one computer. Start it with bin/epi-server.
+#
+# Run containers are not in here. Each gets a network of its own, to which the backend
+# connects only "proxy" and "ai".
+name: ${EPI_NAME:-epi}
+
 services:
+  backend:
+    build: ../../backend/control-plane
+    environment:
+      EPI_DB_URL: jdbc:postgresql://postgres:5432/epi
+      EPI_TOKEN_FILE: /epi-home/token
+      EPI_SECRETS_FILE: /epi-home/secrets
+      EPI_GATEWAY: "true"
+      EPI_PROXY_CONTAINER: ${EPI_NAME:-epi}-proxy
+      EPI_AI_CONTAINER: ${EPI_NAME:-epi}-ai
+      SERVER_ADDRESS: 0.0.0.0 # inside its container; "ports" decides who can connect
+    ports:
+      - "127.0.0.1:${EPI_PORT:-7600}:7600" # only this computer. 7700 stays unpublished
+    volumes:
+      # Whoever controls Docker controls this computer, so nothing else gets this.
+      - ${EPI_DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
+      - ${EPI_HOME:-~/.epi}:/epi-home:ro
+      - proxy-ca:/proxy-ca:ro
+    networks: [database, gateway, outside]
+    stop_grace_period: 20s # to destroy running containers
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "7600"]
+      interval: 1s
+      retries: 60
+    depends_on:
+      postgres: { condition: service_healthy }
+      proxy: { condition: service_healthy }
+      ai: { condition: service_healthy }
+
   postgres:
     image: postgres:17-alpine
     environment:
       POSTGRES_USER: epi
-      POSTGRES_PASSWORD: epi
-    ports:
-      - "127.0.0.1:7601:5432" # only this computer can connect
+      POSTGRES_PASSWORD: epi # the network has only the backend in it
     volumes:
       - data:/var/lib/postgresql/data
+    networks: [database]
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "epi"]
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "epi"]
       interval: 1s
-      retries: 30
+      retries: 60
+
+  # The way out for everything except AI requests.
+  proxy:
+    image: mitmproxy/mitmproxy:12.3.2
+    container_name: ${EPI_NAME:-epi}-proxy
+    command: mitmdump --listen-port 8080 -s /addon/epi_proxy.py --set flow_detail=0 --set termlog_verbosity=warn
+    environment:
+      EPI_PRIVATE_HOSTS: ${EPI_PRIVATE_HOSTS:-}
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - ../../gateway/proxy:/addon:ro
+      - proxy-ca:/home/mitmproxy/.mitmproxy
+    networks: [gateway, outside]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8080), 1)"]
+      interval: 1s
+      retries: 60
+
+  ai:
+    image: traefik:v3.8.3
+    container_name: ${EPI_NAME:-epi}-ai
+    command:
+      - --entrypoints.ai.address=:8080
+      - --entrypoints.ping.address=127.0.0.1:8082
+      - --ping.entrypoint=ping
+      - --providers.file.filename=/routes.yaml
+      - --global.checknewversion=false
+      - --global.sendanonymoususage=false
+    environment:
+      EPI_AI_URL: ${EPI_AI_URL:-https://api.anthropic.com}
+    volumes:
+      - ../../gateway/ai/routes.yaml:/routes.yaml:ro
+    networks: [gateway, outside]
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck", "--ping", "--entrypoints.ping.address=127.0.0.1:8082", "--ping.entrypoint=ping"]
+      interval: 1s
+      retries: 60
+
+networks:
+  database:
+    internal: true
+  gateway:
+    internal: true
+  outside:
+
 volumes:
   data:
+  proxy-ca:

@@ -1,6 +1,5 @@
 package dev.epi.controlplane;
 
-import dev.epi.runner.ContainerInfo;
 import dev.epi.runner.Runner;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -43,11 +42,10 @@ public class Cleanup {
     }
 
     private void cleanUp(Runner runner) {
-        for (ContainerInfo container : runner.list()) {
-            UUID run = container.runId();
+        for (UUID run : runner.list()) {
             if (!runs.isActive(run) || runs.isExpired(run)) {
-                log.info("Destroying the leftover container of run {}", run);
-                runner.destroy(container.id());
+                log.info("Destroying what is left of run {}", run);
+                runner.destroy(run);
             }
         }
         for (Run run : store.unfinished()) {
@@ -57,7 +55,12 @@ public class Cleanup {
         }
     }
 
-    private void close(Run run) {
+    private void close(Run listed) {
+        // It can have ended by itself since it was listed.
+        Run run = store.find(listed.id()).orElseThrow();
+        if (run.state() == RunState.DESTROYED) {
+            return;
+        }
         if (run.state() != RunState.FAILED) {
             store.transition(run.id(), RunState.FAILED, "The backend stopped during this run");
         }

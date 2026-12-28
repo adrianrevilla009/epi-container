@@ -1,6 +1,26 @@
 #!/bin/sh
-# Starts Postgres in Docker and the Epi backend in this terminal. Ctrl-C stops the backend.
+# Starts and stops everything that Epi needs on this computer.
+# Build it first: mvn -f backend/pom.xml package
 set -e
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-docker compose -f "$root/infra/local/compose.yaml" up -d --wait
-exec java -jar "$root/backend/control-plane/target/epi-control-plane-0.1.0-SNAPSHOT.jar" "$@"
+export EPI_HOME="${EPI_HOME:-$HOME/.epi}"
+export COMPOSE_FILE="${COMPOSE_FILE:-$root/infra/local/compose.yaml}"
+
+case "${1:-start}" in
+  start)
+    umask 077 # only you can read these files
+    mkdir -p "$EPI_HOME"
+    [ -s "$EPI_HOME/token" ] || od -An -N32 -tx1 /dev/urandom | tr -d ' \n' >"$EPI_HOME/token"
+    [ -e "$EPI_HOME/secrets" ] || cat >"$EPI_HOME/secrets" <<'TEXT'
+# Secrets that Epi may use, one NAME=value on each line. Containers never see the values.
+# ANTHROPIC_API_KEY is for projects with "ai: true" in their requests.
+TEXT
+    docker compose up -d --build --wait
+    ;;
+  stop) docker compose down ;; # keeps the database
+  logs) docker compose logs -f ;;
+  *)
+    echo "usage: epi-server [start|stop|logs]" >&2
+    exit 2
+    ;;
+esac

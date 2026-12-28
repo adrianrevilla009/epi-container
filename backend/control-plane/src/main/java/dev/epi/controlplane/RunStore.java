@@ -30,9 +30,9 @@ public class RunStore {
     }
 
     @Transactional
-    public Run create(UUID id, String project, String workflow, String runner) {
-        db.sql("insert into runs (id, project, workflow, runner, state) values (?, ?, ?, ?, 'REQUESTED')")
-                .params(id, project, workflow, runner)
+    public Run create(UUID id, String project, String source, String workflow, String runner) {
+        db.sql("insert into runs (id, project, source, workflow, runner, state) values (?, ?, ?, ?, ?, 'REQUESTED')")
+                .params(id, project, source, workflow, runner)
                 .update();
         addEvent(id, null, RunState.REQUESTED, null);
         return find(id).orElseThrow();

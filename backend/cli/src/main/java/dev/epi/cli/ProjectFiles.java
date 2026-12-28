@@ -7,6 +7,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
@@ -47,16 +50,34 @@ final class ProjectFiles {
         }
     }
 
+    /** Names the project for approvals: its GitHub or other repository, or else its folder. */
+    static String source(Path project) throws IOException, InterruptedException {
+        // The folder inside the repository, because a repository can hold several projects.
+        String inside = git(project, "rev-parse", "--show-prefix").orElse("").strip();
+        String remote = git(project, "remote", "get-url", "origin").orElse("").strip();
+        if (remote.isEmpty()) {
+            return project.toRealPath().toString();
+        }
+        String withoutPassword = remote.replaceFirst("^(\\w+://)[^/@]*@", "$1").replaceFirst("\\.git$", "");
+        return inside.isEmpty() ? withoutPassword : withoutPassword + "//" + inside.replaceFirst("/$", "");
+    }
+
     private static String[] gitFiles(Path project) throws IOException, InterruptedException {
-        Process git = new ProcessBuilder("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+        String names = git(project, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+                .orElseThrow(() -> new IOException(project + " is not a git repository"));
+        return names.isEmpty() ? new String[0] : names.split("\0");
+    }
+
+    /** @return the output, or nothing if git reports an error */
+    private static Optional<String> git(Path project, String... arguments) throws IOException, InterruptedException {
+        List<String> command = new ArrayList<>(List.of("git"));
+        command.addAll(List.of(arguments));
+        Process git = new ProcessBuilder(command)
                 .directory(project.toFile())
                 .redirectError(ProcessBuilder.Redirect.DISCARD)
                 .start();
-        String names = new String(git.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        if (git.waitFor() != 0) {
-            throw new IOException(project + " is not a git repository");
-        }
-        return names.isEmpty() ? new String[0] : names.split("\0");
+        String output = new String(git.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        return git.waitFor() == 0 ? Optional.of(output) : Optional.empty();
     }
 
     /** Only regular files are written, and only inside {@code target}: the archive comes from a container. */

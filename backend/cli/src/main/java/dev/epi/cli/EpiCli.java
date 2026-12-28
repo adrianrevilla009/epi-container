@@ -1,12 +1,14 @@
 package dev.epi.cli;
 
 import dev.epi.schema.DevContainer;
+import dev.epi.schema.EpiConfig;
 import dev.epi.schema.EpiConfigParser;
 import dev.epi.schema.InvalidConfigException;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Callable;
@@ -19,7 +21,7 @@ import tools.jackson.databind.JsonNode;
 @Command(name = "epi", description = "Runs project workflows in containers that are destroyed afterwards.",
         mixinStandardHelpOptions = true, version = "epi 0.1",
         subcommands = {EpiCli.Run.class, EpiCli.ListRuns.class, EpiCli.Logs.class, EpiCli.Results.class,
-            EpiCli.Destroy.class, EpiCli.Validate.class})
+            EpiCli.Destroy.class, EpiCli.Validate.class, EpiCli.Approve.class, EpiCli.Audit.class})
 public final class EpiCli {
 
     private static final int FAILED = 1;
@@ -64,14 +66,23 @@ public final class EpiCli {
 
         @Override
         public Integer call() throws Exception {
-            validate(project);
+            List<String> requests = validate(project).requests().describe();
             Backend backend = Backend.connect();
             Path archive = Files.createTempFile("epi-project-", ".tar.gz");
             JsonNode run;
             try {
                 ProjectFiles.pack(project, archive);
                 String name = project.toRealPath().getFileName().toString();
-                run = backend.start(name, workflow, runner, inputs, archive);
+                String source = ProjectFiles.source(project);
+                try {
+                    run = backend.start(name, source, workflow, runner, inputs, archive);
+                } catch (Backend.ApprovalNeededException e) {
+                    if (!askForApproval(source, requests, e.approvedBefore())) {
+                        throw e;
+                    }
+                    backend.approve(source, requests);
+                    run = backend.start(name, source, workflow, runner, inputs, archive);
+                }
             } finally {
                 Files.delete(archive);
             }
@@ -178,14 +189,68 @@ public final class EpiCli {
         }
     }
 
-    private static void validate(Path project) throws IOException {
+    @Command(name = "approve", description = "Approve what a project wants to reach outside its container.",
+            mixinStandardHelpOptions = true)
+    static final class Approve implements Callable<Integer> {
+
+        @Parameters(description = "The project's folder.")
+        Path project;
+
+        @Override
+        public Integer call() throws Exception {
+            List<String> requests = validate(project).requests().describe();
+            String source = ProjectFiles.source(project);
+            Backend.connect().approve(source, requests);
+            System.out.println("Approved for " + source + ":");
+            requests.forEach(line -> System.out.println("  " + line));
+            return 0;
+        }
+    }
+
+    @Command(name = "audit", description = "Show what a run was granted and what it tried to reach.",
+            mixinStandardHelpOptions = true)
+    static final class Audit implements Callable<Integer> {
+
+        @Parameters(description = "The run's id.")
+        UUID id;
+
+        @Override
+        public Integer call() throws Exception {
+            System.out.printf("%-7s  %-7s  %6s  %s%n", "KIND", "ALLOWED", "TIMES", "TARGET");
+            for (JsonNode entry : Backend.connect().audit(id)) {
+                System.out.printf("%-7s  %-7s  %6s  %s%n", text(entry, "kind"),
+                        entry.path("allowed").asBoolean() ? "yes" : "NO", entry.path("times").asLong(),
+                        LogPrinter.withoutControlCharacters(text(entry, "target")));
+            }
+            return 0;
+        }
+    }
+
+    /** Shows exactly what would be approved. Without a person at a terminal, the answer is no. */
+    private static boolean askForApproval(String source, List<String> requests, List<String> approvedBefore) {
+        System.err.println(source + " wants to:");
+        for (String line : requests) {
+            boolean added = !approvedBefore.isEmpty() && !approvedBefore.contains(line);
+            System.err.println("  " + line + (added ? "   (new)" : ""));
+        }
+        approvedBefore.stream().filter(line -> !requests.contains(line))
+                .forEach(line -> System.err.println("  no longer: " + line));
+        if (System.console() == null) {
+            System.err.println("Approve this with: epi approve <folder>");
+            return false;
+        }
+        String answer = System.console().readLine("Approve? [y/N] ");
+        return answer != null && answer.strip().equalsIgnoreCase("y");
+    }
+
+    private static EpiConfig validate(Path project) throws IOException {
         for (String file : new String[] {EpiConfigParser.FILE, DevContainer.FILE}) {
             if (!Files.isRegularFile(project.resolve(file))) {
                 throw new IllegalArgumentException("The project has no " + file);
             }
         }
-        new EpiConfigParser().parse(Files.readString(project.resolve(EpiConfigParser.FILE)));
         DevContainer.parse(Files.readString(project.resolve(DevContainer.FILE)));
+        return new EpiConfigParser().parse(Files.readString(project.resolve(EpiConfigParser.FILE)));
     }
 
     private static JsonNode follow(Backend backend, UUID id) throws IOException, InterruptedException {

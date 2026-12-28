@@ -2,6 +2,8 @@ package dev.epi.runner;
 
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Set;
+import java.util.UUID;
 
 /**
  * Creates and destroys containers in one place, such as local Docker or a cloud.
@@ -15,8 +17,9 @@ public interface Runner {
     String name();
 
     /**
-     * Creates a container with no network and starts the Epi agent in it.
-     * If this fails, a container may be left behind; {@link #list()} finds it.
+     * Creates a container and starts the Epi agent in it. The container can reach nothing,
+     * or only the gateway if the spec says so.
+     * If this fails, parts may be left behind; {@link #list()} finds them.
      *
      * @return the container's id, for the other methods
      */
@@ -35,9 +38,9 @@ public interface Runner {
 
     void resume(String containerId);
 
-    /** Stops and removes the container. Does nothing if it is already gone. */
-    void destroy(String containerId);
+    /** Removes everything that exists for a run. Does nothing if it is already gone. */
+    void destroy(UUID run);
 
-    /** All containers that this Epi installation created and that still exist. */
-    List<ContainerInfo> list();
+    /** All runs of this Epi installation for which anything still exists. */
+    Set<UUID> list();
 }

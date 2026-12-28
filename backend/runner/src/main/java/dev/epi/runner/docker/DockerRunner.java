@@ -6,16 +6,17 @@ import com.github.dockerjava.api.exception.ConflictException;
 import com.github.dockerjava.api.exception.NotFoundException;
 import com.github.dockerjava.api.model.Capability;
 import com.github.dockerjava.api.model.Container;
+import com.github.dockerjava.api.model.ContainerNetwork;
 import com.github.dockerjava.api.model.Frame;
 import com.github.dockerjava.api.model.HealthCheck;
 import com.github.dockerjava.api.model.HostConfig;
 import com.github.dockerjava.api.model.LogConfig;
+import com.github.dockerjava.api.model.Network;
 import com.github.dockerjava.api.model.StreamType;
 import com.github.dockerjava.core.DefaultDockerClientConfig;
 import com.github.dockerjava.core.DockerClientImpl;
 import com.github.dockerjava.httpclient5.ApacheDockerHttpClient;
 import dev.epi.runner.AgentRunner;
-import dev.epi.runner.ContainerInfo;
 import dev.epi.runner.ContainerSpec;
 import dev.epi.runner.RunnerException;
 import java.io.ByteArrayInputStream;
@@ -26,9 +27,10 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
@@ -38,8 +40,8 @@ import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
 /**
  * Runs containers on the Docker Engine of this computer.
  *
- * <p>Containers have no network, no extra privileges and no access to the
- * computer's files. They do share its kernel (on Linux), so this is for
+ * <p>Containers have no extra privileges and no access to the computer's files.
+ * They have no network, or one of their own with only the gateway in it. They do share its kernel (on Linux), so this is for
  * projects that you trust.
  */
 public final class DockerRunner extends AgentRunner implements Closeable {
@@ -56,10 +58,15 @@ public final class DockerRunner extends AgentRunner implements Closeable {
 
     private final DockerClient docker;
     private final UUID installation;
+    private final Map<String, String> gateway;
 
-    /** @param installation keeps this Epi's containers apart from those of another Epi on the same computer */
-    public DockerRunner(UUID installation) {
+    /**
+     * @param installation keeps this Epi's containers apart from those of another Epi on the same computer
+     * @param gateway the containers that make up the gateway, and the host name of each in a run's network
+     */
+    public DockerRunner(UUID installation, Map<String, String> gateway) {
         this.installation = installation;
+        this.gateway = Map.copyOf(gateway);
         var config = DefaultDockerClientConfig.createDefaultConfigBuilder().build();
         var http = new ApacheDockerHttpClient.Builder()
                 .dockerHost(config.getDockerHost())
@@ -78,8 +85,8 @@ public final class DockerRunner extends AgentRunner implements Closeable {
     public void checkEngine() {
         String version = attempt("reach Docker. Is it running?", () -> docker.versionCmd().exec().getVersion());
         if (!DockerVersion.isSafe(version)) {
-            throw new RunnerException("Docker " + version + " can leak DNS lookups from closed networks "
-                    + "(CVE-2024-29018). Update Docker to version 26 or later.");
+            throw new RunnerException("Docker " + version + " can't close a network completely. "
+                    + "Update Docker to version " + DockerVersion.OLDEST + " or later.");
         }
     }
 
@@ -87,7 +94,7 @@ public final class DockerRunner extends AgentRunner implements Closeable {
     public String create(ContainerSpec spec) {
         String architecture = architectureOf(spec.image());
         HostConfig host = HostConfig.newHostConfig()
-                .withNetworkMode("none")
+                .withNetworkMode(spec.usesGateway() ? createNetwork(spec.runId()) : "none")
                 .withCapDrop(Capability.ALL)
                 .withSecurityOpts(List.of("no-new-privileges"))
                 .withPrivileged(false)
@@ -100,8 +107,8 @@ public final class DockerRunner extends AgentRunner implements Closeable {
                 .withLogConfig(new LogConfig(LogConfig.LoggingType.JSON_FILE, Map.of("max-size", "1m", "max-file", "1")));
 
         String id = attempt("create the container", () -> docker.createContainerCmd(spec.image())
-                .withName("epi-" + spec.runId())
-                .withLabels(Map.of(INSTALLATION_LABEL, installation.toString(), RUN_LABEL, spec.runId().toString()))
+                .withName(nameOf(spec.runId()))
+                .withLabels(labels(spec.runId()))
                 .withHostConfig(host)
                 .withUser(USER + ":" + USER)
                 .withWorkingDir("/workspace")
@@ -113,11 +120,42 @@ public final class DockerRunner extends AgentRunner implements Closeable {
                 .getId());
         attempt("prepare the container", () -> docker.copyArchiveToContainerCmd(id)
                 .withRemotePath("/")
-                .withTarInputStream(new ByteArrayInputStream(containerFiles(architecture)))
+                .withTarInputStream(new ByteArrayInputStream(containerFiles(architecture, spec.certificates())))
                 .exec());
         attempt("start the container", () -> docker.startContainerCmd(id).exec());
         waitForAgent(id);
         return id;
+    }
+
+    private static String nameOf(UUID run) {
+        return "epi-" + run;
+    }
+
+    private Map<String, String> labels(UUID run) {
+        return Map.of(INSTALLATION_LABEL, installation.toString(), RUN_LABEL, run.toString());
+    }
+
+    /**
+     * Each run gets a network of its own, so runs can't reach each other. "internal" means that it has no
+     * way out, and "isolated" that this computer's own services can't be reached through it either.
+     */
+    private String createNetwork(UUID run) {
+        if (gateway.isEmpty()) {
+            throw new RunnerException("This backend runs without a gateway, so containers can't have a network");
+        }
+        String network = attempt("create the network", () -> docker.createNetworkCmd()
+                .withName(nameOf(run))
+                .withLabels(labels(run))
+                .withInternal(true)
+                .withOptions(Map.of("com.docker.network.bridge.gateway_mode_ipv4", "isolated"))
+                .exec()
+                .getId());
+        gateway.forEach((container, host) -> attempt("connect the gateway", () -> docker.connectToNetworkCmd()
+                .withNetworkId(network)
+                .withContainerId(container)
+                .withContainerNetwork(new ContainerNetwork().withAliases(host))
+                .exec()));
+        return network;
     }
 
     private String architectureOf(String image) {
@@ -136,7 +174,7 @@ public final class DockerRunner extends AgentRunner implements Closeable {
     }
 
     /** The agent, owned by root so that project code can't replace it, and directories that project code can use. */
-    private static byte[] containerFiles(String architecture) {
+    private static byte[] containerFiles(String architecture, String certificates) {
         var bytes = new ByteArrayOutputStream();
         try (InputStream agent = DockerRunner.class.getResourceAsStream("/epi-agent/" + architecture);
                 var tar = new TarArchiveOutputStream(bytes)) {
@@ -146,6 +184,10 @@ public final class DockerRunner extends AgentRunner implements Closeable {
             byte[] program = agent.readAllBytes();
             addEntry(tar, "epi/", 0, 0755, new byte[0]);
             addEntry(tar, "epi/agent", 0, 0755, program);
+            if (certificates != null) {
+                addEntry(tar, ContainerSpec.CERTIFICATES_FILE.substring(1), 0, 0644,
+                        certificates.getBytes(StandardCharsets.UTF_8));
+            }
             addEntry(tar, "home/epi/", USER, 0755, new byte[0]);
             addEntry(tar, "workspace/", USER, 0755, new byte[0]);
         } catch (IOException e) {
@@ -256,29 +298,65 @@ public final class DockerRunner extends AgentRunner implements Closeable {
     }
 
     @Override
-    public void destroy(String id) {
-        attempt("destroy the container", () -> {
-            try {
-                return docker.removeContainerCmd(id).withForce(true).withRemoveVolumes(true).exec();
-            } catch (NotFoundException alreadyGone) {
+    public void destroy(UUID run) {
+        for (Container container : containers(run)) {
+            attempt("destroy the container", () -> {
+                try {
+                    return docker.removeContainerCmd(container.getId()).withForce(true).withRemoveVolumes(true).exec();
+                } catch (NotFoundException | ConflictException endedByItself) {
+                    return null; // Docker has removed it, or is doing so now
+                }
+            });
+        }
+        for (Network network : networks(run)) {
+            attempt("destroy the network", () -> {
+                destroyNetwork(network.getId());
                 return null;
-            } catch (ConflictException beingRemoved) {
-                return null; // it ended by itself, and Docker is already removing it
-            }
-        });
+            });
+        }
+    }
+
+    private void destroyNetwork(String id) {
+        try {
+            docker.inspectNetworkCmd().withNetworkId(id).exec().getContainers().keySet().forEach(container -> {
+                try {
+                    docker.disconnectFromNetworkCmd().withNetworkId(id).withContainerId(container).withForce(true).exec();
+                } catch (NotFoundException alreadyGone) {
+                    // the goal is reached
+                }
+            });
+            docker.removeNetworkCmd(id).exec();
+        } catch (NotFoundException alreadyGone) {
+            // the goal is reached
+        }
     }
 
     @Override
-    public List<ContainerInfo> list() {
-        List<Container> containers = attempt("list the containers", () -> docker.listContainersCmd()
+    public Set<UUID> list() {
+        Set<UUID> runs = new HashSet<>();
+        containers(null).forEach(container -> runs.add(UUID.fromString(container.getLabels().get(RUN_LABEL))));
+        networks(null).forEach(network -> runs.add(UUID.fromString(network.getLabels().get(RUN_LABEL))));
+        return runs;
+    }
+
+    /** @param run null for all runs */
+    private List<Container> containers(UUID run) {
+        return attempt("list the containers", () -> docker.listContainersCmd()
                 .withShowAll(true)
-                .withLabelFilter(Map.of(INSTALLATION_LABEL, installation.toString()))
+                .withLabelFilter(filter(run))
                 .exec());
-        List<ContainerInfo> result = new ArrayList<>();
-        for (Container container : containers) {
-            result.add(new ContainerInfo(container.getId(), UUID.fromString(container.getLabels().get(RUN_LABEL))));
-        }
-        return result;
+    }
+
+    /** @param run null for all runs */
+    private List<Network> networks(UUID run) {
+        return attempt("list the networks", () -> docker.listNetworksCmd()
+                .withFilter("label", filter(run))
+                .exec());
+    }
+
+    private List<String> filter(UUID run) {
+        String ours = INSTALLATION_LABEL + "=" + installation;
+        return run == null ? List.of(ours) : List.of(ours, RUN_LABEL + "=" + run);
     }
 
     @Override
