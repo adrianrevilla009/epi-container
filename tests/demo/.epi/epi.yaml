@@ -1,0 +1,14 @@
+version: 1
+resources: { cpu: 1, memory: 256mb, max_duration: 5m }
+requests: { network: [service.test] }
+workflows:
+  greet:
+    inputs: [name]
+    steps:
+      - run: echo "Hello, $EPI_INPUT_NAME" | tee greeting.txt
+      - wait: Is the greeting right?
+      - run: echo "Checked" >> greeting.txt; for i in $(seq 60); do echo "working $i"; done
+    keep: { branch: "epi/*", files: [greeting.txt] }
+  long:
+    steps:
+      - run: echo "a long step"; sleep 120

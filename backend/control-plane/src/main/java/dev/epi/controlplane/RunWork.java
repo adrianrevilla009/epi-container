@@ -151,6 +151,10 @@ final class RunWork {
      */
     private boolean pause(String waitingFor, int nextStep) throws InterruptedException {
         output.note("Paused: " + waitingFor);
+        if (changes != null) {
+            // So that the person can read what they are asked about.
+            store.saveResults(id, null, changes.patch());
+        }
         Duration remaining = run.remaining();
         boolean isSaved = save(nextStep, remaining);
         store.setWaitingFor(id, waitingFor);
@@ -237,7 +241,7 @@ final class RunWork {
         var command = new Command(task.command(), Map.of(), timeout);
         ExecResult result;
         if (task.ai()) {
-            var readable = new AiOutput(output::output);
+            var readable = new AiOutput(output::output, dollars -> store.addAiCost(id, dollars));
             result = runner.exec(container, command, readable);
             readable.finish();
         } else {

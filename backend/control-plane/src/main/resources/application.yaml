@@ -33,6 +33,9 @@ epi:
     max-saved-size: 1GB
     max-result-size: 50MB
     max-log-size: 10MB
+  # To estimate costs, for each runner.
+  prices:
+    local: { cpu-hour: 0, gb-hour: 0 }
   # infra/local/compose.yaml has the other half of these settings.
   gateway:
     enabled: ${EPI_GATEWAY:false}

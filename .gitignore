@@ -3,3 +3,5 @@ target/
 *.iml
 .vscode/
 epi-results/
+node_modules/
+app/test-results/

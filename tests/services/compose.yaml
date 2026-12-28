@@ -21,3 +21,16 @@ services:
       test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 443), 1)"]
       interval: 1s
       retries: 30
+  git:
+    image: python:3.14
+    entrypoint: python /services/git.py
+    volumes:
+      - ../../tests/services:/services:ro
+      - ${TEST_DIR}:/test:ro
+    networks:
+      outside:
+        aliases: [git.test]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 443), 1)"]
+      interval: 1s
+      retries: 30

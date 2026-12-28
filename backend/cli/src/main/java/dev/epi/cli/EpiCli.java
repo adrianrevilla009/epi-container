@@ -20,7 +20,7 @@ import tools.jackson.databind.JsonNode;
 
 @Command(name = "epi", description = "Runs project workflows in containers that are destroyed afterwards.",
         mixinStandardHelpOptions = true, version = "epi 0.1",
-        subcommands = {EpiCli.Run.class, EpiCli.ListRuns.class, EpiCli.Logs.class, EpiCli.Results.class,
+        subcommands = {EpiCli.App.class, EpiCli.Run.class, EpiCli.ListRuns.class, EpiCli.Logs.class, EpiCli.Diff.class, EpiCli.Results.class,
             EpiCli.Pause.class, EpiCli.Resume.class, EpiCli.Destroy.class, EpiCli.Validate.class, EpiCli.Approve.class, EpiCli.Audit.class})
 public final class EpiCli {
 
@@ -43,6 +43,18 @@ public final class EpiCli {
             }
             return FAILED;
         });
+    }
+
+    @Command(name = "app", description = "Print a link that opens the app in your browser and logs you in.",
+            mixinStandardHelpOptions = true)
+    static final class App implements Callable<Integer> {
+
+        @Override
+        public Integer call() throws Exception {
+            System.out.println(Backend.connect().loginLink());
+            System.err.println("The link works once, within 2 minutes.");
+            return 0;
+        }
     }
 
     @Command(name = "run", description = "Run a workflow of a project.", mixinStandardHelpOptions = true)
@@ -132,6 +144,26 @@ public final class EpiCli {
                 return report(follow(backend, id, new LogPrinter(backend, id)));
             }
             new LogPrinter(backend, id).printNew();
+            return 0;
+        }
+    }
+
+    @Command(name = "diff", description = "Show what a paused or finished run changed in the project.",
+            mixinStandardHelpOptions = true)
+    static final class Diff implements Callable<Integer> {
+
+        @Parameters(description = "The run's id.")
+        UUID id;
+
+        @Override
+        public Integer call() throws Exception {
+            byte[] patch = Backend.connect().patch(id);
+            if (patch == null) {
+                System.err.println("There are no changes to show. Only workflows that keep a branch have them.");
+                return FAILED;
+            }
+            System.out.write(LogPrinter.withoutControlCharacters(patch));
+            System.out.flush();
             return 0;
         }
     }

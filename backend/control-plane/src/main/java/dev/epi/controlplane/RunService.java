@@ -1,6 +1,7 @@
 package dev.epi.controlplane;
 
 import dev.epi.runner.Runner;
+import dev.epi.schema.EpiConfig;
 import dev.epi.schema.EpiConfigParser;
 import jakarta.annotation.PreDestroy;
 import java.io.IOException;
@@ -36,6 +37,9 @@ public class RunService {
     /** Runs that a thread of this process takes care of. Cleanup leaves these alone until they expire. */
     private final Map<UUID, ActiveRun> active = new ConcurrentHashMap<>();
 
+    /** Where the backend itself got a project from. */
+    record Origin(String url, String commit) {}
+
     RunService(RunStore store, List<Runner> runners, EpiConfigParser parser, Approvals approvals, Gateway gateway,
             SavedRuns savedRuns, EpiProperties properties) {
         this.store = store;
@@ -53,9 +57,10 @@ public class RunService {
      *
      * @param source where the project comes from, such as its repository. Approvals belong to it
      * @param archive the project; this method takes over the file and deletes it
+     * @param origin null if the files came from the CLI
      */
     public Run start(String project, String source, String workflow, String runnerName, Map<String, String> inputs,
-            Path archive) {
+            Path archive, Origin origin) {
         boolean started = false;
         try {
             Runner runner = runner(runnerName);
@@ -66,7 +71,8 @@ public class RunService {
             active.put(id, activeRun);
             Run run;
             try {
-                run = store.create(id, project, source, workflow, runnerName, plan.branchFor(id, workflow));
+                run = store.create(id, project, source, workflow, runnerName, plan.branchFor(id, workflow),
+                        plan.resources(), origin);
             } catch (RuntimeException e) {
                 active.remove(id);
                 throw e;
@@ -80,6 +86,10 @@ public class RunService {
                 delete(archive);
             }
         }
+    }
+
+    EpiConfig read(Path archive) {
+        return RunPlan.read(archive, parser);
     }
 
     private Runner runner(String name) {

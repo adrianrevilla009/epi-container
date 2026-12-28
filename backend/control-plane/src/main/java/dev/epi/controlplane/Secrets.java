@@ -18,6 +18,9 @@ class Secrets {
     /** Only the AI route uses this one. A project can't request it as a secret. */
     static final String AI_KEY = "ANTHROPIC_API_KEY";
 
+    /** Starts the names of tokens for git servers, which containers never get either. See {@link GitServer}. */
+    static final String GIT_TOKEN = "GIT_TOKEN_";
+
     private final Path file;
 
     Secrets(EpiProperties properties) {

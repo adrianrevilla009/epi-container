@@ -6,6 +6,7 @@ import java.util.UUID;
 /**
  * {@code branch} is what the workflow's changes should be called, or null if it keeps none.
  * {@code outcome} is known once the work is over; {@code reason} explains anything but success.
+ * {@code gitUrl} and {@code gitCommit} are null if the files came from the CLI.
  */
 public record Run(
         UUID id,
@@ -18,6 +19,9 @@ public record Run(
         Outcome outcome,
         String reason,
         String waitingFor,
+        String gitUrl,
+        String gitCommit,
+        boolean pushed,
         Instant createdAt,
         Instant expiresAt,
         Instant finishedAt) {}

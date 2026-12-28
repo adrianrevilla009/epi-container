@@ -1,0 +1,56 @@
+"""A git server with one private project, for the test of the app."""
+
+import base64
+import os
+import ssl
+import subprocess
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+TOKEN = "Basic " + base64.b64encode(b"x-access-token:real-git-token").decode()
+
+
+class Git(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.headers.get("Authorization") != TOKEN:
+            self.send_response(401)
+            self.send_header("WWW-Authenticate", "Basic")
+            self.end_headers()
+            return
+        path, _, query = self.path.partition("?")
+        environment = {
+            "PATH": os.environ["PATH"],
+            "GIT_PROJECT_ROOT": "/tmp/git",
+            "GIT_HTTP_EXPORT_ALL": "1",
+            "REMOTE_USER": "epi",  # git lets only known users push
+            "REQUEST_METHOD": self.command,
+            "PATH_INFO": path,
+            "QUERY_STRING": query,
+            "CONTENT_TYPE": self.headers.get("Content-Type", ""),
+            "CONTENT_LENGTH": self.headers.get("Content-Length", ""),
+            "HTTP_CONTENT_ENCODING": self.headers.get("Content-Encoding", ""),
+            "HTTP_GIT_PROTOCOL": self.headers.get("Git-Protocol", ""),
+        }
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        answer = subprocess.run(["git", "http-backend"], env=environment, input=body, stdout=subprocess.PIPE).stdout
+        head, _, content = answer.partition(b"\r\n\r\n")
+        headers = dict(line.split(": ", 1) for line in head.decode().split("\r\n"))
+        self.send_response(int(headers.pop("Status", "200").split()[0]))
+        for name, value in headers.items():
+            self.send_header(name, value)
+        self.end_headers()
+        self.wfile.write(content)
+
+    do_POST = do_GET
+
+    def log_message(self, *args):
+        pass
+
+
+# The project belongs to whoever runs the test, which git accepts only if it is told to.
+subprocess.run(["git", "config", "--global", "safe.directory", "*"], check=True)
+subprocess.run(["git", "clone", "-q", "--bare", "/test/demo", "/tmp/git/demo.git"], check=True)
+server = ThreadingHTTPServer(("", 443), Git)
+context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+context.load_cert_chain("/test/cert.pem", "/test/key.pem")
+server.socket = context.wrap_socket(server.socket, server_side=True)
+server.serve_forever()

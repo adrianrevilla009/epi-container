@@ -1,0 +1,146 @@
+/** The backend's API, as far as the app uses it. */
+
+export type State =
+  | "REQUESTED" | "PROVISIONING" | "PREPARING" | "RUNNING" | "PAUSED" | "SAVED" | "COLLECTING" | "FAILED" | "DESTROYED";
+
+export interface Run {
+  id: string;
+  project: string;
+  source: string;
+  workflow: string;
+  runner: string;
+  branch: string | null;
+  state: State;
+  outcome: "SUCCEEDED" | "FAILED" | "CANCELLED" | null;
+  reason: string | null;
+  waitingFor: string | null;
+  gitUrl: string | null;
+  gitCommit: string | null;
+  pushed: boolean;
+  createdAt: string;
+  finishedAt: string | null;
+}
+
+export interface LogEntry {
+  id: number;
+  stream: "EPI" | "STDOUT" | "STDERR";
+  /** base64 */
+  data: string;
+}
+
+export interface AuditEntry {
+  kind: string;
+  target: string;
+  allowed: boolean;
+  times: number;
+}
+
+export interface Project {
+  url: string;
+  commit: string;
+  workflows: { name: string; inputs: string[] }[];
+  runners: string[];
+}
+
+export interface StartRequest {
+  url: string;
+  commit: string;
+  workflow: string;
+  runner: string;
+  inputs: Record<string, string>;
+}
+
+export interface Approval {
+  source: string;
+  requests: string[];
+}
+
+export interface ProjectCost {
+  source: string;
+  project: string;
+  runner: string;
+  runs: number;
+  seconds: number;
+  containerCost: number;
+  aiCost: number;
+}
+
+/** The project asks for something that nobody approved yet. */
+export class ApprovalNeeded extends Error {
+  constructor(message: string, readonly requests: string[], readonly approvedBefore: string[]) {
+    super(message);
+  }
+}
+
+export class LoggedOut extends Error {}
+
+// Not a cookie: browsers send cookies to every program on this computer that has a web page, whatever its port.
+const SESSION = "epi-session";
+
+export const isLoggedIn = () => localStorage.getItem(SESSION) !== null;
+
+function headers(token: string | null): Record<string, string> {
+  return token === null ? {} : { Authorization: `Bearer ${token}` };
+}
+
+async function call(method: string, path: string, body?: unknown, token = localStorage.getItem(SESSION)) {
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      method,
+      headers: { ...headers(token), ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    throw new Error("The backend does not answer. Is it running?");
+  }
+  if (response.ok) {
+    return response;
+  }
+  if (response.status === 401) {
+    throw new LoggedOut("Your session has ended");
+  }
+  const problem = await response.json().catch(() => ({}));
+  if (response.status === 409) {
+    throw new ApprovalNeeded(problem.detail, problem.requests, problem.approvedBefore);
+  }
+  throw new Error(problem.detail ?? `The backend answered with status ${response.status}`);
+}
+
+const get = async <T>(path: string): Promise<T> => (await call("GET", path)).json();
+
+async function startSession(answer: Promise<Response>) {
+  const { session } = await (await answer).json();
+  localStorage.setItem(SESSION, session);
+}
+
+export const api = {
+  loginWithToken: (token: string) => startSession(call("POST", "/v1/session", undefined, token)),
+  loginWithCode: (code: string) => startSession(call("POST", "/login", { code }, null)),
+  async logout() {
+    await call("DELETE", "/v1/session").catch(() => undefined);
+    localStorage.removeItem(SESSION);
+  },
+  forgetSession: () => localStorage.removeItem(SESSION),
+
+  runs: () => get<Run[]>("/v1/runs"),
+  run: (id: string) => get<Run>(`/v1/runs/${id}`),
+  logs: (id: string, after: number) => get<LogEntry[]>(`/v1/runs/${id}/logs?after=${after}`),
+  audit: (id: string) => get<AuditEntry[]>(`/v1/runs/${id}/audit`),
+  act: (id: string, action: "pause" | "resume" | "cancel" | "push") => call("POST", `/v1/runs/${id}/${action}`),
+  /** @returns nothing if the run kept none */
+  async kept(id: string, what: "patch" | "results"): Promise<Blob | null> {
+    const response = await fetch(`/v1/runs/${id}/${what}`, { headers: headers(localStorage.getItem(SESSION)) });
+    return response.ok ? response.blob() : null;
+  },
+
+  look: async (url: string, branch: string): Promise<Project> =>
+    (await call("POST", "/v1/projects/look", { url, branch })).json(),
+  start: async (request: StartRequest): Promise<Run> => (await call("POST", "/v1/runs", request)).json(),
+
+  approvals: () => get<Approval[]>("/v1/approvals"),
+  approve: (approval: Approval) => call("PUT", "/v1/approvals", approval),
+  withdraw: (source: string) => call("DELETE", `/v1/approvals?source=${encodeURIComponent(source)}`),
+
+  costs: (days: number) => get<ProjectCost[]>(`/v1/costs?days=${days}`),
+};

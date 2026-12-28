@@ -1,0 +1,72 @@
+import { expect, test } from "@playwright/test";
+
+test("a whole run, from login to its branch", async ({ page }) => {
+  const problems: string[] = [];
+  page.on("pageerror", (error) => problems.push(error.message));
+
+  await page.goto("/#/runs");
+  await page.getByLabel("Token").fill("wrong");
+  await page.getByRole("button", { name: "Log in" }).click();
+  await expect(page.getByRole("alert")).toHaveText("This is not the right token.");
+
+  const link = process.env.EPI_LOGIN!;
+  await page.goto(link);
+  await expect(page.getByRole("heading", { name: "Runs" })).toBeVisible();
+
+  await page.getByRole("link", { name: "New run" }).click();
+  await page.getByLabel("Git address").fill("https://git.test/demo.git");
+  await page.getByRole("button", { name: "Load the project" }).click();
+  await page.getByLabel("name", { exact: true }).fill("Ada");
+  await page.getByRole("button", { name: "Start" }).click();
+
+  await expect(page.getByRole("heading", { name: "This project needs your approval" })).toBeVisible();
+  await expect(page.getByRole("listitem")).toHaveText(["reach service.test"]);
+  await page.getByRole("button", { name: "Approve and start" }).click();
+
+  await expect(page.getByRole("heading", { name: "Is the greeting right?" })).toBeVisible();
+  await expect(page.locator(".log")).toContainText("Hello, Ada");
+  await expect(page.locator(".log")).not.toContainText("working");
+  await expect(page.locator(".diff")).toContainText("+Hello, Ada");
+  await page.getByRole("button", { name: "Continue" }).click();
+
+  await expect(page.getByText("Succeeded")).toBeVisible();
+  await expect(page.locator(".log")).toContainText("working 60");
+  await expect(page.locator(".diff")).toContainText("+Checked");
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download the kept files" }).click();
+  expect((await download).suggestedFilename()).toMatch(/^demo-.*\.tar\.gz$/);
+  await page.getByRole("button", { name: /^Push as epi\/greet-/ }).click();
+  await expect(page.getByText(/^Pushed as/)).toBeVisible();
+
+  await page.getByRole("link", { name: "Costs" }).click();
+  await expect(page.getByRole("row", { name: /^demo local 1 / })).toBeVisible();
+
+  await page.getByRole("link", { name: "Approvals" }).click();
+  const approval = page.locator(".card", { hasText: "https://git.test/demo" });
+  await approval.getByRole("button", { name: "Withdraw" }).click();
+  await expect(approval).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Log out" }).click();
+  await expect(page.getByRole("heading", { name: "Log in to Epi" })).toBeVisible();
+  // The link worked once.
+  await page.goto("about:blank");
+  await page.goto(link);
+  await expect(page.getByRole("alert")).toContainText("used already");
+  expect(problems).toEqual([]);
+});
+
+test("destroying a run", async ({ page }) => {
+  await page.goto("/");
+  await page.getByLabel("Token").fill(process.env.EPI_TOKEN!);
+  await page.getByRole("button", { name: "Log in" }).click();
+  await page.getByRole("link", { name: "New run" }).click();
+  await page.getByLabel("Git address").fill("https://git.test/demo");
+  await page.getByRole("button", { name: "Load the project" }).click();
+  await page.getByLabel("Workflow").selectOption("long");
+  await page.getByRole("button", { name: "Start" }).click();
+  await page.getByRole("button", { name: "Approve and start" }).click();
+  await expect(page.locator(".log")).toContainText("a long step");
+  await page.getByRole("button", { name: "Destroy" }).click();
+  await page.getByRole("button", { name: "Destroy it and lose its work" }).click();
+  await expect(page.locator(".facts")).toContainText("Cancelled");
+});
