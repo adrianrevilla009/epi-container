@@ -65,6 +65,25 @@ export interface ProjectCost {
   aiCost: number;
 }
 
+export interface Workspace {
+  name: string;
+  url: string;
+  branch: string;
+  runner: string;
+  idleSeconds: number;
+  state: "STOPPED" | "STARTING" | "RUNNING" | "STOPPING";
+  run: string | null;
+  problem: string | null;
+}
+
+export interface NewWorkspace {
+  name: string;
+  url: string;
+  branch: string;
+  runner: string;
+  idleSeconds: number;
+}
+
 /** The project asks for something that nobody approved yet. */
 export class ApprovalNeeded extends Error {
   constructor(message: string, readonly requests: string[], readonly approvedBefore: string[]) {
@@ -141,6 +160,21 @@ export const api = {
   approvals: () => get<Approval[]>("/v1/approvals"),
   approve: (approval: Approval) => call("PUT", "/v1/approvals", approval),
   withdraw: (source: string) => call("DELETE", `/v1/approvals?source=${encodeURIComponent(source)}`),
+
+  workspaces: () => get<Workspace[]>("/v1/workspaces"),
+  workspace: (name: string) => get<Workspace>(`/v1/workspaces/${name}`),
+  createWorkspace: (workspace: NewWorkspace) => call("POST", "/v1/workspaces", workspace),
+  startWorkspace: (name: string) => call("POST", `/v1/workspaces/${name}/start`),
+  stopWorkspace: (name: string) => call("POST", `/v1/workspaces/${name}/stop`),
+  deleteWorkspace: (name: string) => call("DELETE", `/v1/workspaces/${name}`),
+  runners: () => get<string[]>("/v1/runners"),
+  /** A browser can't add a header to a WebSocket, so the session goes as a protocol. */
+  terminal(name: string, terminal: string): WebSocket {
+    const url = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/v1/workspaces/${name}/connect?terminal=${terminal}`;
+    const socket = new WebSocket(url, ["epi", `epi.session.${localStorage.getItem(SESSION)}`]);
+    socket.binaryType = "arraybuffer";
+    return socket;
+  },
 
   costs: (days: number) => get<ProjectCost[]>(`/v1/costs?days=${days}`),
 };

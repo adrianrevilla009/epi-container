@@ -11,6 +11,7 @@ import java.net.http.HttpRequest.BodyPublisher;
 import java.net.http.HttpRequest.BodyPublishers;
 import java.net.http.HttpResponse;
 import java.net.http.HttpResponse.BodyHandlers;
+import java.net.http.WebSocket;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -18,6 +19,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ExecutionException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -51,11 +53,17 @@ final class Backend {
     /** The project asks for something that nobody approved yet. */
     static final class ApprovalNeededException extends IOException {
 
+        private final List<String> requests;
         private final List<String> approvedBefore;
 
-        ApprovalNeededException(String message, List<String> approvedBefore) {
+        ApprovalNeededException(String message, List<String> requests, List<String> approvedBefore) {
             super(message);
+            this.requests = requests;
             this.approvedBefore = approvedBefore;
+        }
+
+        List<String> requests() {
+            return requests;
         }
 
         List<String> approvedBefore() {
@@ -120,6 +128,45 @@ final class Backend {
         return response.statusCode() == 404 ? null : checked(response);
     }
 
+    JsonNode workspaces() throws IOException, InterruptedException {
+        return json(send(request("/v1/workspaces")));
+    }
+
+    JsonNode workspace(String name) throws IOException, InterruptedException {
+        return json(send(request("/v1/workspaces/" + name)));
+    }
+
+    void createWorkspace(Map<String, Object> workspace) throws IOException, InterruptedException {
+        send(request("/v1/workspaces").header("Content-Type", "application/json")
+                .POST(BodyPublishers.ofString(JSON.writeValueAsString(workspace))));
+    }
+
+    JsonNode startWorkspace(String name) throws IOException, InterruptedException {
+        return json(send(request("/v1/workspaces/" + name + "/start").POST(BodyPublishers.noBody())));
+    }
+
+    void stopWorkspace(String name) throws IOException, InterruptedException {
+        send(request("/v1/workspaces/" + name + "/stop").POST(BodyPublishers.noBody()));
+    }
+
+    void deleteWorkspace(String name) throws IOException, InterruptedException {
+        send(request("/v1/workspaces/" + name).DELETE());
+    }
+
+    /** Opens the WebSocket that leads to the SSH server of a running workspace. */
+    WebSocket ssh(String name, WebSocket.Listener listener) throws IOException, InterruptedException {
+        URI address = URI.create(url.replaceFirst("^http", "ws") + "/v1/workspaces/" + name + "/connect?ssh");
+        try {
+            return http.newWebSocketBuilder()
+                    .header("Authorization", "Bearer " + token)
+                    .subprotocols("epi")
+                    .buildAsync(address, listener)
+                    .get();
+        } catch (ExecutionException e) {
+            throw new IOException("Could not connect to " + name + ": " + e.getCause().getMessage(), e);
+        }
+    }
+
     void cancel(UUID run) throws IOException, InterruptedException {
         send(request("/v1/runs/" + run + "/cancel").POST(BodyPublishers.noBody()));
     }
@@ -159,9 +206,12 @@ final class Backend {
             return response.body();
         }
         if (response.statusCode() == 409) {
+            JsonNode problem = json(response.body());
+            List<String> requests = new ArrayList<>();
+            problem.path("requests").forEach(line -> requests.add(line.asString()));
             List<String> before = new ArrayList<>();
-            json(response.body()).path("approvedBefore").forEach(line -> before.add(line.asString()));
-            throw new ApprovalNeededException(detailOf(response.body()), before);
+            problem.path("approvedBefore").forEach(line -> before.add(line.asString()));
+            throw new ApprovalNeededException(detailOf(response.body()), requests, before);
         }
         String detail = switch (response.statusCode()) {
             case 401 -> "The backend does not accept this token";

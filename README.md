@@ -1,6 +1,6 @@
 # Epi
 
-Epi runs a project's workflows in containers that are destroyed when the work is done.
+Epi creates containers from a git repository, with the tools and the AI configuration that the repository describes. You work in them yourself (a **workspace**), or they run a list of steps on their own (a **run**) and are then destroyed.
 
 It has two parts:
 
@@ -11,7 +11,7 @@ Containers run in Docker on your computer, or on AWS with the same project files
 
 ## Try it
 
-You need Docker 28 or newer, Java 21, Maven, Go 1.25 or newer, Node.js 22.12 or newer, and git.
+You need Docker 28 or newer, Java 21, Maven, Go 1.26 or newer, Node.js 22.12 or newer, git and an SSH client.
 
 ```sh
 mvn -f backend/pom.xml package -DskipTests
@@ -37,6 +37,28 @@ The kept files are in `epi-results/<run id>/`.
 | `epi resume <run>` | Continues a paused run |
 | `epi destroy <run>` | Stops a run and destroys its container |
 | `epi validate <folder>` | Checks a project's files without running anything |
+
+## Workspaces
+
+In the app, under **Workspaces**, save one: a name, a git address, a branch, where it runs, and after how many minutes without use it stops. **Start** reads the repository's newest commit, asks you to approve what it wants to reach, and boots a machine with it. **Open** gives you terminals in the browser. What runs in a terminal, such as an AI agent, goes on when you close the page. The same from a terminal:
+
+```sh
+bin/epi workspace create demo https://github.com/you/project --idle 30m
+bin/epi workspace start demo
+bin/epi shell demo --terminal agent1    # one of the same terminals as in the browser
+bin/epi ssh demo                        # plain SSH; "-L 3000:localhost:3000" reaches a server inside
+bin/epi workspace stop demo
+```
+
+**VS Code** (or another editor that connects over SSH): add the output of `bin/epi ssh-config demo` to `~/.ssh/config`, then connect to the host it names with the *Remote - SSH* extension. Connecting starts a stopped workspace. Set `remote.SSH.localServerDownload` to `always`, so VS Code's server is copied from your computer and not downloaded from inside. The image needs glibc and git, so not an Alpine image.
+
+- **Idle** means that no SSH connection is open and nothing was typed or printed in a terminal for the time you set. A page that only shows a quiet terminal does not count.
+- **What is kept** between starts is the project folder, `/workspace`, with its git history. Everything else is lost, also the home folder, so a login or shell history there is gone after a stop.
+- **Changes to the configuration** in the repository apply at the next start. The project folder keeps your version of the files, so `git pull` there brings them up to date.
+- **Git push** works from inside if you added a `GIT_TOKEN_…` secret (below). The container only sees a placeholder.
+- A workspace stops by itself after 7 days at the latest. Workspaces run on your computer only for now.
+
+A workspace needs only `.devcontainer/devcontainer.json`. Add `.epi/epi.yaml` for `resources`, `requests` and `hooks`. Claude Code finds its own files (`CLAUDE.md`, `.claude/`, `.mcp.json`) in the project folder.
 
 ## A project's files
 
@@ -133,7 +155,7 @@ Runs then go on while your computer is off. `connect` needs [AWS's plugin for tu
 
 | Folder | What it is |
 | --- | --- |
-| `agent/` | The small Go program inside each container that runs the steps |
+| `agent/` | The small Go program inside each container that runs the steps, keeps the terminals and serves SSH |
 | `backend/schema/` | Reads and checks the project's files |
 | `backend/runner/` | The runner interface and its Docker and AWS versions, with tests that both must pass |
 | `backend/control-plane/` | The backend: API, run states, logs and cleanup |

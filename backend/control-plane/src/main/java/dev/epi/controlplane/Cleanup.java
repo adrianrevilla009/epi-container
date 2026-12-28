@@ -1,6 +1,8 @@
 package dev.epi.controlplane;
 
 import dev.epi.runner.Runner;
+import dev.epi.runner.RunnerException;
+import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
@@ -25,14 +27,19 @@ public class Cleanup {
     private final RunService runs;
     private final SavedRuns savedRuns;
     private final Duration keepSaved;
+    private final WorkspaceStore workspaces;
+    private final long maxSaved;
 
-    Cleanup(RunStore store, RunService runs, SavedRuns savedRuns, EpiProperties properties, SingleInstance onlyBackend) {
+    Cleanup(RunStore store, RunService runs, SavedRuns savedRuns, EpiProperties properties, SingleInstance onlyBackend,
+            WorkspaceStore workspaces) {
         // SingleInstance is a parameter so that it is certain to hold: with a second
         // backend on the same database, each would clean up the other's runs.
         this.store = store;
         this.runs = runs;
         this.savedRuns = savedRuns;
         this.keepSaved = properties.limits().keepSaved();
+        this.workspaces = workspaces;
+        this.maxSaved = properties.limits().maxSavedSize().toBytes();
     }
 
     @EventListener(ContextRefreshedEvent.class)
@@ -50,6 +57,9 @@ public class Cleanup {
     private void cleanUp(Runner runner) {
         for (UUID run : runner.list()) {
             if (!runs.isActive(run) || runs.isExpired(run)) {
+                if (!runs.isActive(run) && !rescue(runner, run)) {
+                    continue;
+                }
                 log.info("Destroying what is left of run {}", run);
                 runner.destroy(run);
             }
@@ -60,9 +70,34 @@ public class Cleanup {
             }
         }
         for (Run run : store.unfinished()) {
-            if (run.runner().equals(runner.name()) && !runs.isActive(run.id())) {
+            if (run.runner().equals(runner.name()) && !runs.isActive(run.id()) && !runner.list().contains(run.id())) {
                 close(run);
             }
+        }
+    }
+
+    /**
+     * Saves the project folder of a workspace whose machine is still there after a crash.
+     *
+     * @return whether the machine may be destroyed
+     */
+    private boolean rescue(Runner runner, UUID id) {
+        Run run = store.find(id).orElse(null);
+        if (run == null || run.workspaceId() == null
+                || (run.state() != RunState.RUNNING && run.state() != RunState.COLLECTING)) {
+            return true;
+        }
+        var container = runner.find(id);
+        if (container.isEmpty()) {
+            return true;
+        }
+        try {
+            workspaces.save(run.workspaceId(), file -> runner.saveWorkspace(container.get(), maxSaved, file));
+            log.info("Saved the project folder of run {}", id);
+            return true;
+        } catch (IOException | RunnerException e) {
+            log.error("Could not save the project folder of run {}; its machine stays until that works", id, e);
+            return false;
         }
     }
 

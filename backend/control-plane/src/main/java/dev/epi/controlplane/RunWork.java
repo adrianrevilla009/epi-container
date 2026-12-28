@@ -25,6 +25,9 @@ final class RunWork {
     /** The container's own end comes a little after the backend's, which can still collect a reason. */
     private static final Duration SELF_DESTRUCT_MARGIN = Duration.ofMinutes(1);
 
+    /** How long a machine for a person can live at all. It is saved before that. */
+    private static final Duration WORKSPACE_LIFETIME = Duration.ofDays(7);
+
     private final UUID id;
     private final ActiveRun run;
     private final RunPlan plan;
@@ -44,6 +47,10 @@ final class RunWork {
     private Duration paused = Duration.ZERO;
     private boolean stepsStarted;
 
+    /** Set if this run is a workspace that a person works in, and not a workflow. */
+    private WorkspaceSession session;
+    private WorkspaceStore workspaces;
+
     /** @param saved where to continue, or null for a new run */
     RunWork(UUID id, ActiveRun run, RunPlan plan, Map<String, String> inputs, Runner runner, Path project, SavedRun saved,
             RunStore store, Gateway gateway, SavedRuns savedRuns, EpiProperties.Limits limits) {
@@ -61,6 +68,23 @@ final class RunWork {
         this.output = new RunLog(store, id, limits.maxLogSize().toBytes());
     }
 
+    void workIn(WorkspaceSession session, WorkspaceStore workspaces) {
+        this.session = session;
+        this.workspaces = workspaces;
+    }
+
+    boolean isWorkspace() {
+        return session != null;
+    }
+
+    WorkspaceSession session() {
+        return session;
+    }
+
+    String container() {
+        return container;
+    }
+
     /** Whether a failure would only cost the new container, because the saved run is still as it was. */
     boolean canStillGoBack() {
         return saved != null && !stepsStarted;
@@ -72,6 +96,10 @@ final class RunWork {
 
     /** @return false if the run was saved, to be continued in another container */
     boolean carryOut() throws InterruptedException {
+        if (session != null) {
+            holdWorkspace();
+            return true;
+        }
         Duration time = saved == null ? plan.resources().maxDuration() : saved.remaining();
         setExpiry(time);
 
@@ -127,6 +155,75 @@ final class RunWork {
         }
         store.setOutcome(id, problem == null ? Outcome.SUCCEEDED : Outcome.FAILED, problem);
         return true;
+    }
+
+    /** Starts a machine for a person, waits until it is no longer used, and saves its project folder. */
+    private void holdWorkspace() throws InterruptedException {
+        advance(RunState.PROVISIONING);
+        plan.container().warnings().forEach(warning -> output.note("Warning: " + warning));
+        createContainer(WORKSPACE_LIFETIME);
+
+        advance(RunState.PREPARING);
+        runner.upload(container, project);
+        // A failed setup doesn't end the machine, so that the person can look and repair it.
+        for (Task task : plan.setup()) {
+            String problem = carryOut(task, task.title());
+            if (problem != null) {
+                output.note("The setup did not finish: " + problem);
+                break;
+            }
+        }
+        session.used();
+        advance(RunState.RUNNING);
+        output.note("Ready. It stops after " + describe(session.idleLimit) + " without use");
+
+        Instant end = Instant.now().plus(WORKSPACE_LIFETIME).minus(SELF_DESTRUCT_MARGIN);
+        Duration pace = Duration.ofMillis(Math.clamp(session.idleLimit.toMillis() / 5, 500, 10_000));
+        int silent = 0;
+        while (true) {
+            boolean asked = run.awaitStop(pace);
+            run.failIfCancelled();
+            boolean idle = false;
+            if (!asked && session.unused().compareTo(session.idleLimit) >= 0) {
+                try {
+                    idle = runner.idleTerminals(container).compareTo(session.idleLimit) >= 0;
+                    silent = 0;
+                } catch (RunnerException e) {
+                    if (++silent >= 5) {
+                        throw new RunnerException("The machine stopped answering", e);
+                    }
+                }
+            }
+            boolean old = Instant.now().isAfter(end);
+            if (asked || idle || old) {
+                output.note(asked ? "Stopping" : idle ? "Stopping, because it is not in use" : "Stopping, because it is too old");
+                if (save()) {
+                    break;
+                }
+                session.used(); // so that the next attempt is not at once
+            }
+        }
+        advance(RunState.COLLECTING);
+        store.setOutcome(id, Outcome.SUCCEEDED, null);
+    }
+
+    /** @return false if the project folder could not be saved. The machine must then stay, or its work is lost */
+    private boolean save() {
+        try {
+            workspaces.save(session.workspace,
+                    file -> runner.saveWorkspace(container, limits.maxSavedSize().toBytes(), file));
+            output.note("The project folder is saved");
+            return true;
+        } catch (IOException | RunnerException e) {
+            run.failIfCancelled();
+            output.note("The project folder could not be saved, so the machine stays: " + e.getMessage());
+            return false;
+        }
+    }
+
+    private static String describe(Duration time) {
+        return time.toMinutes() < 1 ? time.toSeconds() + " seconds"
+                : time.toMinutes() < 120 ? time.toMinutes() + " minutes" : time.toHours() + " hours";
     }
 
     private void createContainer(Duration time) {

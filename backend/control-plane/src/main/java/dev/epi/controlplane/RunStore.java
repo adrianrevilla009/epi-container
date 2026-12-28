@@ -47,6 +47,18 @@ public class RunStore {
         return find(id).orElseThrow();
     }
 
+    public void setWorkspace(UUID id, UUID workspace) {
+        db.sql("update runs set workspace_id = ? where id = ?").params(workspace, id).update();
+    }
+
+    /** @return the newest run of a workspace */
+    public Optional<Run> newestOf(UUID workspace) {
+        return db.sql("select * from runs where workspace_id = ? order by created_at desc limit 1")
+                .param(workspace)
+                .query(Run.class)
+                .optional();
+    }
+
     public Optional<Run> find(UUID id) {
         return db.sql("select * from runs where id = ?").param(id).query(Run.class).optional();
     }

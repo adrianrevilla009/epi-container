@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import java.util.zip.GZIPOutputStream;
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
@@ -149,6 +150,54 @@ class GitServer {
             content.copyTo(tar);
         }
         tar.closeArchiveEntry();
+    }
+
+    /** Writes a whole repository, with its history, to {@code target}: what a person works in. */
+    void copy(String url, String branch, Path target) {
+        Path directory = null;
+        try {
+            directory = Files.createTempDirectory("epi-git-");
+            var command = with(Git.cloneRepository().setURI(url).setDirectory(directory.toFile()), url);
+            if (!branch.isEmpty()) {
+                command.setBranch(branch);
+            }
+            command.call().close(); // no token is stored in the repository
+            pack(directory, target);
+        } catch (GitAPIException e) {
+            throw refused(url, e);
+        } catch (IOException e) {
+            throw new BadRequestException("Could not work with " + url + ": " + e.getMessage());
+        } finally {
+            if (directory != null) {
+                FileSystemUtils.deleteRecursively(directory.toFile());
+            }
+        }
+    }
+
+    private static void pack(Path directory, Path target) throws IOException {
+        try (OutputStream file = Files.newOutputStream(target);
+                var tar = new TarArchiveOutputStream(new GZIPOutputStream(file), "UTF-8");
+                Stream<Path> paths = Files.walk(directory)) { // does not follow links
+            tar.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX);
+            tar.setBigNumberMode(TarArchiveOutputStream.BIGNUMBER_POSIX);
+            for (Path path : (Iterable<Path>) paths.filter(path -> !path.equals(directory))::iterator) {
+                String name = directory.relativize(path).toString().replace('\\', '/');
+                if (Files.isSymbolicLink(path)) {
+                    var link = new TarArchiveEntry(name, TarConstants.LF_SYMLINK);
+                    link.setLinkName(Files.readSymbolicLink(path).toString());
+                    tar.putArchiveEntry(link);
+                } else if (Files.isDirectory(path)) {
+                    tar.putArchiveEntry(new TarArchiveEntry(name + "/"));
+                } else {
+                    var entry = new TarArchiveEntry(name);
+                    entry.setSize(Files.size(path));
+                    entry.setMode(Files.isExecutable(path) ? 0755 : 0644);
+                    tar.putArchiveEntry(entry);
+                    Files.copy(path, tar);
+                }
+                tar.closeArchiveEntry();
+            }
+        }
     }
 
     /** Makes a commit from {@code patch} and pushes it as a new branch. Never changes a branch that exists. */

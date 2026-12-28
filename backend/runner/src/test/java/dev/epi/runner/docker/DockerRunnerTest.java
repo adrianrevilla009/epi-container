@@ -6,6 +6,9 @@ import dev.epi.runner.Command;
 import dev.epi.runner.ContainerSpec;
 import dev.epi.runner.Runner;
 import dev.epi.runner.RunnerContract;
+import dev.epi.runner.Connection;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.CountDownLatch;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -58,6 +61,53 @@ class DockerRunnerTest extends RunnerContract {
         String container = create(LIFETIME);
         assertThat(sh(container, "ls /var/run/docker.sock /run/docker.sock").result().succeeded()).isFalse();
         assertThat(sh(container, "ls /sys/class/net").stdout()).isEqualTo("lo\n");
+    }
+
+    @Test
+    void connectsAPersonToTerminalsAndSsh() throws Exception {
+        String container = create(LIFETIME);
+        var shown = new StringBuffer();
+        var ended = new CountDownLatch(1);
+        var listener = new Connection.Listener() {
+            @Override
+            public void received(byte[] data) {
+                shown.append(new String(data, StandardCharsets.UTF_8));
+            }
+
+            @Override
+            public void ended() {
+                ended.countDown();
+            }
+        };
+        Connection first = runner().connect(container, List.of("attach", "main"), listener);
+        first.send(frame("echo out-$((40+2))\n"));
+        waitFor(shown, "out-42");
+        first.close();
+        assertThat(ended.await(10, TimeUnit.SECONDS)).isTrue();
+        assertThat(runner().idleTerminals(container)).isLessThan(Duration.ofSeconds(10));
+
+        // The terminal is still there, with what it showed before.
+        shown.setLength(0);
+        try (Connection again = runner().connect(container, List.of("attach", "main"), listener)) {
+            waitFor(shown, "out-42");
+        }
+
+        shown.setLength(0);
+        try (Connection ssh = runner().connect(container, List.of("ssh"), listener)) {
+            waitFor(shown, "SSH-2.0-");
+        }
+    }
+
+    private static byte[] frame(String text) {
+        byte[] content = text.getBytes(StandardCharsets.UTF_8);
+        return java.nio.ByteBuffer.allocate(content.length + 3).put((byte) 0).putShort((short) content.length)
+                .put(content).array();
+    }
+
+    private static void waitFor(StringBuffer shown, String text) throws InterruptedException {
+        for (long end = System.nanoTime() + Duration.ofSeconds(20).toNanos(); shown.indexOf(text) < 0; Thread.sleep(50)) {
+            assertThat(System.nanoTime()).as("no " + text + " in " + shown).isLessThan(end);
+        }
     }
 
     /** Here a plain container plays the gateway. The real one is tested in tests/end-to-end.sh. */

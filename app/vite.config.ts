@@ -9,5 +9,5 @@ export default defineConfig({
     emptyOutDir: true,
   },
   // "npm run dev" uses the backend that bin/epi-server started.
-  server: { proxy: { "/v1": "http://127.0.0.1:7600", "/login": "http://127.0.0.1:7600" } },
+  server: { proxy: { "/v1": { target: "http://127.0.0.1:7600", ws: true }, "/login": "http://127.0.0.1:7600" } },
 });

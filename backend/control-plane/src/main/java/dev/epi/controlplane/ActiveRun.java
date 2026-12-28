@@ -21,6 +21,7 @@ final class ActiveRun {
     private boolean closing;
     private boolean pauseRequested;
     private boolean paused;
+    private boolean stopRequested;
     private Wake wake;
 
     private volatile boolean cancelled;
@@ -85,6 +86,33 @@ final class ActiveRun {
 
     boolean shuttingDown() {
         return shuttingDown;
+    }
+
+    /** Asks a workspace to save its project folder and end. */
+    void requestStop() {
+        lock.lock();
+        try {
+            stopRequested = true;
+            changed.signalAll();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** Waits for {@link #requestStop}. @return whether it was asked for, which this also takes back */
+    boolean awaitStop(Duration atMost) throws InterruptedException {
+        lock.lock();
+        try {
+            long nanos = atMost.toNanos();
+            while (!stopRequested && nanos > 0) {
+                nanos = changed.awaitNanos(nanos);
+            }
+            boolean requested = stopRequested;
+            stopRequested = false;
+            return requested;
+        } finally {
+            lock.unlock();
+        }
     }
 
     /** Asks for a pause after the step that is running now. */

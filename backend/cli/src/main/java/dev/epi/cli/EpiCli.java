@@ -21,7 +21,8 @@ import tools.jackson.databind.JsonNode;
 @Command(name = "epi", description = "Runs project workflows in containers that are destroyed afterwards.",
         mixinStandardHelpOptions = true, version = "epi 0.1",
         subcommands = {EpiCli.App.class, EpiCli.Run.class, EpiCli.ListRuns.class, EpiCli.Logs.class, EpiCli.Diff.class, EpiCli.Results.class,
-            EpiCli.Pause.class, EpiCli.Resume.class, EpiCli.Destroy.class, EpiCli.Validate.class, EpiCli.Approve.class, EpiCli.Audit.class})
+            EpiCli.Pause.class, WorkspaceCommands.Workspace.class, WorkspaceCommands.Shell.class,
+            WorkspaceCommands.SshInto.class, WorkspaceCommands.SshConfig.class, WorkspaceCommands.SshProxy.class, EpiCli.Resume.class, EpiCli.Destroy.class, EpiCli.Validate.class, EpiCli.Approve.class, EpiCli.Audit.class})
 public final class EpiCli {
 
     private static final int FAILED = 1;
@@ -315,7 +316,7 @@ public final class EpiCli {
     }
 
     /** Shows exactly what would be approved. Without a person at a terminal, the answer is no. */
-    private static boolean askForApproval(String source, List<String> requests, List<String> approvedBefore) {
+    static boolean askForApproval(String source, List<String> requests, List<String> approvedBefore) {
         System.err.println(source + " wants to:");
         for (String line : requests) {
             boolean added = !approvedBefore.isEmpty() && !approvedBefore.contains(line);
@@ -324,7 +325,7 @@ public final class EpiCli {
         approvedBefore.stream().filter(line -> !requests.contains(line))
                 .forEach(line -> System.err.println("  no longer: " + line));
         if (System.console() == null) {
-            System.err.println("Approve this with: epi approve <folder>");
+            System.err.println("Nobody is here to approve this.");
             return false;
         }
         String answer = System.console().readLine("Approve? [y/N] ");

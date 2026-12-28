@@ -4,4 +4,6 @@ set -e
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 # Java can only use file names such as "año.txt" when the locale is UTF-8.
 export LC_ALL=C.UTF-8
+# So that "epi ssh" can tell SSH how to come back here.
+export EPI_COMMAND="$root/bin/epi"
 exec java -jar "$root/backend/cli/target/epi-cli-0.1.0-SNAPSHOT.jar" "$@"

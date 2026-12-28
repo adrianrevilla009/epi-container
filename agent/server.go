@@ -20,6 +20,10 @@ func newHandler(workspace string) http.Handler {
 	mux.HandleFunc("POST "+readyHook, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.HandleFunc("PUT /v1/files", uploadHandler(workspace))
 	mux.HandleFunc("POST /v1/collect", collectHandler(workspace))
+	open := newTerminals(workspace)
+	mux.HandleFunc("POST /v1/terminals/{name}/attach", open.attach)
+	mux.HandleFunc("DELETE /v1/terminals/{name}", open.close)
+	mux.HandleFunc("GET /v1/activity", open.activity)
 	return mux
 }
 

@@ -66,7 +66,7 @@ class ConfigTest {
     @CsvSource(delimiter = '|', textBlock = """
             {workflows: {t: {steps: [{run: a}]}}}                                          | version
             {version: 2, workflows: {t: {steps: [{run: a}]}}}                              | /version
-            {version: 1}                                                                   | workflows
+            {version: 1, workflows: {}}                                                    | /workflows
             {version: 1, workflow: {}, workflows: {t: {steps: [{run: a}]}}}                | workflow
             {version: 1, workflows: {t: {steps: []}}}                                      | /workflows/t/steps
             {version: 1, workflows: {t: {steps: [{timeout: 5m}]}}}                         | exactly one of

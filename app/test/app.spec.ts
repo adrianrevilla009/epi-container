@@ -84,3 +84,42 @@ test("a project that asks for something else needs approval again", async ({ pag
   // The test before this one approved the main branch.
   await expect(page.getByRole("listitem")).toHaveText(["reach second.test New", "reach service.test No longer"]);
 });
+
+test("a workspace with a terminal", async ({ page }) => {
+  test.skip(process.env.EPI_RUNNER === "aws", "Workspaces are not on AWS yet");
+  const problems: string[] = [];
+  page.on("pageerror", (error) => problems.push(error.message));
+  await page.goto("/");
+  await page.getByLabel("Token").fill(process.env.EPI_TOKEN!);
+  await page.getByRole("button", { name: "Log in" }).click();
+  await page.getByRole("link", { name: "Workspaces" }).click();
+  await page.getByRole("button", { name: "New workspace" }).click();
+  await page.getByLabel("Name").fill("in-browser");
+  await page.getByLabel("Git address").fill("https://git.test/demo.git");
+  await page.getByRole("button", { name: "Save" }).click();
+
+  await page.getByRole("button", { name: "Start" }).click();
+  await expect(page.getByRole("listitem").filter({ hasText: "GIT_TOKEN_GIT_TEST" })).toBeVisible();
+  await page.getByRole("button", { name: "Approve and start" }).click();
+  await page.getByRole("link", { name: "Open" }).click();
+
+  const screen = page.locator(".xterm-rows");
+  await expect(page.locator(".xterm")).toBeVisible();
+  await page.locator(".xterm").click();
+  await page.keyboard.type("echo shown-$((6*7)); pwd\n");
+  await expect(screen).toContainText("shown-42");
+  await expect(screen).toContainText("/workspace");
+
+  // The terminal goes on without the page.
+  await page.reload();
+  await expect(screen).toContainText("shown-42");
+  await page.getByRole("button", { name: "New terminal" }).click();
+  await expect(screen).not.toContainText("shown-42");
+
+  await page.getByRole("link", { name: "All workspaces" }).click();
+  await page.getByRole("button", { name: "Stop" }).click();
+  await page.getByRole("button", { name: "Delete" }).click({ timeout: 30_000 });
+  await page.getByRole("button", { name: "Delete it and its files" }).click();
+  await expect(page.getByRole("heading", { name: "in-browser" })).toHaveCount(0);
+  expect(problems).toEqual([]);
+});

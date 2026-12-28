@@ -11,6 +11,7 @@ import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Semaphore;
@@ -23,7 +24,7 @@ import org.springframework.stereotype.Service;
 public class RunService {
 
     private static final Logger log = LoggerFactory.getLogger(RunService.class);
-    private static final Duration SHUTDOWN_PATIENCE = Duration.ofSeconds(15);
+    private static final Duration SHUTDOWN_PATIENCE = Duration.ofSeconds(45);
 
     private final RunStore store;
     private final Map<String, Runner> runners = new LinkedHashMap<>();
@@ -34,6 +35,10 @@ public class RunService {
     private final Costs costs;
     private final EpiProperties.Limits limits;
     private final Semaphore slots;
+    /** The machines that people work in, by their run. */
+    private final Map<UUID, WorkspaceSession> sessions = new ConcurrentHashMap<>();
+    private final WorkspaceStore workspaces;
+    private final Map<UUID, RunWork> works = new ConcurrentHashMap<>();
     /** Runs that a thread of this process takes care of. Cleanup leaves these alone until they expire. */
     private final Map<UUID, ActiveRun> active = new ConcurrentHashMap<>();
 
@@ -41,8 +46,9 @@ public class RunService {
     record Origin(String url, String commit) {}
 
     RunService(RunStore store, List<Runner> runners, EpiConfigParser parser, Approvals approvals, Gateway gateway,
-            SavedRuns savedRuns, Costs costs, EpiProperties properties) {
+            SavedRuns savedRuns, Costs costs, EpiProperties properties, WorkspaceStore workspaces) {
         this.store = store;
+        this.workspaces = workspaces;
         // In this order, because the app offers the first one, and only the local one is free.
         runners.forEach(runner -> this.runners.put(runner.name(), runner));
         this.parser = parser;
@@ -90,6 +96,69 @@ public class RunService {
         }
     }
 
+    /**
+     * Starts the machine of a workspace, in the background.
+     *
+     * @param content what the project folder starts with; this method takes over the file
+     * @param temporary whether {@code content} is deleted when the run is over
+     */
+    Run startWorkspace(Workspace workspace, String source, Path content, boolean temporary, RunPlan plan, Origin origin) {
+        Runner runner = runner(workspace.runner());
+        UUID id = UUID.randomUUID();
+        var activeRun = new ActiveRun();
+        active.put(id, activeRun);
+        boolean started = false;
+        try {
+            Run run = store.create(id, workspace.name(), source, "workspace", workspace.runner(), null,
+                    plan.resources(), origin);
+            store.setWorkspace(id, workspace.id());
+            var work = new RunWork(id, activeRun, plan, Map.of(), runner, content, null, store, gateway, savedRuns, limits);
+            var session = new WorkspaceSession(workspace.id(), Duration.ofSeconds(workspace.idleSeconds()));
+            work.workIn(session, workspaces);
+            sessions.put(id, session);
+            launch(id, activeRun, runner, temporary ? content : null, work);
+            started = true;
+            return store.find(run.id()).orElseThrow();
+        } finally {
+            if (!started) {
+                active.remove(id);
+                if (temporary) {
+                    delete(content);
+                }
+            }
+        }
+    }
+
+    /** What a workspace needs to start, checked like a workflow. */
+    RunPlan planWorkspace(String source, Path project, java.util.function.UnaryOperator<EpiConfig.Requests> more) {
+        costs.checkLimit();
+        RunPlan plan = RunPlan.workspace(project, parser, limits);
+        gateway.checkAvailable(plan.requests());
+        RunPlan full = plan.withRequests(more.apply(plan.requests()));
+        approvals.check(source, full.requests().describe());
+        return full;
+    }
+
+    /** Asks a workspace to save and stop. */
+    void stop(UUID run) {
+        ActiveRun running = active.get(run);
+        if (running != null) {
+            running.requestStop();
+        }
+    }
+
+    /** @return the machine of a run, if a person can connect to it now */
+    Optional<Machine> machine(UUID run) {
+        WorkspaceSession session = sessions.get(run);
+        RunWork work = works.get(run);
+        if (session == null || work == null || store.find(run).orElseThrow().state() != RunState.RUNNING) {
+            return Optional.empty();
+        }
+        return Optional.of(new Machine(runner(store.find(run).orElseThrow().runner()), work.container(), session));
+    }
+
+    record Machine(Runner runner, String container, WorkspaceSession session) {}
+
     EpiConfig read(Path archive) {
         return RunPlan.read(archive, parser);
     }
@@ -112,10 +181,13 @@ public class RunService {
 
     /** @param temporary deleted at the end; null if there is nothing to delete */
     private void launch(UUID id, ActiveRun run, Runner runner, Path temporary, RunWork work) {
+        works.put(id, work);
         run.start(Thread.ofVirtual().name("run-" + id).unstarted(() -> {
             try {
                 carryOut(id, run, runner, work);
             } finally {
+                works.remove(id);
+                sessions.remove(id);
                 if (temporary != null) {
                     delete(temporary);
                 }
@@ -129,6 +201,9 @@ public class RunService {
         ActiveRun run = active.get(id);
         if (run == null) {
             throw new BadRequestException("This run is not running");
+        }
+        if (sessions.containsKey(id)) {
+            throw new BadRequestException("A workspace can be stopped, not paused");
         }
         run.requestPause();
     }
@@ -186,9 +261,16 @@ public class RunService {
     /** An orderly shutdown leaves no containers behind, and paused runs can go on later. After a crash, {@link Cleanup} does this. */
     @PreDestroy
     void cancelAll() throws InterruptedException {
-        List<ActiveRun> running = List.copyOf(active.values());
-        running.forEach(ActiveRun::shutDown);
-        for (ActiveRun run : running) {
+        Map<UUID, ActiveRun> running = Map.copyOf(active);
+        running.forEach((id, run) -> {
+            // A workspace is saved first. One that is still starting has nothing new to save.
+            if (machine(id).isPresent()) {
+                run.requestStop();
+            } else {
+                run.shutDown();
+            }
+        });
+        for (ActiveRun run : running.values()) {
             run.await(SHUTDOWN_PATIENCE);
         }
     }
@@ -210,8 +292,11 @@ public class RunService {
         boolean hasSlot = false;
         boolean saved = false;
         try {
-            slots.acquire();
-            hasSlot = true;
+            // A person who waits for their machine should not also wait for other people's runs.
+            if (!work.isWorkspace()) {
+                slots.acquire();
+                hasSlot = true;
+            }
             saved = !work.carryOut();
         } catch (Exception e) {
             run.close();

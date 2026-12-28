@@ -51,6 +51,15 @@ public abstract class AgentRunner implements Runner {
         return answer.result();
     }
 
+    @Override
+    public Duration idleTerminals(String containerId) {
+        var answer = new java.io.ByteArrayOutputStream();
+        call(containerId, new AgentRequest("GET", "/v1/activity", InputStream.nullInputStream(), 0),
+                new LimitedOutputStream(answer, 1 << 16), Duration.ofSeconds(20));
+        // Project code can interfere with the agent, so this is only a hint.
+        return Duration.ofSeconds(Math.max(0, json.readTree(answer.toByteArray()).path("idle_seconds").asLong()));
+    }
+
     protected final ExecAnswer newExecAnswer(OutputListener output) {
         return new ExecAnswer(json, output);
     }
