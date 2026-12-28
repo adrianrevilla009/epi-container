@@ -1,5 +1,7 @@
 package dev.epi.controlplane;
 
+import dev.epi.schema.EpiConfig;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Arrays;
@@ -30,10 +32,16 @@ public class RunStore {
         return db.sql("select id from installation").query(UUID.class).single();
     }
 
+    /** @param branch can be null, like {@code origin} */
     @Transactional
-    public Run create(UUID id, String project, String source, String workflow, String runner, String branch) {
-        db.sql("insert into runs (id, project, source, workflow, runner, branch, state) values (?, ?, ?, ?, ?, ?, 'REQUESTED')")
-                .params(Arrays.asList(id, project, source, workflow, runner, branch))
+    public Run create(UUID id, String project, String source, String workflow, String runner, String branch,
+            EpiConfig.Resources resources, RunService.Origin origin) {
+        db.sql("""
+                insert into runs (id, project, source, workflow, runner, branch, cpu, memory_bytes, git_url, git_commit, state)
+                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'REQUESTED')
+                """)
+                .params(Arrays.asList(id, project, source, workflow, runner, branch, resources.cpu(), resources.memoryBytes(),
+                        origin == null ? null : origin.url(), origin == null ? null : origin.commit()))
                 .update();
         addEvent(id, null, RunState.REQUESTED, null);
         return find(id).orElseThrow();
@@ -107,6 +115,14 @@ public class RunStore {
                 .update();
     }
 
+    public void addAiCost(UUID id, BigDecimal dollars) {
+        db.sql("update runs set ai_cost = ai_cost + ? where id = ?").params(dollars, id).update();
+    }
+
+    public void setPushed(UUID id) {
+        db.sql("update runs set pushed = true where id = ?").param(id).update();
+    }
+
     public void setExpiry(UUID id, Instant expiresAt) {
         db.sql("update runs set expires_at = ? where id = ?").params(expiresAt.atOffset(ZoneOffset.UTC), id).update();
     }
@@ -141,9 +157,10 @@ public class RunStore {
                 .list();
     }
 
-    /** Either can be null. */
+    /** Replaces what an earlier pause saved. Either can be null. */
     public void saveResults(UUID id, byte[] archive, byte[] patch) {
-        db.sql("insert into run_results (run_id, archive, patch) values (:id, :archive, :patch)")
+        db.sql("insert into run_results (run_id, archive, patch) values (:id, :archive, :patch)"
+                + " on conflict (run_id) do update set archive = excluded.archive, patch = excluded.patch")
                 .param("id", id)
                 .param("archive", archive, java.sql.Types.BINARY)
                 .param("patch", patch, java.sql.Types.BINARY)

@@ -11,7 +11,7 @@ Containers run in Docker on your computer for now. Running them on AWS comes lat
 
 ## Try it
 
-You need Docker 28 or newer, Java 21, Maven, Go 1.25 or newer, and git.
+You need Docker 28 or newer, Java 21, Maven, Go 1.25 or newer, Node.js 22.12 or newer, and git.
 
 ```sh
 mvn -f backend/pom.xml package -DskipTests
@@ -19,13 +19,17 @@ bin/epi-server                                           # "bin/epi-server stop"
 bin/epi run examples/hello greet --input name=Ada --on local
 ```
 
+`bin/epi app` prints a link that opens the app in your browser. There you can start, watch, pause and destroy runs, approve what a project asks for, and see what each project costs.
+
 The kept files are in `epi-results/<run id>/`.
 
 | Command | What it does |
 | --- | --- |
 | `epi run <folder> <workflow>` | Runs a workflow. `--input name=value`, `--out <folder>` and `--detach` are optional |
+| `epi app` | Prints a link that opens the app and logs you in |
 | `epi list` | Shows the newest runs |
 | `epi logs <run> [-f]` | Shows a run's log |
+| `epi diff <run>` | Shows what a paused or finished run changed |
 | `epi results <run>` | Downloads the files that a run kept |
 | `epi audit <run>` | Shows what a run was granted and what it tried to reach |
 | `epi approve <folder>` | Approves what a project wants to reach |
@@ -69,6 +73,14 @@ requests:                           # what the project wants to reach. Leave it 
 
 The [schema](backend/schema/src/main/resources/dev/epi/schema/epi-v1.schema.json) lists every setting.
 
+## Runs from the app
+
+The app takes a project from its git address, so it works with what you pushed, not with the files on your computer. For private projects and for pushing, add a line such as `GIT_TOKEN_GITHUB_COM=...` to `~/.epi/secrets`. The name has the server's host in capitals, with `_` for every other character. Give the token access to the contents of the repositories that you need and nothing more. Containers never get it.
+
+When a run is over, the app shows its changes, and a button pushes them as a new branch. It never changes a branch that exists.
+
+The costs are estimates: how long containers ran, times the prices in `application.yaml`, plus what Claude Code reported for its steps. Containers on your computer cost nothing.
+
 ## Network and secrets
 
 `epi run` shows you a project's requests and asks for your approval. If they change later, it asks again.
@@ -83,7 +95,7 @@ Epi replaces secrets and personal data in AI requests with placeholders such as 
 
 It finds keys, tokens, passwords, email addresses, phone numbers, card numbers, bank accounts and similar values by their form. **It does not find everything.** In our own test set it misses 4 of 25 values: a postal address, a person's name, a birth date and a password that is an ordinary word. It does not hide source code, and it can't look into images or PDF files. Don't put real customer data in a project.
 
-Programs must follow the usual `HTTPS_PROXY` variable; Java, Maven and Node.js are set up for it too. If your company's network signs its own certificates, put its authority in `~/.epi/extra-ca.pem`. A host that you approve can receive anything the container can read, so approve only hosts that you trust with the project.
+Programs must follow the usual `HTTPS_PROXY` variable; Java, Maven and Node.js are set up for it too. If your company's network signs its own certificates, put its authority in `~/.epi/extra-ca.pem` and restart Epi. A host that you approve can receive anything the container can read, so approve only hosts that you trust with the project.
 
 ## What to expect
 
@@ -102,6 +114,7 @@ Programs must follow the usual `HTTPS_PROXY` variable; Java, Maven and Node.js a
 | `backend/control-plane/` | The backend: API, run states, logs and cleanup |
 | `backend/cli/` | The `epi` command |
 | `backend/obfuscator/` | Hides secrets and personal data from the AI provider |
+| `app/` | The app, in React. `npm run dev` starts it with live changes |
 | `gateway/` | The outbound proxy and the AI route |
 | `infra/local/` | What `bin/epi-server` starts |
 | `tests/hostile/` | A project that tries to get out, run on every change |

@@ -1,14 +1,19 @@
 package dev.epi.controlplane;
 
+import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Map;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.util.unit.DataSize;
 
 @ConfigurationProperties("epi")
 public record EpiProperties(
-        Path tokenFile, Path secretsFile, Path savedDirectory, Duration cleanupInterval, Limits limits, Gateway gateway) {
+        Path tokenFile, Path secretsFile, Path savedDirectory, Duration cleanupInterval, Limits limits, Gateway gateway,
+        Map<String, Price> prices) {
 
+    /** In US dollars, for one CPU or one GB of memory for one hour. */
+    public record Price(BigDecimal cpuHour, BigDecimal gbHour) {}
 
     /**
      * What any project may use at most, whatever its wrapper asks for.

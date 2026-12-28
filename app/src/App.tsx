@@ -1,0 +1,63 @@
+import { useCallback, useEffect, useState } from "react";
+import { api, isLoggedIn } from "./api";
+import { Approvals } from "./Approvals";
+import { Costs } from "./Costs";
+import { Login } from "./Login";
+import { NewRun } from "./NewRun";
+import { RunList } from "./RunList";
+import { RunPage } from "./RunPage";
+import { OnLoggedOut } from "./shared";
+
+const PAGES = [
+  ["#/", "Runs"],
+  ["#/approvals", "Approvals"],
+  ["#/costs", "Costs"],
+] as const;
+
+function useAddress(): string {
+  const [address, setAddress] = useState(location.hash || "#/");
+  useEffect(() => {
+    const update = () => setAddress(location.hash || "#/");
+    addEventListener("hashchange", update);
+    return () => removeEventListener("hashchange", update);
+  }, []);
+  return address;
+}
+
+export function App() {
+  const address = useAddress();
+  const [loggedIn, setLoggedIn] = useState(isLoggedIn);
+  const onLoggedOut = useCallback(() => {
+    api.forgetSession();
+    setLoggedIn(false);
+  }, []);
+
+  if (!loggedIn || address.startsWith("#login=")) {
+    return <Login onDone={() => setLoggedIn(true)} />;
+  }
+  return (
+    <OnLoggedOut value={onLoggedOut}>
+      <header>
+        <a className="brand" href="#/">Epi</a>
+        <nav>
+          {PAGES.map(([target, name]) => (
+            <a key={target} href={target} aria-current={address === target ? "page" : undefined}>{name}</a>
+          ))}
+        </nav>
+        <button className="plain" onClick={() => void api.logout().then(() => setLoggedIn(false))}>Log out</button>
+      </header>
+      <main>{page(address)}</main>
+    </OnLoggedOut>
+  );
+}
+
+function page(address: string) {
+  const run = /^#\/runs\/([0-9a-f-]{36})$/.exec(address);
+  if (run) return <RunPage key={run[1]} id={run[1]} />;
+  switch (address) {
+    case "#/new": return <NewRun />;
+    case "#/approvals": return <Approvals />;
+    case "#/costs": return <Costs />;
+    default: return <RunList />;
+  }
+}

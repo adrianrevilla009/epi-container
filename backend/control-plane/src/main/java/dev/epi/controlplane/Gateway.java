@@ -87,6 +87,9 @@ class Gateway {
             throw new BadRequestException("This backend runs without a gateway, so 'requests' can't be granted");
         }
         for (EpiConfig.Secret secret : requests.secrets()) {
+            if (secret.name().startsWith(Secrets.GIT_TOKEN)) {
+                throw new BadRequestException(secret.name() + " is for Epi itself and can't be requested");
+            }
             if (secret.name().equals(Secrets.AI_KEY)) {
                 throw new BadRequestException(Secrets.AI_KEY + " can't be requested as a secret. Use 'ai: true'");
             }

@@ -28,11 +28,13 @@ class RunController {
     private final RunService runs;
     private final RunStore store;
     private final Audit audit;
+    private final GitServer git;
 
-    RunController(RunService runs, RunStore store, Audit audit) {
+    RunController(RunService runs, RunStore store, Audit audit, GitServer git) {
         this.runs = runs;
         this.store = store;
         this.audit = audit;
+        this.git = git;
     }
 
     record StartRequest(String project, String source, String workflow, String runner, Map<String, String> inputs) {}
@@ -46,7 +48,7 @@ class RunController {
         Path file = Files.createTempFile("epi-project-", ".tar.gz");
         archive.transferTo(file);
         Map<String, String> inputs = request.inputs() == null ? Map.of() : request.inputs();
-        return runs.start(request.project(), request.source(), request.workflow(), request.runner(), inputs, file);
+        return runs.start(request.project(), request.source(), request.workflow(), request.runner(), inputs, file, null);
     }
 
     @GetMapping
@@ -108,6 +110,23 @@ class RunController {
     void resume(@PathVariable UUID id) {
         get(id);
         runs.resume(id);
+    }
+
+    /** Pushes the run's changes as a new branch to where its project came from. */
+    @PostMapping("/{id}/push")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void push(@PathVariable UUID id) {
+        Run run = get(id);
+        if (run.state() != RunState.DESTROYED) {
+            throw new BadRequestException("This run is not over yet");
+        }
+        byte[] patch = store.patch(id).orElseThrow(NotFound::new);
+        if (run.gitUrl() == null || patch.length == 0) {
+            throw new BadRequestException(run.gitUrl() == null
+                    ? "This run's files came from the CLI, which creates the branch" : "This run changed nothing");
+        }
+        git.push(run.gitUrl(), run.gitCommit(), patch, run.branch(), run.workflow() + " by Epi\n\nRun " + id);
+        store.setPushed(id);
     }
 
     @ResponseStatus(HttpStatus.NOT_FOUND)

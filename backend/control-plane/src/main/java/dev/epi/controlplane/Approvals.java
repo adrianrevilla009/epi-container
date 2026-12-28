@@ -10,17 +10,25 @@ class Approvals {
 
     static final class ApprovalNeededException extends RuntimeException {
 
+        private final List<String> requests;
         private final List<String> approvedBefore;
 
-        ApprovalNeededException(List<String> approvedBefore) {
+        ApprovalNeededException(List<String> requests, List<String> approvedBefore) {
             super("This project's requests need your approval first");
+            this.requests = requests;
             this.approvedBefore = approvedBefore;
+        }
+
+        List<String> requests() {
+            return requests;
         }
 
         List<String> approvedBefore() {
             return approvedBefore;
         }
     }
+
+    record Approval(String source, List<String> requests) {}
 
     private final JdbcClient db;
 
@@ -37,13 +45,24 @@ class Approvals {
                 .update();
     }
 
+    List<Approval> all() {
+        return db.sql("select source, requests from approvals order by source")
+                .query((row, n) -> new Approval(row.getString(1), List.of((String[]) row.getArray(2).getArray())))
+                .list();
+    }
+
+    /** The project's next run must ask again. */
+    void withdraw(String source) {
+        db.sql("delete from approvals where source = ?").param(source).update();
+    }
+
     void check(String source, List<String> requests) {
         if (requests.isEmpty()) {
             return;
         }
         List<String> approved = approved(source);
         if (!approved.equals(requests.stream().sorted().toList())) {
-            throw new ApprovalNeededException(approved);
+            throw new ApprovalNeededException(requests, approved);
         }
     }
 

@@ -6,6 +6,7 @@
   <dependencies>
     <dependency><groupId>dev.epi</groupId><artifactId>epi-schema</artifactId></dependency>
     <dependency><groupId>dev.epi</groupId><artifactId>epi-runner</artifactId></dependency>
+    <dependency><groupId>org.eclipse.jgit</groupId><artifactId>org.eclipse.jgit</artifactId><version>${jgit.version}</version></dependency>
     <dependency><groupId>org.apache.commons</groupId><artifactId>commons-compress</artifactId></dependency>
     <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-webmvc</artifactId></dependency>
     <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-jdbc</artifactId></dependency>
@@ -17,5 +18,28 @@
     <dependency><groupId>org.testcontainers</groupId><artifactId>testcontainers-junit-jupiter</artifactId><scope>test</scope></dependency>
     <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-testcontainers</artifactId><scope>test</scope></dependency>
   </dependencies>
-  <build><plugins><plugin><groupId>org.springframework.boot</groupId><artifactId>spring-boot-maven-plugin</artifactId></plugin></plugins></build>
+  <build>
+    <plugins>
+      <plugin><groupId>org.springframework.boot</groupId><artifactId>spring-boot-maven-plugin</artifactId></plugin>
+      <plugin>
+        <!-- The app becomes part of the jar. Needs Node.js. -Dexec.skip leaves it as it was built before. -->
+        <groupId>org.codehaus.mojo</groupId>
+        <artifactId>exec-maven-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>app-dependencies</id><phase>generate-resources</phase><goals><goal>exec</goal></goals>
+            <configuration><commandlineArgs>ci --prefer-offline --no-audit --no-fund</commandlineArgs></configuration>
+          </execution>
+          <execution>
+            <id>app</id><phase>generate-resources</phase><goals><goal>exec</goal></goals>
+            <configuration><commandlineArgs>run build</commandlineArgs></configuration>
+          </execution>
+        </executions>
+        <configuration>
+          <executable>npm</executable>
+          <workingDirectory>${project.basedir}/../../app</workingDirectory>
+        </configuration>
+      </plugin>
+    </plugins>
+  </build>
 </project>

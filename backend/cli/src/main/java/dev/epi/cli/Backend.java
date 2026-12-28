@@ -78,6 +78,12 @@ final class Backend {
         return json(send(request("/v1/runs").header("Content-Type", "multipart/form-data; boundary=" + boundary).POST(body)));
     }
 
+    /** @return an address that opens the app and logs in once */
+    String loginLink() throws IOException, InterruptedException {
+        JsonNode answer = json(send(request("/v1/login-codes").POST(BodyPublishers.noBody())));
+        return url + "/#login=" + answer.path("code").asString();
+    }
+
     void approve(String source, List<String> requests) throws IOException, InterruptedException {
         String approval = JSON.writeValueAsString(Map.of("source", source, "requests", requests));
         send(request("/v1/approvals").header("Content-Type", "application/json").PUT(BodyPublishers.ofString(approval)));

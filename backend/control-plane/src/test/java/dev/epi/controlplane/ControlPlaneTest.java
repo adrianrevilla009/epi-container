@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import dev.epi.runner.ContainerSpec;
 import dev.epi.runner.docker.DockerRunner;
+import dev.epi.schema.EpiConfig;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -42,7 +43,8 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 
 /** The whole backend with a real Postgres and real containers. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = {"epi.cleanup-interval=1h", "epi.limits.max-log-size=6KB", "epi.limits.keep-paused=4s", "epi.gateway.enabled=true",
+        properties = {"epi.cleanup-interval=1h", "epi.limits.max-log-size=6KB", "epi.limits.keep-paused=4s",
+            "epi.prices.local.cpu-hour=3600", "epi.prices.local.gb-hour=0", "epi.gateway.enabled=true",
             "epi.gateway.internal-port=17700"})
 @Testcontainers
 class ControlPlaneTest {
@@ -86,7 +88,11 @@ class ControlPlaneTest {
         }
     }
 
+    private static final EpiConfig.Resources RESOURCES = new EpiConfig.Resources(1, 64L << 20, Duration.ofMinutes(5));
+
     @Autowired RunService runs;
+    @Autowired Costs costs;
+    @Autowired Sessions sessions;
     @Autowired RunStore store;
     @Autowired Approvals approvals;
     @Autowired Audit audit;
@@ -134,7 +140,7 @@ class ControlPlaneTest {
                 hooks: { after_start: "echo 2 >> order", before_collect: "echo 4 >> order; exit 1" }
                 workflows: { test: { steps: [{ run: "echo 3 >> order; exit 7" }], keep: { files: [order] } } }
                 """;
-        Run run = waitUntilOver(runs.start("p", "s", "test", "local", Map.of(), archive(config,
+        Run run = waitUntilOver(startProject("p", "s", "test", "local", Map.of(), archive(config,
                 "{\"image\": \"" + IMAGE + "\", \"postCreateCommand\": [\"sh\", \"-c\", \"echo 1 >> order\"]}")));
         assertThat(run.reason()).isEqualTo("Step 1 of 1 ended with exit code 7");
         assertThat(resultsOf(run)).isEqualTo("order=1\n2\n3\n4\n");
@@ -151,7 +157,7 @@ class ControlPlaneTest {
     @Test
     void buildsTheProjectsImage() throws Exception {
         String unique = UUID.randomUUID().toString();
-        Run run = waitUntilOver(runs.start("p", "s", "test", "local", Map.of(), archive(workflow("cat /made"),
+        Run run = waitUntilOver(startProject("p", "s", "test", "local", Map.of(), archive(workflow("cat /made"),
                 "{\"build\": {\"args\": {\"TEXT\": \"" + unique + "\"}}}",
                 Map.of(".devcontainer/Dockerfile", "FROM " + IMAGE + "\nARG TEXT\nRUN echo made-with-$TEXT > /made\n"))));
         assertThat(run.outcome()).as(logOf(run)).isEqualTo(Outcome.SUCCEEDED);
@@ -170,15 +176,16 @@ class ControlPlaneTest {
                     steps: [{ agent: { spec: spec.md } }, { run: git log --oneline }]
                     keep: { branch: "epi/*" }
                 """;
-        approvals.approve("s", List.of("use the AI, paid with your key"));
+        approvals.approve("s-ai", List.of("use the AI, paid with your key"));
         String claude = """
                 #!/bin/sh
                 cat > prompt
                 git add prompt && git commit -qm "the AI can commit too"
                 echo changed > src/note.txt
                 echo '{"type":"assistant","message":{"content":[{"type":"text","text":"I am on it"},{"type":"tool_use","name":"Bash","input":{"command":"make"}}]}}'
+                echo '{"type":"result","is_error":false,"total_cost_usd":0.25}'
                 """;
-        Run run = waitUntilOver(runs.start("p", "s", "fix", "local", Map.of("issue", "42"), archive(config,
+        Run run = waitUntilOver(startProject("with-ai", "s-ai", "fix", "local", Map.of("issue", "42"), archive(config,
                 "{\"image\": \"alpine/git:latest\", \"containerEnv\": {\"PATH\": \"/workspace/bin:/usr/bin:/bin\"}}",
                 Map.of("bin/claude", claude, "spec.md", "Do it."))));
         assertThat(run.outcome()).as(logOf(run)).isEqualTo(Outcome.SUCCEEDED);
@@ -187,6 +194,12 @@ class ControlPlaneTest {
         assertThat(new String(store.patch(run.id()).orElseThrow(), StandardCharsets.UTF_8))
                 .contains("-a note\n+changed\n", "+++ b/prompt", "+Do it.", "+- issue: 42")
                 .doesNotContain("bin/claude");
+        assertThat(costs.costs(1)).filteredOn(cost -> cost.source().equals("s-ai")).singleElement().satisfies(cost -> {
+            assertThat(cost.aiCost()).isEqualByComparingTo("0.25");
+            assertThat(cost.runs()).isEqualTo(1);
+            // One CPU costs one dollar for each second here.
+            assertThat(cost.containerCost().doubleValue()).isBetween((double) cost.seconds(), cost.seconds() + 1.0);
+        });
     }
 
     @Test
@@ -223,10 +236,11 @@ class ControlPlaneTest {
             """;
 
     private Run startAndWaitForPause() throws Exception {
-        Run run = runs.start("p", "s", "test", "local", Map.of("who", "Ada"),
+        Run run = startProject("p", "s", "test", "local", Map.of("who", "Ada"),
                 archive(WAITING, "{\"image\": \"alpine/git:latest\"}"));
         waitFor(() -> stateOf(run) == RunState.PAUSED);
         assertThat(store.find(run.id()).orElseThrow().waitingFor()).isEqualTo("Look at the plan");
+        assertThat(new String(store.patch(run.id()).orElseThrow(), StandardCharsets.UTF_8)).contains("+one Ada");
         return run;
     }
 
@@ -286,7 +300,7 @@ class ControlPlaneTest {
 
     @Test
     void failsClearlyWhenTheImageDoesNotExist() throws Exception {
-        Run run = waitUntilOver(runs.start("p", "s", "test", "local", Map.of(),
+        Run run = waitUntilOver(startProject("p", "s", "test", "local", Map.of(),
                 archive(workflow("true"), "{\"image\": \"epi.invalid/none:1\"}")));
         assertThat(run.outcome()).isEqualTo(Outcome.FAILED);
         assertThat(run.reason()).contains("epi.invalid/none:1");
@@ -303,7 +317,7 @@ class ControlPlaneTest {
     @Test
     void cleansUpWhatADeadBackendLeftBehind() {
         // A run that no thread of this process knows, as after a crash, and a container without any run.
-        Run abandoned = store.create(UUID.randomUUID(), "p", "s", "test", "local", null);
+        Run abandoned = store.create(UUID.randomUUID(), "p", "s", "test", "local", null, RESOURCES, null);
         store.transition(abandoned.id(), RunState.PROVISIONING, null);
         docker.create(new ContainerSpec(abandoned.id(), IMAGE, 1, 64L << 20, Duration.ofMinutes(5), false, Map.of(), Map.of()));
         docker.create(new ContainerSpec(UUID.randomUUID(), IMAGE, 1, 64L << 20, Duration.ofMinutes(5), false, Map.of(), Map.of()));
@@ -327,7 +341,7 @@ class ControlPlaneTest {
 
     @Test
     void refusesInvalidStateChanges() {
-        Run run = store.create(UUID.randomUUID(), "p", "s", "test", "local", null);
+        Run run = store.create(UUID.randomUUID(), "p", "s", "test", "local", null, RESOURCES, null);
         assertThatThrownBy(() -> store.transition(run.id(), RunState.RUNNING, null))
                 .isInstanceOf(IllegalStateException.class);
         assertThat(store.find(run.id()).orElseThrow().state()).isEqualTo(RunState.REQUESTED);
@@ -339,12 +353,12 @@ class ControlPlaneTest {
     void refusesWhatItCantDo() {
         assertThatThrownBy(() -> start(workflow("true"), "other", Map.of())).hasMessageContaining("has: test");
         assertThatThrownBy(() -> start(workflow("true"), "test", Map.of("x", "1"))).hasMessageContaining("Unknown inputs");
-        assertThatThrownBy(() -> runs.start("p", "s", "test", "aws", Map.of(), archive(workflow("true"), "{}")))
+        assertThatThrownBy(() -> startProject("p", "s", "test", "aws", Map.of(), archive(workflow("true"), "{}")))
                 .hasMessageContaining("Available: local");
         assertThatThrownBy(() -> start(
                 "{version: 1, requests: {network: [example.com]}, workflows: {test: {steps: [{run: a}]}}}", "test", Map.of()))
                 .hasMessageContaining("need your approval");
-        assertThatThrownBy(() -> runs.start("p", "s", "test", "local", Map.of(), archive(workflow("true"),
+        assertThatThrownBy(() -> startProject("p", "s", "test", "local", Map.of(), archive(workflow("true"),
                 "{\"build\": {}}", Map.of(".devcontainer/Dockerfile", "FROM a\nadd http://127.0.0.1/ /x"))))
                 .hasMessageContaining("ADD is not allowed");
         assertThatThrownBy(() -> start(
@@ -397,6 +411,20 @@ class ControlPlaneTest {
         assertThat(status("/v1/runs", token)).isEqualTo(200);
         assertThat(status("/v1/runs/" + UUID.randomUUID(), token)).isEqualTo(404);
         assertThat(Files.getPosixFilePermissions(home.resolve("token"))).hasSize(2);
+        for (String path : List.of("/v1", "/assets", "/assets/../v1/runs", "/assets/x/../../v1/runs", "//v1/runs", "/;/v1/runs", "/error")) {
+            assertThat(status(path, null)).as(path).isIn(400, 401);
+        }
+    }
+
+    @Test
+    void letsABrowserInOnce() throws Exception {
+        String code = sessions.createCode();
+        String session = sessions.redeem(code).orElseThrow();
+        assertThat(sessions.redeem(code)).isEmpty();
+        assertThat(sessions.redeem("")).isEmpty();
+        assertThat(status("/v1/runs", session)).isEqualTo(200);
+        sessions.end(session);
+        assertThat(status("/v1/runs", session)).isEqualTo(401);
     }
 
     private int status(String path, String token) throws Exception {
@@ -415,7 +443,12 @@ class ControlPlaneTest {
     }
 
     private Run start(String epiYaml, String workflow, Map<String, String> inputs) throws IOException {
-        return runs.start("p", "s", workflow, "local", inputs, archive(epiYaml, "{\"image\": \"" + IMAGE + "\"}"));
+        return startProject("p", "s", workflow, "local", inputs, archive(epiYaml, "{\"image\": \"" + IMAGE + "\"}"));
+    }
+
+    private Run startProject(String name, String source, String workflow, String runner, Map<String, String> inputs,
+            Path archive) {
+        return runs.start(name, source, workflow, runner, inputs, archive, null);
     }
 
     private static Path archive(String epiYaml, String devContainer) throws IOException {

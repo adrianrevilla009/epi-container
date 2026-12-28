@@ -40,17 +40,25 @@ record RunPlan(
      */
     private static final Pattern ADD = Pattern.compile("(?im)^\\s*(ONBUILD\\s+)?ADD\\s");
 
+    static EpiConfig read(Path archive, EpiConfigParser parser) {
+        return parser.parse(files(archive).get(EpiConfigParser.FILE));
+    }
+
+    private static Map<String, String> files(Path archive) {
+        Set<String> wanted = Set.of(EpiConfigParser.FILE, DevContainer.FILE);
+        Map<String, String> files = ProjectArchive.read(archive, wanted);
+        wanted.stream().filter(name -> !files.containsKey(name)).sorted().findFirst().ifPresent(name -> {
+            throw new BadRequestException("The project has no " + name);
+        });
+        return files;
+    }
+
     static RunPlan create(
             Path archive, String workflowName, Map<String, String> inputs, EpiConfigParser parser,
             EpiProperties.Limits limits) {
-        Map<String, String> files = ProjectArchive.read(archive, Set.of(EpiConfigParser.FILE, DevContainer.FILE));
-        String epiYaml = files.get(EpiConfigParser.FILE);
-        String devContainerJson = files.get(DevContainer.FILE);
-        if (epiYaml == null || devContainerJson == null) {
-            throw new BadRequestException("The project has no " + (epiYaml == null ? EpiConfigParser.FILE : DevContainer.FILE));
-        }
-        EpiConfig config = parser.parse(epiYaml);
-        DevContainer container = DevContainer.parse(devContainerJson);
+        Map<String, String> files = files(archive);
+        EpiConfig config = parser.parse(files.get(EpiConfigParser.FILE));
+        DevContainer container = DevContainer.parse(files.get(DevContainer.FILE));
         if (container.build() != null) {
             checkBuild(container.build(), archive);
         }

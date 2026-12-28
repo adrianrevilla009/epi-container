@@ -40,7 +40,7 @@ is_gone() { [ -z "$(docker ps -aq --filter "label=dev.epi.run=$1")$(docker netwo
 
 mkdir "$TEST_DIR"
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=service.test \
-  -addext "subjectAltName=DNS:service.test,DNS:second.test,DNS:unapproved.test,DNS:private.test" \
+  -addext "subjectAltName=DNS:service.test,DNS:second.test,DNS:unapproved.test,DNS:private.test,DNS:git.test" \
   -keyout "$TEST_DIR/key.pem" -out "$TEST_DIR/cert.pem" 2>/dev/null
 chmod 644 "$TEST_DIR/key.pem"
 
@@ -61,14 +61,21 @@ cp -r "$root/tests/ai" "$work/ai"
 # EXTRA_CA is for computers whose own proxy signs certificates.
 cp "${EXTRA_CA:-/dev/null}" "$work/ai/extra-ca.pem"
 for project in project hostile npm ai; do git -C "$work/$project" init -q; done
+cp -r "$root/tests/demo" "$TEST_DIR/demo"
+git -C "$TEST_DIR/demo" init -q
+git -C "$TEST_DIR/demo" add -A
+git -C "$TEST_DIR/demo" -c user.name=Test -c user.email=test@localhost commit -qm "A demo project"
+chmod -R a+rX "$TEST_DIR/demo"
 cd "$work"
 
 step "one command starts everything"
+mkdir "$EPI_HOME"
+cat "$TEST_DIR/cert.pem" ${EXTRA_CA:+"$EXTRA_CA"} >"$EPI_HOME/extra-ca.pem"
 "$root/bin/epi-server" start 2>&1 | tail -3
-[ -z "${EXTRA_CA:-}" ] || cp "$EXTRA_CA" "$EPI_HOME/extra-ca.pem"
 cat >>"$EPI_HOME/secrets" <<'TEXT'
 ANTHROPIC_API_KEY=real-ai-key
 SERVICE_TOKEN=real-service-value
+GIT_TOKEN_GIT_TEST=real-git-token
 TEXT
 
 step "a run succeeds and its files come back"
@@ -128,6 +135,12 @@ docker kill -s KILL "$backend" >/dev/null
 "$root/bin/epi-server" start >/dev/null 2>&1
 retry 20 is_gone "$run" || fail "the container is still there"
 epi resume "$run" --project project | grep -q from-before || fail "the note got lost"
+
+step "a whole run works in the app, without the CLI"
+EPI_LOGIN=$(epi app 2>/dev/null) EPI_TOKEN=$(cat "$EPI_TOKEN_FILE") npm --prefix "$root/app" test -- --trace off || fail "the app"
+branch=$(docker compose exec -T git git -C /tmp/git/demo.git branch --list 'epi/*' --format '%(refname:short)')
+[ "$(docker compose exec -T git git -C /tmp/git/demo.git show "$branch:greeting.txt")" = $'Hello, Ada\nChecked' ] ||
+  fail "the pushed branch is wrong"
 
 step "stopping the CLI stops the run"
 # A script's background programs ignore Ctrl-C, so this sends TERM, which the CLI handles the same way.

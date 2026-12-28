@@ -19,6 +19,7 @@ class Problems {
     @ExceptionHandler
     ProblemDetail approvalNeeded(ApprovalNeededException e) {
         var problem = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, e.getMessage());
+        problem.setProperty("requests", e.requests());
         problem.setProperty("approvedBefore", e.approvedBefore());
         return problem;
     }
