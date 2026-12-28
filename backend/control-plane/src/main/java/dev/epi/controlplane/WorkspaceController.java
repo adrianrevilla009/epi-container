@@ -15,12 +15,20 @@ import org.springframework.web.bind.annotation.RestController;
 class WorkspaceController {
 
     private final Workspaces workspaces;
+    private final RunService runs;
 
-    WorkspaceController(Workspaces workspaces) {
+    WorkspaceController(Workspaces workspaces, RunService runs) {
         this.workspaces = workspaces;
+        this.runs = runs;
     }
 
     record NewWorkspace(String name, String url, String branch, String runner, Long idleSeconds) {}
+
+    /** Where a workspace or a run can be. */
+    @GetMapping("/v1/runners")
+    java.util.Set<String> runners() {
+        return runs.runners().keySet();
+    }
 
     @GetMapping("/v1/workspaces")
     List<Workspaces.View> all() {

@@ -6,9 +6,12 @@ import { Login } from "./Login";
 import { NewRun } from "./NewRun";
 import { RunList } from "./RunList";
 import { RunPage } from "./RunPage";
+import { TerminalPage } from "./TerminalPage";
+import { Workspaces } from "./Workspaces";
 import { OnLoggedOut } from "./shared";
 
 const PAGES = [
+  ["#/workspaces", "Workspaces"],
   ["#/", "Runs"],
   ["#/approvals", "Approvals"],
   ["#/costs", "Costs"],
@@ -54,7 +57,10 @@ export function App() {
 function page(address: string) {
   const run = /^#\/runs\/([0-9a-f-]{36})$/.exec(address);
   if (run) return <RunPage key={run[1]} id={run[1]} />;
+  const workspace = /^#\/workspaces\/([a-z0-9-]+)$/.exec(address);
+  if (workspace) return <TerminalPage key={workspace[1]} name={workspace[1]} />;
   switch (address) {
+    case "#/workspaces": return <Workspaces />;
     case "#/new": return <NewRun />;
     case "#/approvals": return <Approvals />;
     case "#/costs": return <Costs />;

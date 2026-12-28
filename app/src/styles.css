@@ -95,3 +95,6 @@ pre {
 .diff .file { font-weight: 700; }
 .diff .added { color: var(--good); }
 .diff .removed { color: var(--bad); }
+
+.terminal { height: 65vh; margin-top: 0.75rem; padding: 0.5rem; background: #000; border-radius: 8px; }
+.tabs { flex-wrap: wrap; margin-top: 0.75rem; }
