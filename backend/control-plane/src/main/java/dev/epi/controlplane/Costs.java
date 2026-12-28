@@ -60,6 +60,42 @@ class Costs {
                 .list();
     }
 
+    /**
+     * Refuses more work once this month's estimate reaches the limit. Runs that already started go on,
+     * so the limit can be exceeded by what they still use.
+     */
+    void checkLimit() {
+        BigDecimal limit = properties.limits().monthlySpend();
+        if (limit == null) {
+            return;
+        }
+        BigDecimal spent = spentThisMonth();
+        if (spent.compareTo(limit) >= 0) {
+            throw new BadRequestException("This month's runs cost about $" + spent.setScale(2, RoundingMode.HALF_UP)
+                    + ", and the limit is $" + limit.toPlainString() + ". Raise EPI_MONTHLY_SPEND to continue");
+        }
+    }
+
+    private BigDecimal spentThisMonth() {
+        BigDecimal ai = db.sql("select coalesce(sum(ai_cost), 0) from runs where created_at >= date_trunc('month', now())")
+                .query(BigDecimal.class).single();
+        return db.sql("""
+                with spans as (
+                    select run_id, to_state, greatest(at, date_trunc('month', now())) as start,
+                           coalesce(lead(at) over (partition by run_id order by id), now()) as finish
+                      from run_events
+                )
+                select runner, sum(extract(epoch from finish - start) * cpu) as cpu_seconds,
+                       sum(extract(epoch from finish - start) * memory_bytes / 1073741824) as gb_seconds
+                  from spans join runs on id = run_id
+                 where finish > start and to_state in ('PROVISIONING', 'PREPARING', 'RUNNING', 'COLLECTING', 'FAILED')
+                 group by runner
+                """)
+                .query((row, n) -> containerCost(
+                        row.getString("runner"), row.getBigDecimal("cpu_seconds"), row.getBigDecimal("gb_seconds")))
+                .list().stream().reduce(ai, BigDecimal::add);
+    }
+
     private BigDecimal containerCost(String runner, BigDecimal cpuSeconds, BigDecimal gbSeconds) {
         EpiProperties.Price price = properties.prices().get(runner);
         if (price == null) {

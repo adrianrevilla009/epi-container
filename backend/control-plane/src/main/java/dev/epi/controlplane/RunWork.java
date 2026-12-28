@@ -223,7 +223,7 @@ final class RunWork {
             String key = HexFormat.of().formatHex(ProjectArchive.sha256().digest(everything));
             output.note("Preparing the image from " + build.dockerfile());
             return runner.build(new ImageBuild(id, key, context, build.dockerfile(), build.target(), build.arguments(),
-                    access.proxy(), plan.resources().memoryBytes(), run.remaining()), output::output);
+                    access.proxy(), plan.resources().cpu(), plan.resources().memoryBytes(), run.remaining()), output::output);
         } catch (IOException e) {
             throw new RunnerException("Could not prepare the image", e);
         } finally {

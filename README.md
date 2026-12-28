@@ -7,7 +7,7 @@ It has two parts:
 - **The tool** creates containers, runs the steps in them, brings the results back and destroys them. It lives in this repository.
 - **The project wrapper** is two files that each project keeps in its own repository: `.epi/epi.yaml` says what to run, and `.devcontainer/devcontainer.json` says in which image.
 
-Containers run in Docker on your computer for now. Running them on AWS comes later, with the same project files.
+Containers run in Docker on your computer, or on AWS with the same project files. **The AWS way has never run in a real account yet**, only against a stand-in that follows Amazon's documentation.
 
 ## Try it
 
@@ -97,6 +97,22 @@ It finds keys, tokens, passwords, email addresses, phone numbers, card numbers, 
 
 Programs must follow the usual `HTTPS_PROXY` variable; Java, Maven and Node.js are set up for it too. If your company's network signs its own certificates, put its authority in `~/.epi/extra-ca.pem` and restart Epi. A host that you approve can receive anything the container can read, so approve only hosts that you trust with the project.
 
+## Containers on AWS
+
+`--on aws` starts each container as an [AWS Lambda MicroVM](https://docs.aws.amazon.com/lambda/latest/dg/lambda-microvms.html), a small virtual machine of its own. Use an AWS account that has nothing else in it. With the AWS CLI signed in to it as an administrator:
+
+```sh
+bin/epi-aws create 20 you@example.com   # dollars per month, and where AWS sends its budget alerts
+bin/epi-server                          # "bin/epi-aws remove" removes everything again
+bin/epi run examples/hello greet --on aws
+```
+
+- **What it creates** is in [network.yaml](infra/aws/network.yaml): a network without internet or DNS, roles, a bucket, a budget alert, and a user whose key can only run Epi's containers. The key goes into `~/.epi/aws`.
+- **No requests yet.** The gateway runs only on your computer, so projects with `requests` don't work on AWS.
+- **Your computer must stay on**, because the backend runs there.
+- **Spending.** No run starts once this month's estimate reaches the limit. Runs that already started go on. The estimate leaves out stored images and paused containers, and images are kept until you remove everything, so watch the budget alerts too.
+- **Images** are built for ARM. For a project that needs x86, add `EPI_AWS_ARCHITECTURE=X86_64` to `~/.epi/aws`.
+
 ## What to expect
 
 - A container has no access to your files and no root user. Files that git ignores are not copied into it.
@@ -110,14 +126,15 @@ Programs must follow the usual `HTTPS_PROXY` variable; Java, Maven and Node.js a
 | --- | --- |
 | `agent/` | The small Go program inside each container that runs the steps |
 | `backend/schema/` | Reads and checks the project's files |
-| `backend/runner/` | The runner interface and its Docker version, with tests that every future runner must pass |
+| `backend/runner/` | The runner interface and its Docker and AWS versions, with tests that both must pass |
 | `backend/control-plane/` | The backend: API, run states, logs and cleanup |
 | `backend/cli/` | The `epi` command |
 | `backend/obfuscator/` | Hides secrets and personal data from the AI provider |
 | `app/` | The app, in React. `npm run dev` starts it with live changes |
 | `gateway/` | The outbound proxy and the AI route |
 | `infra/local/` | What `bin/epi-server` starts |
+| `infra/aws/` | What `bin/epi-aws` creates |
 | `tests/hostile/` | A project that tries to get out, run on every change |
 | `tests/ai/` | A project that Claude Code works on, with a stand-in for the AI |
 
-Run the tests with `go test ./...` in `agent/`, `mvn verify` in `backend/`, and then `tests/end-to-end.sh`.
+Run the tests with `go test ./...` in `agent/`, `mvn verify` in `backend/`, and then `tests/end-to-end.sh`. `AwsAccountTest` runs only if the variables from `~/.epi/aws` are set, and costs a little money.

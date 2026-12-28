@@ -19,6 +19,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: docker run --rm -v "$PWD/gateway/proxy:/addon:ro" -w /addon mitmproxy/mitmproxy:12.3.2 python -B -m unittest
+  aws:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: pipx run cfn-lint==1.64.0 infra/aws/network.yaml && sh -n bin/epi-aws
   backend:
     runs-on: ubuntu-latest
     steps:

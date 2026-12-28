@@ -16,4 +16,4 @@ import java.util.UUID;
  */
 public record ImageBuild(
         UUID runId, String key, Path context, String dockerfile, String target, Map<String, String> arguments,
-        String proxy, long memoryBytes, Duration timeout) {}
+        String proxy, double cpu, long memoryBytes, Duration timeout) {}

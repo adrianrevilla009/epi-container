@@ -50,64 +50,72 @@ func (e *eventWriter) send(event execEvent) error {
 }
 
 type streamWriter struct {
-	events *eventWriter
-	name   string
+	send func(execEvent) error
+	name string
 }
 
 func (s streamWriter) Write(data []byte) (int, error) {
-	if err := s.events.send(execEvent{Type: s.name, Data: data}); err != nil {
+	if err := s.send(execEvent{Type: s.name, Data: data}); err != nil {
 		return 0, err
 	}
 	return len(data), nil
 }
 
+func (request execRequest) valid(w http.ResponseWriter) bool {
+	if len(request.Command) == 0 || request.TimeoutSeconds <= 0 {
+		http.Error(w, "command and a positive timeout_seconds are required", http.StatusBadRequest)
+		return false
+	}
+	return true
+}
+
 func execHandler(workspace string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var request execRequest
-		if !decode(w, r, &request) {
+		if !decode(w, r, &request) || !request.valid(w) {
 			return
 		}
-		if len(request.Command) == 0 || request.TimeoutSeconds <= 0 {
-			http.Error(w, "command and a positive timeout_seconds are required", http.StatusBadRequest)
-			return
-		}
-		ctx, cancel := context.WithTimeout(r.Context(), time.Duration(request.TimeoutSeconds)*time.Second)
-		defer cancel()
-
 		w.Header().Set("Content-Type", "application/x-ndjson")
 		flusher := http.NewResponseController(w)
 		events := &eventWriter{encoder: json.NewEncoder(w), flush: func() { _ = flusher.Flush() }}
-
-		cmd := exec.CommandContext(ctx, request.Command[0], request.Command[1:]...)
-		cmd.Dir = workspace
-		cmd.Env = os.Environ()
-		for name, value := range request.Env {
-			cmd.Env = append(cmd.Env, name+"="+value)
-		}
-		cmd.Stdout = streamWriter{events, "stdout"}
-		cmd.Stderr = streamWriter{events, "stderr"}
-		cmd.WaitDelay = killGrace + outputGrace
-		// A group of its own, so that a timeout also ends what the command started.
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-		cmd.Cancel = func() error {
-			group := -cmd.Process.Pid
-			time.AfterFunc(killGrace, func() { _ = syscall.Kill(group, syscall.SIGKILL) })
-			return syscall.Kill(group, syscall.SIGTERM)
-		}
-
-		exit := execEvent{Type: "exit"}
-		if err := cmd.Run(); err != nil && !errors.Is(err, exec.ErrWaitDelay) {
-			exit.Code = exitCode(cmd, err)
-			if cmd.ProcessState == nil {
-				_ = events.send(execEvent{Type: "stderr", Data: []byte(err.Error() + "\n")})
-			}
-		}
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			exit.TimedOut = true
-			exit.Code = 124
-		}
-		_ = events.send(exit)
+		runCommand(r.Context(), workspace, request, events.send)
 	}
+}
+
+// runCommand carries out a command and reports what happens. The last event says how it ended.
+func runCommand(parent context.Context, workspace string, request execRequest, send func(execEvent) error) {
+	ctx, cancel := context.WithTimeout(parent, time.Duration(request.TimeoutSeconds)*time.Second)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, request.Command[0], request.Command[1:]...)
+	cmd.Dir = workspace
+	cmd.Env = os.Environ()
+	for name, value := range request.Env {
+		cmd.Env = append(cmd.Env, name+"="+value)
+	}
+	cmd.Stdout = streamWriter{send, "stdout"}
+	cmd.Stderr = streamWriter{send, "stderr"}
+	cmd.WaitDelay = killGrace + outputGrace
+	// A group of its own, so that a timeout also ends what the command started.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		group := -cmd.Process.Pid
+		time.AfterFunc(killGrace, func() { _ = syscall.Kill(group, syscall.SIGKILL) })
+		return syscall.Kill(group, syscall.SIGTERM)
+	}
+
+	exit := execEvent{Type: "exit"}
+	if err := cmd.Run(); err != nil && !errors.Is(err, exec.ErrWaitDelay) {
+		exit.Code = exitCode(cmd, err)
+		if cmd.ProcessState == nil {
+			_ = send(execEvent{Type: "stderr", Data: []byte(err.Error() + "\n")})
+		}
+	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		exit.TimedOut = true
+		exit.Code = 124
+	}
+	_ = send(exit)
 }
 
 func exitCode(cmd *exec.Cmd, err error) int {

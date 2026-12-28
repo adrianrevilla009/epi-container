@@ -1,0 +1,80 @@
+#!/bin/sh
+# Creates and removes what Epi needs in your AWS account. Needs the AWS CLI, signed in as an administrator.
+set -e
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+EPI_HOME="${EPI_HOME:-$HOME/.epi}"
+stack=epi
+region="${AWS_REGION:-${AWS_DEFAULT_REGION:-us-east-1}}"
+export AWS_REGION="$region" AWS_DEFAULT_REGION="$region" AWS_PAGER=""
+
+output() {
+  aws cloudformation describe-stacks --stack-name "$stack" --output text \
+    --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue"
+}
+
+create() {
+  if [ -z "$1" ] || [ -z "$2" ]; then usage; fi
+  aws cloudformation deploy --stack-name "$stack" --template-file "$root/infra/aws/network.yaml" \
+    --capabilities CAPABILITY_IAM --no-fail-on-empty-changeset \
+    --parameter-overrides "MonthlyBudget=$1" "AlertEmail=$2"
+  umask 077 # only you can read this file
+  mkdir -p "$EPI_HOME"
+  if [ -e "$EPI_HOME/aws" ]; then
+    key=$(grep '^AWS_' "$EPI_HOME/aws")
+  else
+    key=$(aws iam create-access-key --user-name "$(output User)" --output text \
+      --query "join('', ['AWS_ACCESS_KEY_ID=', AccessKey.AccessKeyId, ' AWS_SECRET_ACCESS_KEY=', AccessKey.SecretAccessKey])" |
+      tr ' ' '\n')
+  fi
+  cat >"$EPI_HOME/aws.new" <<TEXT
+# Written by bin/epi-aws. bin/epi-server reads it. The key can only run Epi's containers.
+EPI_MONTHLY_SPEND=$1
+EPI_AWS_REGION=$(output Region)
+EPI_AWS_BUCKET=$(output Bucket)
+EPI_AWS_BUILDROLE=$(output BuildRole)
+EPI_AWS_CLOSEDCONNECTOR=$(output ClosedConnector)
+$key
+TEXT
+  mv "$EPI_HOME/aws.new" "$EPI_HOME/aws"
+  echo "Done. Restart Epi with bin/epi-server, then use: bin/epi run <folder> <workflow> --on aws"
+}
+
+containers() {
+  aws lambda-microvms list-microvms --image-identifier "$1" --output text --query "items[?state!='TERMINATED'].microvmId"
+}
+
+remove() {
+  bucket=$(output Bucket)
+  user=$(output User)
+  images=$(aws lambda-microvms list-microvm-images --name-filter epi- --output text --query "items[?starts_with(name, 'epi-')].name")
+  for image in $images; do
+    for container in $(containers "$image"); do
+      aws lambda-microvms terminate-microvm --microvm-identifier "$container"
+    done
+    while [ -n "$(containers "$image")" ]; do sleep 2; done
+    aws lambda-microvms delete-microvm-image --image-identifier "$image"
+  done
+  for group in $(aws logs describe-log-groups --log-group-name-prefix /aws/lambda-microvms/epi- --output text \
+    --query "logGroups[].logGroupName"); do
+    aws logs delete-log-group --log-group-name "$group"
+  done
+  aws s3 rm "s3://$bucket" --recursive --quiet
+  for key in $(aws iam list-access-keys --user-name "$user" --output text --query "AccessKeyMetadata[].AccessKeyId"); do
+    aws iam delete-access-key --user-name "$user" --access-key-id "$key"
+  done
+  aws cloudformation delete-stack --stack-name "$stack"
+  aws cloudformation wait stack-delete-complete --stack-name "$stack"
+  rm -f "$EPI_HOME/aws"
+  echo "Everything that Epi had in this account is gone. Restart Epi with bin/epi-server."
+}
+
+usage() {
+  echo "usage: epi-aws create <dollars per month> <email for budget alerts> | epi-aws remove" >&2
+  exit 2
+}
+
+case "$1" in
+  create) create "$2" "$3" ;;
+  remove) remove ;;
+  *) usage ;;
+esac

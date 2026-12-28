@@ -5,12 +5,19 @@ import (
 	"net/http"
 )
 
+// readyHook is what AWS Lambda MicroVMs ask before they copy the running machine.
+const readyHook = "/aws/lambda-microvms/runtime/v1/ready"
+
 func newHandler(workspace string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/health", func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
 	})
 	mux.HandleFunc("POST /v1/exec", execHandler(workspace))
+	running := &jobs{byID: map[string]*job{}}
+	mux.HandleFunc("PUT /v1/jobs/{id}", running.start(workspace))
+	mux.HandleFunc("GET /v1/jobs/{id}", running.output)
+	mux.HandleFunc("POST "+readyHook, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.HandleFunc("PUT /v1/files", uploadHandler(workspace))
 	mux.HandleFunc("POST /v1/collect", collectHandler(workspace))
 	return mux

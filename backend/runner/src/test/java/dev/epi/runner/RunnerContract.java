@@ -86,7 +86,7 @@ public abstract class RunnerContract {
             tar.closeArchiveEntry();
         }
         var build = new ImageBuild(UUID.randomUUID(), UUID.randomUUID().toString(), context, "Dockerfile", null,
-                Map.of("WORD", "hello"), null, 256L << 20, Duration.ofMinutes(1));
+                Map.of("WORD", "hello"), null, 1, 256L << 20, Duration.ofMinutes(1));
         var output = new ByteArrayOutputStream();
         String image = runner().build(build, (stream, data) -> output.writeBytes(data));
         assertThat(output.toString(StandardCharsets.UTF_8)).contains("RUN echo");

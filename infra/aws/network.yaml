@@ -1,0 +1,174 @@
+# What Epi needs in an AWS account to run containers there. "bin/epi-aws create" uses this.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Epi - a network without a way out, roles, and a bucket
+
+Parameters:
+  MonthlyBudget:
+    Type: Number
+    Description: In US dollars. AWS sends an email at 50 and 100 percent. It does not stop anything; Epi's own limit does.
+  AlertEmail:
+    Type: String
+
+Resources:
+  # No internet gateway, no NAT, no endpoints and no DNS, so there is nothing that a container could reach.
+  Network:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.77.0.0/20
+      EnableDnsSupport: false
+      EnableDnsHostnames: false
+      Tags: [{ Key: Name, Value: epi-runs }]
+  SubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Network
+      CidrBlock: 10.77.0.0/22
+      AvailabilityZone: !Select [0, !GetAZs ""]
+  SubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Network
+      CidrBlock: 10.77.4.0/22
+      AvailabilityZone: !Select [1, !GetAZs ""]
+  NoAccess:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Epi containers, which may not connect to anything
+      VpcId: !Ref Network
+      SecurityGroupEgress: # without a rule here, AWS adds one that allows everything
+        - { IpProtocol: "-1", CidrIp: 127.0.0.1/32, Description: Nothing }
+
+  ConnectorRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+            Condition: { StringEquals: { aws:SourceAccount: !Ref AWS::AccountId } }
+      Policies:
+        - PolicyName: connect-containers
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ec2:CreateNetworkInterface
+                Resource:
+                  - !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:network-interface/*
+                  - !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:subnet/${SubnetA}
+                  - !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:subnet/${SubnetB}
+                  - !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:security-group/${NoAccess}
+              - Effect: Allow
+                Action: ec2:CreateTags
+                Resource: !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:network-interface/*
+                Condition:
+                  StringEquals: { ec2:ManagedResourceOperator: network-connectors.lambda.amazonaws.com }
+  ClosedConnector:
+    Type: AWS::Lambda::NetworkConnector
+    Properties:
+      Name: epi-closed
+      OperatorRole: !GetAtt ConnectorRole.Arn
+      Configuration:
+        VpcEgressConfiguration:
+          SubnetIds: [!Ref SubnetA, !Ref SubnetB]
+          SecurityGroupIds: [!Ref NoAccess]
+          NetworkProtocol: IPv4
+          AssociatedComputeResourceTypes: [MicroVm]
+
+  Files:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules: # an image is only built from its files once
+          - { Id: image-files, Prefix: images/, Status: Enabled, ExpirationInDays: 1 }
+
+  BuildRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+            Condition: { StringEquals: { aws:SourceAccount: !Ref AWS::AccountId } }
+      Policies:
+        - PolicyName: build-images
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub ${Files.Arn}/images/*
+              - Effect: Allow
+                Action: [logs:CreateLogGroup, logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda-microvms/epi-*
+
+  # Everything that Epi's backend may do. Containers get no role at all.
+  Access:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      Description: What Epi needs to run containers
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action:
+              - lambda:GetMicrovmImage
+              - lambda:DeleteMicrovmImage
+              - lambda:RunMicrovm
+              - lambda:GetMicrovm
+              - lambda:SuspendMicrovm
+              - lambda:ResumeMicrovm
+              - lambda:TerminateMicrovm
+              - lambda:CreateMicrovmAuthToken
+            Resource: !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:microvm-image:epi-*
+          - Effect: Allow # AWS can't limit these to certain images or networks
+            Action: [lambda:CreateMicrovmImage, lambda:ListMicrovms, lambda:PassNetworkConnector]
+            Resource: "*"
+          - Effect: Allow
+            Action: iam:PassRole
+            Resource: !GetAtt BuildRole.Arn
+            Condition: { StringEquals: { iam:PassedToService: lambda.amazonaws.com } }
+          - Effect: Allow
+            Action: [s3:GetObject, s3:PutObject, s3:DeleteObject]
+            Resource: !Sub ${Files.Arn}/*
+          - Effect: Allow
+            Action: s3:ListBucket
+            Resource: !GetAtt Files.Arn
+          - Effect: Allow
+            Action: logs:FilterLogEvents
+            Resource: !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda-microvms/epi-*
+  User:
+    Type: AWS::IAM::User
+    Properties:
+      ManagedPolicyArns: [!Ref Access]
+
+  Budget:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit: { Amount: !Ref MonthlyBudget, Unit: USD }
+      NotificationsWithSubscribers:
+        - Notification: { NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 50 }
+          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
+        - Notification: { NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 100 }
+          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
+
+Outputs:
+  Region: { Value: !Ref AWS::Region }
+  Bucket: { Value: !Ref Files }
+  BuildRole: { Value: !GetAtt BuildRole.Arn }
+  ClosedConnector: { Value: !Ref ClosedConnector }
+  User: { Value: !Ref User }

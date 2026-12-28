@@ -5,12 +5,13 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Map;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.DefaultValue;
 import org.springframework.util.unit.DataSize;
 
 @ConfigurationProperties("epi")
 public record EpiProperties(
         Path tokenFile, Path secretsFile, Path savedDirectory, Duration cleanupInterval, Limits limits, Gateway gateway,
-        Map<String, Price> prices) {
+        Map<String, Price> prices, Aws aws) {
 
     /** In US dollars, for one CPU or one GB of memory for one hour. */
     public record Price(BigDecimal cpuHour, BigDecimal gbHour) {}
@@ -18,11 +19,13 @@ public record EpiProperties(
     /**
      * What any project may use at most, whatever its wrapper asks for.
      *
+     * @param monthlySpend in US dollars. No run starts once this month's estimated costs reach it. Null for no limit
      * @param keepPaused how long a container may be paused in total before its run is saved instead
      * @param keepSaved how long a saved run waits for a person before it ends
      */
     public record Limits(
             int maxRunning,
+            BigDecimal monthlySpend,
             double maxCpu,
             DataSize maxMemory,
             Duration maxDuration,
@@ -32,6 +35,9 @@ public record EpiProperties(
             DataSize maxSavedSize,
             DataSize maxResultSize,
             DataSize maxLogSize) {}
+
+    /** The outputs of infra/aws/network.yaml. Null if Epi does not use AWS. */
+    public record Aws(String region, String bucket, String buildRole, String closedConnector, @DefaultValue("ARM_64") String architecture) {}
 
     /**
      * @param enabled if not, projects can't request anything outside their container

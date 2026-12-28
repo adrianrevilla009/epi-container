@@ -10,6 +10,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -43,27 +44,50 @@ func serve(args []string) {
 	listen := flags.String("listen", "127.0.0.1:7070", "address to listen on")
 	workspace := flags.String("workspace", "/workspace", "project directory")
 	maxLife := flags.Duration("max-lifetime", 0, "exit after this long, which stops the container")
+	user := flags.Int("user", 0, "when started as root, become this user first")
+	late := flags.Bool("late-setup", false, "do nothing before PUT /v1/setup")
 	_ = flags.Parse(args)
 
-	if *maxLife > 0 {
-		// Backstop for a backend that died: the container still ends by itself.
-		time.AfterFunc(*maxLife, func() {
+	if *user != 0 && os.Getuid() == 0 {
+		log.Fatal(dropPrivileges(*user, args)) // only returns if it fails
+	}
+	handler := newHandler(*workspace)
+	if *late {
+		handler = &lateSetup{files: filesDirectory, next: handler}
+	} else {
+		endAfter(*maxLife)
+		if err := startRelay(); err != nil {
+			log.Fatal(err)
+		}
+	}
+	server := &http.Server{
+		Addr:              *listen,
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	log.Fatal(server.ListenAndServe())
+}
+
+// endAfter is the backstop for a backend that died: the container still ends by itself.
+func endAfter(life time.Duration) {
+	if life > 0 {
+		time.AfterFunc(life, func() {
 			log.Print("maximum lifetime reached")
 			os.Exit(3)
 		})
 	}
-	if address := os.Getenv("EPI_PROXY"); address != "" {
-		proxy, err := url.Parse(address)
-		if err != nil {
-			log.Fatal("EPI_PROXY is not an address")
-		}
-		relay := &http.Server{Addr: relayAddress, Handler: newRelay(proxy), ReadHeaderTimeout: 10 * time.Second}
-		go func() { log.Fatal(relay.ListenAndServe()) }()
+}
+
+func startRelay() error {
+	address := os.Getenv("EPI_PROXY")
+	if address == "" {
+		return nil
 	}
-	server := &http.Server{
-		Addr:              *listen,
-		Handler:           newHandler(*workspace),
-		ReadHeaderTimeout: 10 * time.Second,
+	proxy, err := url.Parse(address)
+	if err != nil {
+		return errors.New("EPI_PROXY is not an address")
 	}
-	log.Fatal(server.ListenAndServe())
+	relay := &http.Server{Addr: relayAddress, Handler: newRelay(proxy), ReadHeaderTimeout: 10 * time.Second}
+	go func() { log.Fatal(relay.ListenAndServe()) }()
+	return nil
 }

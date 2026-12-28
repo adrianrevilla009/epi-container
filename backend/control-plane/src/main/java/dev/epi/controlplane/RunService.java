@@ -8,13 +8,12 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Semaphore;
-import java.util.function.Function;
-import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -27,11 +26,12 @@ public class RunService {
     private static final Duration SHUTDOWN_PATIENCE = Duration.ofSeconds(15);
 
     private final RunStore store;
-    private final Map<String, Runner> runners;
+    private final Map<String, Runner> runners = new LinkedHashMap<>();
     private final EpiConfigParser parser;
     private final Approvals approvals;
     private final Gateway gateway;
     private final SavedRuns savedRuns;
+    private final Costs costs;
     private final EpiProperties.Limits limits;
     private final Semaphore slots;
     /** Runs that a thread of this process takes care of. Cleanup leaves these alone until they expire. */
@@ -41,13 +41,15 @@ public class RunService {
     record Origin(String url, String commit) {}
 
     RunService(RunStore store, List<Runner> runners, EpiConfigParser parser, Approvals approvals, Gateway gateway,
-            SavedRuns savedRuns, EpiProperties properties) {
+            SavedRuns savedRuns, Costs costs, EpiProperties properties) {
         this.store = store;
-        this.runners = runners.stream().collect(Collectors.toMap(Runner::name, Function.identity()));
+        // In this order, because the app offers the first one, and only the local one is free.
+        runners.forEach(runner -> this.runners.put(runner.name(), runner));
         this.parser = parser;
         this.approvals = approvals;
         this.gateway = gateway;
         this.savedRuns = savedRuns;
+        this.costs = costs;
         this.limits = properties.limits();
         this.slots = new Semaphore(limits.maxRunning(), true);
     }
@@ -101,6 +103,7 @@ public class RunService {
     }
 
     private RunPlan plan(String source, String workflow, Map<String, String> inputs, Path archive) {
+        costs.checkLimit();
         RunPlan plan = RunPlan.create(archive, workflow, inputs, parser, limits);
         approvals.check(source, plan.requests().describe());
         gateway.checkAvailable(plan.requests());
