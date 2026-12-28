@@ -46,7 +46,9 @@ class Git(BaseHTTPRequestHandler):
         pass
 
 
-subprocess.run(["git", "-c", "safe.directory=*", "clone", "-q", "--bare", "/test/demo", "/tmp/git/demo.git"], check=True)
+# The project belongs to whoever runs the test, which git accepts only if it is told to.
+subprocess.run(["git", "config", "--global", "safe.directory", "*"], check=True)
+subprocess.run(["git", "clone", "-q", "--bare", "/test/demo", "/tmp/git/demo.git"], check=True)
 server = ThreadingHTTPServer(("", 443), Git)
 context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 context.load_cert_chain("/test/cert.pem", "/test/key.pem")

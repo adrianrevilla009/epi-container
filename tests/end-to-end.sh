@@ -16,7 +16,7 @@ backend=epi-e2e-backend-1
 
 finish() {
   status=$?
-  if [ $status != 0 ]; then docker compose logs --tail 40 backend proxy ai obfuscator 2>&1 | cut -c1-400; fi
+  if [ $status != 0 ]; then docker compose logs --tail 40 backend proxy ai obfuscator git 2>&1 | cut -c1-400; fi
   docker compose down -v >/dev/null 2>&1 || true
   rm -rf "$work"
   exit $status
