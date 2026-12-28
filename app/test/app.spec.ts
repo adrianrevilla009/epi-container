@@ -1,16 +1,32 @@
 import { expect, test } from "@playwright/test";
 
+/**
+ * Chromium gives up on loading a page when a network interface of the computer appears or goes, which here
+ * happens whenever a container does, also a moment after a test is done with it.
+ */
+async function whenNetworkIsStill(load: () => Promise<unknown>) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await load();
+      return;
+    } catch (error) {
+      if (attempt === 5 || !String(error).includes("ERR_NETWORK_CHANGED")) throw error;
+      await new Promise((done) => setTimeout(done, 500));
+    }
+  }
+}
+
 test("a whole run, from login to its branch", async ({ page }) => {
   const problems: string[] = [];
   page.on("pageerror", (error) => problems.push(error.message));
 
-  await page.goto("/#/runs");
+  await whenNetworkIsStill(() => page.goto("/#/runs"));
   await page.getByLabel("Token").fill("wrong");
   await page.getByRole("button", { name: "Log in" }).click();
   await expect(page.getByRole("alert")).toHaveText("This is not the right token.");
 
   const link = process.env.EPI_LOGIN!;
-  await page.goto(link);
+  await whenNetworkIsStill(() => page.goto(link));
   await expect(page.getByRole("heading", { name: "Runs" })).toBeVisible();
 
   await page.getByRole("link", { name: "New run" }).click();
@@ -50,13 +66,13 @@ test("a whole run, from login to its branch", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Log in to Epi" })).toBeVisible();
   // The link worked once.
   await page.goto("about:blank");
-  await page.goto(link);
+  await whenNetworkIsStill(() => page.goto(link));
   await expect(page.getByRole("alert")).toContainText("used already");
   expect(problems).toEqual([]);
 });
 
 test("destroying a run", async ({ page }) => {
-  await page.goto("/");
+  await whenNetworkIsStill(() => page.goto("/"));
   await page.getByLabel("Token").fill(process.env.EPI_TOKEN!);
   await page.getByRole("button", { name: "Log in" }).click();
   await page.getByRole("link", { name: "New run" }).click();
@@ -72,7 +88,7 @@ test("destroying a run", async ({ page }) => {
 });
 
 test("a project that asks for something else needs approval again", async ({ page }) => {
-  await page.goto("/");
+  await whenNetworkIsStill(() => page.goto("/"));
   await page.getByLabel("Token").fill(process.env.EPI_TOKEN!);
   await page.getByRole("button", { name: "Log in" }).click();
   await page.getByRole("link", { name: "New run" }).click();
@@ -88,7 +104,7 @@ test("a project that asks for something else needs approval again", async ({ pag
 test("a workspace with a terminal", async ({ page }) => {
   const problems: string[] = [];
   page.on("pageerror", (error) => problems.push(error.message));
-  await page.goto("/");
+  await whenNetworkIsStill(() => page.goto("/"));
   await page.getByLabel("Token").fill(process.env.EPI_TOKEN!);
   await page.getByRole("button", { name: "Log in" }).click();
   await page.getByRole("link", { name: "Workspaces" }).click();
@@ -110,7 +126,7 @@ test("a workspace with a terminal", async ({ page }) => {
   await expect(screen).toContainText("/workspace");
 
   // The terminal goes on without the page.
-  await page.reload();
+  await whenNetworkIsStill(() => page.reload());
   await expect(screen).toContainText("shown-42");
   await page.getByRole("button", { name: "New terminal" }).click();
   await expect(screen).not.toContainText("shown-42");
