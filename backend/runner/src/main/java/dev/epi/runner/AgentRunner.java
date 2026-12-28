@@ -47,11 +47,17 @@ public abstract class AgentRunner implements Runner {
     @Override
     public ExecResult exec(String containerId, Command command, OutputListener output) {
         var answer = new ExecAnswer(json, output);
-        long seconds = Math.max(1, command.timeout().toSeconds());
-        var body = Map.of(
-                "command", command.arguments(), "env", command.environment(), "timeout_seconds", seconds);
-        call(containerId, post("/v1/exec", body), answer, Duration.ofSeconds(seconds).plus(EXEC_MARGIN));
+        call(containerId, json("POST", "/v1/exec", execRequest(command)), answer, command.timeout().plus(EXEC_MARGIN));
         return answer.result();
+    }
+
+    protected final ExecAnswer newExecAnswer(OutputListener output) {
+        return new ExecAnswer(json, output);
+    }
+
+    protected static Map<String, Object> execRequest(Command command) {
+        return Map.of("command", command.arguments(), "env", command.environment(),
+                "timeout_seconds", Math.max(1, command.timeout().toSeconds()));
     }
 
     @Override
@@ -68,14 +74,15 @@ public abstract class AgentRunner implements Runner {
         // Compression can add a little, so allow some more than the files themselves.
         long limit = maxBytes + (maxBytes >> 4) + (1 << 20);
         try (OutputStream file = new LimitedOutputStream(Files.newOutputStream(target), limit)) {
-            call(containerId, post("/v1/collect", Map.of("paths", paths, "links", links, "max_bytes", maxBytes)), file, TRANSFER_TIMEOUT);
+            call(containerId, json("POST", "/v1/collect", Map.of("paths", paths, "links", links, "max_bytes", maxBytes)),
+                    file, TRANSFER_TIMEOUT);
         } catch (IOException e) {
             throw new RunnerException("Could not store the results", e);
         }
     }
 
-    private AgentRequest post(String path, Object body) {
+    protected final AgentRequest json(String method, String path, Object body) {
         byte[] bytes = json.writeValueAsString(body).getBytes(StandardCharsets.UTF_8);
-        return new AgentRequest("POST", path, new ByteArrayInputStream(bytes), bytes.length);
+        return new AgentRequest(method, path, new ByteArrayInputStream(bytes), bytes.length);
     }
 }

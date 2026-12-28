@@ -15,6 +15,16 @@ services:
       EPI_SAVED_DIRECTORY: /saved
       EPI_KEEP_PAUSED: ${EPI_KEEP_PAUSED:-30m}
       EPI_GATEWAY: "true"
+      # Passed on only if they are set. bin/epi-aws writes the ones for AWS.
+      EPI_MONTHLY_SPEND:
+      EPI_AWS_REGION:
+      EPI_AWS_BUCKET:
+      EPI_AWS_BUILDROLE:
+      EPI_AWS_CLOSEDCONNECTOR:
+      EPI_AWS_ARCHITECTURE:
+      AWS_ACCESS_KEY_ID:
+      AWS_SECRET_ACCESS_KEY:
+      AWS_SESSION_TOKEN:
       EPI_PROXY_CONTAINER: ${EPI_NAME:-epi}-proxy
       EPI_AI_CONTAINER: ${EPI_NAME:-epi}-ai
       SERVER_ADDRESS: 0.0.0.0 # inside its container; "ports" decides who can connect

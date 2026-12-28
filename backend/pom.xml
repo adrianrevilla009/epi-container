@@ -24,6 +24,7 @@
     <json-schema-validator.version>3.0.9</json-schema-validator.version>
     <picocli.version>4.7.7</picocli.version>
     <jgit.version>7.8.1.202611041320-r</jgit.version>
+    <aws.version>2.61.7</aws.version>
     <commons-compress.version>1.28.0</commons-compress.version>
   </properties>
   <dependencyManagement>

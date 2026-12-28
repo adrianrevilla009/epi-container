@@ -23,6 +23,7 @@ epi:
   cleanup-interval: 15s
   limits:
     max-running: 4
+    monthly-spend: ${EPI_MONTHLY_SPEND:} # US dollars, estimated. Empty means no limit, which AWS does not allow
     max-cpu: 8
     max-memory: 16GB
     # AWS allows a container 8 hours at most, pauses included, so this and keep-paused must stay below that.
@@ -36,6 +37,9 @@ epi:
   # To estimate costs, for each runner.
   prices:
     local: { cpu-hour: 0, gb-hour: 0 }
+    # Lambda MicroVMs in us-east-1. AWS bills what is in use above a base, so this is rather too much.
+    # Stored images and paused containers cost extra and are not counted.
+    aws: { cpu-hour: 0.0997, gb-hour: 0.0132 }
   # infra/local/compose.yaml has the other half of these settings.
   gateway:
     enabled: ${EPI_GATEWAY:false}

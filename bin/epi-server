@@ -6,6 +6,12 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 export EPI_HOME="${EPI_HOME:-$HOME/.epi}"
 export COMPOSE_FILE="${COMPOSE_FILE:-$root/infra/local/compose.yaml}"
 
+if [ -r "$EPI_HOME/aws" ]; then
+  set -a
+  . "$EPI_HOME/aws"
+  set +a
+fi
+
 case "${1:-start}" in
   start)
     umask 077 # only you can read these files

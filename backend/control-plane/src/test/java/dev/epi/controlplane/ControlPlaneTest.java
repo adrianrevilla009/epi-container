@@ -44,6 +44,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 /** The whole backend with a real Postgres and real containers. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {"epi.cleanup-interval=1h", "epi.limits.max-log-size=6KB", "epi.limits.keep-paused=4s",
+            "epi.limits.monthly-spend=5000",
             "epi.prices.local.cpu-hour=3600", "epi.prices.local.gb-hour=0", "epi.gateway.enabled=true",
             "epi.gateway.internal-port=17700"})
 @Testcontainers
@@ -200,6 +201,20 @@ class ControlPlaneTest {
             // One CPU costs one dollar for each second here.
             assertThat(cost.containerCost().doubleValue()).isBetween((double) cost.seconds(), cost.seconds() + 1.0);
         });
+    }
+
+    @Test
+    void refusesNewRunsOnceTheMonthIsTooExpensive() throws Exception {
+        String config = workflow("true");
+        Run run = waitUntilOver(start(config, "test", Map.of()));
+        store.addAiCost(run.id(), java.math.BigDecimal.valueOf(5_000));
+        try {
+            assertThatThrownBy(() -> start(config, "test", Map.of()))
+                    .isInstanceOf(BadRequestException.class).hasMessageContaining("the limit is $5000");
+        } finally {
+            store.addAiCost(run.id(), java.math.BigDecimal.valueOf(-5_000));
+        }
+        assertThat(waitUntilOver(start(config, "test", Map.of())).outcome()).isEqualTo(Outcome.SUCCEEDED);
     }
 
     @Test
