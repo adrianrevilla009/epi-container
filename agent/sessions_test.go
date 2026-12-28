@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
 )
@@ -201,4 +203,41 @@ func TestSSH(t *testing.T) {
 		t.Fatalf("%q", body)
 	}
 	forwarded.CloseIdleConnections()
+}
+
+func TestTerminalsAndSSHOverWebSockets(t *testing.T) {
+	server := httptest.NewServer(newHandler(t.TempDir()))
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	open := func(path string) net.Conn {
+		socket, _, err := websocket.Dial(ctx, server.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return websocket.NetConn(ctx, socket, websocket.MessageBinary)
+	}
+	until := func(from io.Reader, wanted string) {
+		var shown []byte
+		buffer := make([]byte, 4096)
+		for !bytes.Contains(shown, []byte(wanted)) {
+			n, err := from.Read(buffer)
+			if err != nil {
+				t.Fatalf("no %q in %q: %v", wanted, shown, err)
+			}
+			shown = append(shown, buffer[:n]...)
+		}
+	}
+
+	terminal := open("/v1/connect/terminals/main")
+	defer terminal.Close()
+	line := []byte("echo out-$((40+2))\n")
+	if _, err := terminal.Write(append([]byte{frameData, 0, byte(len(line))}, line...)); err != nil {
+		t.Fatal(err)
+	}
+	until(terminal, "out-42")
+
+	ssh := open("/v1/connect/ssh")
+	defer ssh.Close()
+	until(ssh, "SSH-2.0-")
 }

@@ -34,6 +34,11 @@ public interface Runner {
      */
     String create(ContainerSpec spec);
 
+    /** @return how long a container can exist at most, if the place has a limit of its own */
+    default Optional<Duration> longestLifetime() {
+        return Optional.empty();
+    }
+
     /** Unpacks a {@code .tar.gz} into the workspace. */
     void upload(String containerId, Path archive);
 

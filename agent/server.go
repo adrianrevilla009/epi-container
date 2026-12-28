@@ -24,6 +24,8 @@ func newHandler(workspace string) http.Handler {
 	mux.HandleFunc("POST /v1/terminals/{name}/attach", open.attach)
 	mux.HandleFunc("DELETE /v1/terminals/{name}", open.close)
 	mux.HandleFunc("GET /v1/activity", open.activity)
+	mux.HandleFunc("GET /v1/connect/ssh", connectSSH(workspace))
+	mux.HandleFunc("GET /v1/connect/terminals/{name}", open.socket)
 	return mux
 }
 

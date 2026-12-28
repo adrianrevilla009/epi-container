@@ -2,6 +2,7 @@ package dev.epi.runner.aws;
 
 import dev.epi.runner.AgentRunner;
 import dev.epi.runner.Command;
+import dev.epi.runner.Connection;
 import dev.epi.runner.ContainerSpec;
 import dev.epi.runner.ExecResult;
 import dev.epi.runner.ImageBuild;
@@ -91,9 +92,10 @@ public final class AwsRunner extends AgentRunner {
     private final AwsSettings settings;
     private final String prefix;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
-    private final Map<String, Connection> connections = new ConcurrentHashMap<>();
+    private final Map<String, Access> connections = new ConcurrentHashMap<>();
 
-    private record Connection(String endpoint, String token, Instant renewAt) {}
+    /** Where a MicroVM is, and what lets this backend in. */
+    private record Access(String endpoint, String token, Instant renewAt) {}
 
     /** @param installation keeps this Epi's containers apart from those of another Epi in the same account */
     public AwsRunner(LambdaMicrovmsClient aws, S3Client files, CloudWatchLogsClient logs, AwsSettings settings, UUID installation) {
@@ -107,6 +109,38 @@ public final class AwsRunner extends AgentRunner {
     @Override
     public String name() {
         return "aws";
+    }
+
+    @Override
+    public Optional<Duration> longestLifetime() {
+        return Optional.of(Duration.ofSeconds(MAX_SECONDS));
+    }
+
+    @Override
+    public Optional<String> find(UUID run) {
+        String id;
+        try {
+            id = attempt("find the run", () -> files.getObjectAsBytes(get -> get.bucket(settings.bucket()).key(objectOf(run))))
+                    .asUtf8String();
+        } catch (NotFound e) {
+            return Optional.empty();
+        }
+        return id.isEmpty() || isGone(id) ? Optional.empty() : Optional.of(id);
+    }
+
+    /** AWS passes WebSockets on to the agent, so a person's connection is one. */
+    @Override
+    public Connection connect(String id, List<String> agentArguments, Connection.Listener listener) {
+        String path = switch (agentArguments.getFirst()) {
+            case "ssh" -> "/v1/connect/ssh";
+            case "attach" -> "/v1/connect/terminals/" + agentArguments.getLast();
+            default -> throw new IllegalArgumentException("Unknown: " + agentArguments);
+        };
+        Access access = access(id);
+        String endpoint = access.endpoint().contains("://") ? access.endpoint() : "https://" + access.endpoint();
+        URI address = URI.create(endpoint.replaceFirst("^http", "ws") + path);
+        return SocketConnection.open(http, address, List.of("lambda-microvms",
+                "lambda-microvms.authentication." + access.token(), "lambda-microvms.port." + AGENT_PORT), listener);
     }
 
     @Override
@@ -336,7 +370,7 @@ public final class AwsRunner extends AgentRunner {
 
     @Override
     protected void call(String id, AgentRequest request, OutputStream answer, Duration timeout) {
-        Connection connection = connect(id);
+        Access connection = access(id);
         String endpoint = connection.endpoint().contains("://") ? connection.endpoint() : "https://" + connection.endpoint();
         InputStream sent = request.body();
         HttpRequest message = HttpRequest.newBuilder(URI.create(endpoint + request.path()))
@@ -414,7 +448,7 @@ public final class AwsRunner extends AgentRunner {
         }
     }
 
-    private Connection connect(String id) {
+    private Access access(String id) {
         return connections.compute(id, (key, current) -> {
             if (current != null && Instant.now().isBefore(current.renewAt())) {
                 return current;
@@ -424,7 +458,7 @@ public final class AwsRunner extends AgentRunner {
                     .microvmIdentifier(id)
                     .expirationInMinutes(TOKEN_MINUTES)
                     .allowedPorts(PortSpecification.fromPort(AGENT_PORT)))).authToken().get(AUTH_HEADER);
-            return new Connection(endpoint, token, Instant.now().plus(TOKEN_USE));
+            return new Access(endpoint, token, Instant.now().plus(TOKEN_USE));
         });
     }
 

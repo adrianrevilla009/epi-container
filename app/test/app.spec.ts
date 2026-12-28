@@ -86,7 +86,6 @@ test("a project that asks for something else needs approval again", async ({ pag
 });
 
 test("a workspace with a terminal", async ({ page }) => {
-  test.skip(process.env.EPI_RUNNER === "aws", "Workspaces are not on AWS yet");
   const problems: string[] = [];
   page.on("pageerror", (error) => problems.push(error.message));
   await page.goto("/");

@@ -30,7 +30,10 @@ export function NewRun() {
         <ErrorNote text={error} />
         <button disabled={busy}>{busy ? "Loading the project" : "Load the project"}</button>
       </form>
-      {project && <Start key={project.url + project.commit} project={project} />}
+      {project?.workflows.length === 0 && (
+        <p>This project has no workflows. You can still work in it, as a <a href="#/workspaces">workspace</a>.</p>
+      )}
+      {project !== null && project.workflows.length > 0 && <Start key={project.url + project.commit} project={project} />}
     </>
   );
 }
