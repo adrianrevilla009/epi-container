@@ -29,13 +29,24 @@ func main() {
 		serve(os.Args[2:])
 	case "call":
 		os.Exit(call(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	case "ssh": // on stdin and stdout
+		if err := serveSSH("/workspace", os.Stdin, os.Stdout); err != nil {
+			log.Fatal(err)
+		}
+	case "attach": // to a terminal, on stdin and stdout
+		if len(os.Args) != 3 {
+			usage()
+		}
+		if err := attach("127.0.0.1:7070", os.Args[2], os.Stdin, os.Stdout); err != nil {
+			log.Fatal(err)
+		}
 	default:
 		usage()
 	}
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: epi-agent serve|call [flags]")
+	fmt.Fprintln(os.Stderr, "usage: epi-agent serve|call|ssh|attach")
 	os.Exit(2)
 }
 

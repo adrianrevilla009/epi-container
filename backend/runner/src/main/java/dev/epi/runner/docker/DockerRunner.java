@@ -21,6 +21,7 @@ import com.github.dockerjava.core.DefaultDockerClientConfig;
 import com.github.dockerjava.core.DockerClientImpl;
 import com.github.dockerjava.httpclient5.ApacheDockerHttpClient;
 import dev.epi.runner.AgentRunner;
+import dev.epi.runner.Connection;
 import dev.epi.runner.ContainerSpec;
 import dev.epi.runner.ImageBuild;
 import dev.epi.runner.OutputListener;
@@ -41,9 +42,12 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Runs containers on the Docker Engine of this computer.
@@ -57,6 +61,7 @@ public final class DockerRunner extends AgentRunner implements Closeable {
     static final String INSTALLATION_LABEL = "dev.epi.installation";
     static final String RUN_LABEL = "dev.epi.run";
 
+    private static final Logger log = LoggerFactory.getLogger(DockerRunner.class);
     private static final String AGENT = "/epi/agent";
     /** Not a user that images define, so it owns nothing except what Epi creates for it. */
     private static final int USER = 10001;
@@ -361,6 +366,74 @@ public final class DockerRunner extends AgentRunner implements Closeable {
         String error() {
             return error.toString(StandardCharsets.UTF_8).strip();
         }
+    }
+
+    /** Like {@link #call}, through a "docker exec" of the agent, which stays open. */
+    @Override
+    public Connection connect(String id, List<String> agentArguments, Connection.Listener listener) {
+        List<String> command = new ArrayList<>(List.of(AGENT));
+        command.addAll(agentArguments);
+        String exec = attempt("reach the container", () -> docker.execCreateCmd(id)
+                .withCmd(command.toArray(String[]::new))
+                .withAttachStdin(true)
+                .withAttachStdout(true)
+                .withAttachStderr(true)
+                .exec()
+                .getId());
+        var input = new QueueInputStream();
+        var frames = new ResultCallback.Adapter<Frame>() {
+            private final AtomicBoolean over = new AtomicBoolean();
+
+            @Override
+            public void onNext(Frame frame) {
+                if (frame.getStreamType() == StreamType.STDERR) {
+                    log.debug("{}: {}", agentArguments, new String(frame.getPayload(), StandardCharsets.UTF_8).strip());
+                } else {
+                    listener.received(frame.getPayload());
+                }
+            }
+
+            @Override
+            public void onComplete() {
+                super.onComplete();
+                end();
+            }
+
+            @Override
+            public void onError(Throwable problem) {
+                super.onError(problem);
+                end();
+            }
+
+            private void end() {
+                if (over.compareAndSet(false, true)) {
+                    input.close();
+                    listener.ended();
+                }
+            }
+        };
+        attempt("reach the container", () -> docker.execStartCmd(exec).withStdIn(input).exec(frames));
+        return new Connection() {
+            @Override
+            public void send(byte[] data) {
+                input.add(data);
+            }
+
+            @Override
+            public void close() {
+                input.close(); // the program in the container sees the end of its input
+                try {
+                    if (!frames.awaitCompletion(2, TimeUnit.SECONDS)) {
+                        frames.close();
+                        frames.end();
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                } catch (IOException e) {
+                    log.debug("Could not close a connection", e);
+                }
+            }
+        };
     }
 
     @Override
