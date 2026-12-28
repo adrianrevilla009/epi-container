@@ -1,25 +1,24 @@
 package dev.epi.controlplane;
 
-import dev.epi.controlplane.RunStore.LogStream;
 import dev.epi.runner.Command;
 import dev.epi.runner.ContainerSpec;
 import dev.epi.runner.ExecResult;
-import dev.epi.runner.OutputListener;
+import dev.epi.runner.ImageBuild;
 import dev.epi.runner.Runner;
 import dev.epi.runner.RunnerException;
 import dev.epi.schema.DevContainer;
-import dev.epi.schema.EpiConfig;
 import dev.epi.schema.EpiConfigParser;
 import jakarta.annotation.PreDestroy;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Semaphore;
@@ -106,9 +105,7 @@ public class RunService {
                 throw new BadRequestException("There is no runner '" + runnerName + "'. Available: "
                         + String.join(", ", runners.keySet()));
             }
-            Map<String, String> files =
-                    ProjectArchive.read(archive, Set.of(EpiConfigParser.FILE, DevContainer.FILE));
-            RunPlan plan = RunPlan.create(files, workflow, inputs, parser, limits);
+            RunPlan plan = RunPlan.create(archive, workflow, inputs, parser, limits);
             approvals.check(source, plan.requests().describe());
             gateway.checkAvailable(plan.requests());
 
@@ -118,7 +115,7 @@ public class RunService {
             active.put(id, activeRun);
             Run run;
             try {
-                run = store.create(id, project, source, workflow, runnerName);
+                run = store.create(id, project, source, workflow, runnerName, plan.branchFor(id, workflow));
             } catch (RuntimeException e) {
                 active.remove(id);
                 throw e;
@@ -194,58 +191,105 @@ public class RunService {
         Duration maxDuration = plan.resources().maxDuration();
         run.expiresAt = Instant.now().plus(maxDuration);
         store.setExpiry(id, run.expiresAt);
-        plan.warnings().forEach(warning -> output.note("Warning: " + warning));
+        plan.container().warnings().forEach(warning -> output.note("Warning: " + warning));
 
         advance(id, run, RunState.PROVISIONING);
-        output.note("Creating a container from " + plan.image());
         Gateway.Access access = gateway.open(id, plan.requests());
-        String container = runner.create(new ContainerSpec(id, plan.image(), plan.resources().cpu(),
-                plan.resources().memoryBytes(), maxDuration.plus(SELF_DESTRUCT_MARGIN), access.certificates()));
+        String image = plan.container().image();
+        if (image == null) {
+            image = buildImage(id, run, plan, access, runner, archive, output);
+        }
+        output.note("Creating a container from " + image);
+        Map<String, String> environment = new HashMap<>(plan.environment());
+        environment.putAll(access.environment());
+        String container = runner.create(new ContainerSpec(id, image, plan.resources().cpu(),
+                plan.resources().memoryBytes(), maxDuration.plus(SELF_DESTRUCT_MARGIN),
+                access.proxy() != null, environment, access.files()));
 
         advance(id, run, RunState.PREPARING);
         runner.upload(container, archive);
+        Changes changes = plan.branch() == null ? null
+                : new Changes(runner, container, limits.maxResultSize().toBytes());
+        String problem = null;
+        for (Task task : plan.setup()) {
+            problem = problem == null ? carryOut(task, task.title(), run, runner, container, output) : problem;
+        }
 
         advance(id, run, RunState.RUNNING);
-        String problem = runSteps(run, plan, access, runner, container, output);
+        for (int i = 0; i < plan.steps().size() && problem == null; i++) {
+            problem = carryOut(plan.steps().get(i), "Step " + (i + 1) + " of " + plan.steps().size(), run, runner,
+                    container, output);
+        }
+        if (plan.beforeCollect() != null) {
+            // Best effort: its failure is in the log, but does not change how the run ended.
+            carryOut(plan.beforeCollect(), plan.beforeCollect().title(), run, runner, container, output);
+        }
 
         advance(id, run, RunState.COLLECTING);
-        if (!plan.keepFiles().isEmpty()) {
-            collect(id, plan, runner, container);
+        byte[] patch = changes == null ? null : changes.patch();
+        byte[] files = plan.keepFiles().isEmpty() ? null : collect(plan, runner, container);
+        if (patch != null || files != null) {
+            store.saveResults(id, files, patch);
         }
         store.setOutcome(id, problem == null ? Outcome.SUCCEEDED : Outcome.FAILED, problem);
     }
 
-    /** @return why the workflow failed, or null if every step succeeded */
-    private String runSteps(ActiveRun run, RunPlan plan, Gateway.Access access, Runner runner, String container,
+    private String buildImage(UUID id, ActiveRun run, RunPlan plan, Gateway.Access access, Runner runner, Path archive,
             RunLog output) {
-        Map<String, String> environment = new HashMap<>(plan.environment());
-        environment.putAll(access.environment());
-        int number = 0;
-        for (EpiConfig.Step step : plan.steps()) {
-            number++;
-            Duration remaining = Duration.between(Instant.now(), run.expiresAt);
-            Duration timeout = plan.timeoutOf(step).compareTo(remaining) < 0 ? plan.timeoutOf(step) : remaining;
-            output.note("Step " + number + " of " + plan.steps().size() + ": " + step.run());
-            ExecResult result = runner.exec(container, Command.shell(step.run(), environment, timeout),
-                    (stream, data) -> output.output(
-                            stream == OutputListener.Stream.STDOUT ? LogStream.STDOUT : LogStream.STDERR, data));
-            if (!result.succeeded()) {
-                String problem = "Step " + number + (result.timedOut()
-                        ? " took longer than " + timeout.toSeconds() + " seconds"
-                        : " ended with exit code " + result.exitCode());
-                output.note(problem);
-                return problem;
+        DevContainer.Build build = plan.container().build();
+        Path context = null;
+        try {
+            context = Files.createTempFile("epi-image-", ".tar");
+            String files = ProjectArchive.copyFolder(archive, build.context(), context);
+            // The same settings and files always give the same image, so it needs to be built only once.
+            byte[] everything = (build + files).getBytes(StandardCharsets.UTF_8);
+            String key = HexFormat.of().formatHex(ProjectArchive.sha256().digest(everything));
+            output.note("Preparing the image from " + build.dockerfile());
+            return runner.build(new ImageBuild(id, key, context, build.dockerfile(), build.target(), build.arguments(),
+                    access.proxy(), plan.resources().memoryBytes(), remaining(run)), output::output);
+        } catch (IOException e) {
+            throw new RunnerException("Could not prepare the image", e);
+        } finally {
+            if (context != null) {
+                delete(context);
             }
         }
-        return null;
     }
 
-    private void collect(UUID id, RunPlan plan, Runner runner, String container) {
+    /** @return why the task failed, or null if it succeeded */
+    private String carryOut(Task task, String name, ActiveRun run, Runner runner, String container, RunLog output) {
+        Duration remaining = remaining(run);
+        Duration timeout = task.timeout() != null && task.timeout().compareTo(remaining) < 0 ? task.timeout() : remaining;
+        output.note(name + (name.equals(task.title()) ? "" : ": " + task.title()));
+        var command = new Command(task.command(), Map.of(), timeout);
+        ExecResult result;
+        if (task.ai()) {
+            var readable = new AiOutput(output::output);
+            result = runner.exec(container, command, readable);
+            readable.finish();
+        } else {
+            result = runner.exec(container, command, output::output);
+        }
+        if (result.succeeded()) {
+            return null;
+        }
+        String problem = name + (result.timedOut()
+                ? " took longer than " + timeout.toSeconds() + " seconds"
+                : " ended with exit code " + result.exitCode());
+        output.note(problem);
+        return problem;
+    }
+
+    private static Duration remaining(ActiveRun run) {
+        return Duration.between(Instant.now(), run.expiresAt);
+    }
+
+    private byte[] collect(RunPlan plan, Runner runner, String container) {
         Path results = null;
         try {
             results = Files.createTempFile("epi-results-", ".tar.gz");
             runner.download(container, plan.keepFiles(), limits.maxResultSize().toBytes(), results);
-            store.saveResults(id, Files.readAllBytes(results));
+            return Files.readAllBytes(results);
         } catch (IOException e) {
             throw new RunnerException("Could not store the results", e);
         } finally {

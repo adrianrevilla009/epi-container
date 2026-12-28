@@ -39,11 +39,17 @@ The kept files are in `epi-results/<run id>/`.
 version: 1
 resources: { cpu: 1, memory: 256mb, max_duration: 5m }
 workflows:
-  greet:
-    inputs: [name]                  # steps read it as $EPI_INPUT_NAME
+  fix-issue:
+    inputs: [issue]                 # commands read it as $EPI_INPUT_ISSUE
     steps:
-      - run: ./greet.sh "$EPI_INPUT_NAME"
-    keep: { files: [report/] }      # everything else is lost with the container
+      - agent: { spec: .epi/specs/fix-issue.md }   # Claude Code works on this file
+      - run: npm test
+    keep:                           # everything else is lost with the container
+      branch: "epi/*"               # what changed, as a branch in your repository
+      files: [report/]
+hooks:
+  after_start: ./scripts/seed-db.sh # before the steps
+  before_collect: ./scripts/report.sh   # after the steps, also if one failed
 requests:                           # what the project wants to reach. Leave it out for no network at all
   ai: true                          # the Anthropic API, paid with your key
   network: [registry.npmjs.org]
@@ -51,7 +57,13 @@ requests:                           # what the project wants to reach. Leave it 
     - { name: STRIPE_TEST_KEY, host: api.stripe.com }
 ```
 
-`.devcontainer/devcontainer.json` needs an `image`. The [schema](backend/schema/src/main/resources/dev/epi/schema/epi-v1.schema.json) lists every setting. Agent steps, hooks, idle pausing and keeping a branch are already part of the format, but the tool refuses them until they are built.
+`.devcontainer/devcontainer.json` is the usual [dev container](https://containers.dev) file. Epi uses `image`, or `build` with a Dockerfile, and `containerEnv`, `onCreateCommand`, `updateContentCommand`, `postCreateCommand` and `postStartCommand`. It refuses settings that would weaken the isolation, such as `privileged` or `mounts`, and does not support `features`.
+
+- **Images** are built within the same network limits as the run, and are reused until the Dockerfile or its files change. `docker image prune -a --filter label=dev.epi.image` removes the ones that are not in use.
+- **Agent steps** need `claude` in the image, for example from `npm install -g @anthropic-ai/claude-code`, and `ai: true` in the requests.
+- **Branches** need `git` in the image. The container can't push. Epi brings the changes back and creates the branch next to your own work, without touching your files. You decide whether to push it.
+
+The [schema](backend/schema/src/main/resources/dev/epi/schema/epi-v1.schema.json) lists every setting. `idle_pause` is part of it but refused until it is built.
 
 ## Network and secrets
 
@@ -61,7 +73,7 @@ requests:                           # what the project wants to reach. Leave it 
 - **Secrets.** Put real values in `~/.epi/secrets`, one `NAME=value` on each line. The container gets a placeholder in the variable `NAME`. The proxy puts the real value into request headers for the host you approved, and nowhere else.
 - **AI.** Put `ANTHROPIC_API_KEY` in the same file. Programs that follow `ANTHROPIC_BASE_URL`, such as Claude Code, work without seeing the key.
 
-Programs must follow the usual `HTTPS_PROXY` variable. A host that you approve can receive anything the container can read, so approve only hosts that you trust with the project.
+Programs must follow the usual `HTTPS_PROXY` variable; Java, Maven and Node.js are set up for it too. If your company's network signs its own certificates, put its authority in `~/.epi/extra-ca.pem`. A host that you approve can receive anything the container can read, so approve only hosts that you trust with the project.
 
 ## What to expect
 
@@ -82,5 +94,6 @@ Programs must follow the usual `HTTPS_PROXY` variable. A host that you approve c
 | `gateway/` | The outbound proxy and the AI route |
 | `infra/local/` | What `bin/epi-server` starts |
 | `tests/hostile/` | A project that tries to get out, run on every change |
+| `tests/ai/` | A project that Claude Code works on, with a stand-in for the AI |
 
 Run the tests with `go test ./...` in `agent/`, `mvn verify` in `backend/`, and then `tests/end-to-end.sh`.

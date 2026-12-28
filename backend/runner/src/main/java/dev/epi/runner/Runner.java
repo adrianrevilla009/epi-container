@@ -17,6 +17,13 @@ public interface Runner {
     String name();
 
     /**
+     * Builds an image, unless there already is one with the same key.
+     *
+     * @return the image's name, for {@link ContainerSpec#image()}
+     */
+    String build(ImageBuild build, OutputListener output);
+
+    /**
      * Creates a container and starts the Epi agent in it. The container can reach nothing,
      * or only the gateway if the spec says so.
      * If this fails, parts may be left behind; {@link #list()} finds them.

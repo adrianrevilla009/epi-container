@@ -61,7 +61,7 @@ class ProjectFilesTest {
 
     @Test
     void removesTerminalControlCharacters() {
-        byte[] clean = LogPrinter.withoutControlCharacters("a\u001b]0;x\u0007\té\n".getBytes(StandardCharsets.UTF_8));
+        byte[] clean = LogPrinter.withoutControlCharacters("a\u001b[1;31m\u001b]0;x\u0007\té\n".getBytes(StandardCharsets.UTF_8));
         assertThat(new String(clean, StandardCharsets.UTF_8)).isEqualTo("a]0;x\té\n");
     }
 

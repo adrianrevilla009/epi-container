@@ -46,7 +46,7 @@ public abstract class RunnerContract {
     }
 
     private String create(UUID run, Duration lifetime) {
-        return runner().create(new ContainerSpec(run, image(), 1, 256L << 20, lifetime, null));
+        return runner().create(new ContainerSpec(run, image(), 1, 256L << 20, lifetime, false, Map.of(), Map.of()));
     }
 
     protected record Outcome(ExecResult result, String stdout, String stderr) {}
@@ -71,6 +71,34 @@ public abstract class RunnerContract {
         assertThat(outcome.result()).isEqualTo(new ExecResult(3, false));
         assertThat(outcome.stdout()).isEqualTo("/workspace\nhello\n");
         assertThat(outcome.stderr()).isEqualTo("bad\n");
+    }
+
+    @Test
+    void buildsAnImageOnce() throws IOException {
+        Path context = temp.resolve("context.tar");
+        String dockerfile = "FROM " + image() + "\nARG WORD\nRUN echo \"$WORD\" > /built && ! wget -T 3 -q -O- http://1.1.1.1\n";
+        try (var tar = new TarArchiveOutputStream(Files.newOutputStream(context))) {
+            byte[] content = dockerfile.getBytes(StandardCharsets.UTF_8);
+            var entry = new TarArchiveEntry("Dockerfile");
+            entry.setSize(content.length);
+            tar.putArchiveEntry(entry);
+            tar.write(content);
+            tar.closeArchiveEntry();
+        }
+        var build = new ImageBuild(UUID.randomUUID(), UUID.randomUUID().toString(), context, "Dockerfile", null,
+                Map.of("WORD", "hello"), null, 256L << 20, Duration.ofMinutes(1));
+        var output = new ByteArrayOutputStream();
+        String image = runner().build(build, (stream, data) -> output.writeBytes(data));
+        assertThat(output.toString(StandardCharsets.UTF_8)).contains("RUN echo");
+
+        output.reset();
+        assertThat(runner().build(build, (stream, data) -> output.writeBytes(data))).isEqualTo(image);
+        assertThat(output.size()).isZero();
+        String container = runner().create(new ContainerSpec(
+                UUID.randomUUID(), image, 1, 256L << 20, LIFETIME, false, Map.of("COLOUR", "blue"),
+                Map.of("note", "read me".getBytes(StandardCharsets.UTF_8))));
+        assertThat(sh(container, "cat /built; echo $COLOUR; cat " + ContainerSpec.FILES + "note").stdout())
+                .isEqualTo("hello\nblue\nread me");
     }
 
     @Test

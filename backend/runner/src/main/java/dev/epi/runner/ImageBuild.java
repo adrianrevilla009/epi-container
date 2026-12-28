@@ -1,0 +1,19 @@
+package dev.epi.runner;
+
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.Map;
+import java.util.UUID;
+
+/**
+ * An image that a project describes itself. Building runs the project's commands, so
+ * it has the same limits as its container.
+ *
+ * @param key the same for two builds only if everything that goes into them is the same
+ * @param context a {@code .tar} with the files that the build can use
+ * @param target the stage to build, or null for the last one
+ * @param proxy the outbound proxy with the run's token, or null for a build without a network
+ */
+public record ImageBuild(
+        UUID runId, String key, Path context, String dockerfile, String target, Map<String, String> arguments,
+        String proxy, long memoryBytes, Duration timeout) {}

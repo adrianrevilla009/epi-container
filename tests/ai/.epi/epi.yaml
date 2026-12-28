@@ -1,0 +1,12 @@
+version: 1
+resources: { cpu: 2, memory: 2gb, max_duration: 10m }
+requests:
+  ai: true
+  network: [registry.npmjs.org]
+workflows:
+  feature:
+    steps:
+      - agent: { spec: .epi/specs/feature.md }
+        timeout: 2m
+      - run: test -s feature.txt
+    keep: { branch: "epi/*" }

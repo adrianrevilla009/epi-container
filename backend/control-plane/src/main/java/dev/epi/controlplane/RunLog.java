@@ -1,6 +1,7 @@
 package dev.epi.controlplane;
 
 import dev.epi.controlplane.RunStore.LogStream;
+import dev.epi.runner.OutputListener;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.UUID;
@@ -22,7 +23,11 @@ final class RunLog {
         store.addLog(run, LogStream.EPI, (message + "\n").getBytes(StandardCharsets.UTF_8));
     }
 
-    synchronized void output(LogStream stream, byte[] data) {
+    void output(OutputListener.Stream stream, byte[] data) {
+        output(stream == OutputListener.Stream.STDOUT ? LogStream.STDOUT : LogStream.STDERR, data);
+    }
+
+    private synchronized void output(LogStream stream, byte[] data) {
         if (remaining <= 0) {
             return;
         }

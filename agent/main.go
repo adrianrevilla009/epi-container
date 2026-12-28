@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"time"
 )
@@ -50,6 +51,14 @@ func serve(args []string) {
 			log.Print("maximum lifetime reached")
 			os.Exit(3)
 		})
+	}
+	if address := os.Getenv("EPI_PROXY"); address != "" {
+		proxy, err := url.Parse(address)
+		if err != nil {
+			log.Fatal("EPI_PROXY is not an address")
+		}
+		relay := &http.Server{Addr: relayAddress, Handler: newRelay(proxy), ReadHeaderTimeout: 10 * time.Second}
+		go func() { log.Fatal(relay.ListenAndServe()) }()
 	}
 	server := &http.Server{
 		Addr:              *listen,

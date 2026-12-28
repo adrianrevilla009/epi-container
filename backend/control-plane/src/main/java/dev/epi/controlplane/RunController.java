@@ -83,6 +83,12 @@ class RunController {
         return ResponseEntity.ok().contentType(MediaType.parseMediaType("application/gzip")).body(archive);
     }
 
+    @GetMapping("/{id}/patch")
+    ResponseEntity<byte[]> patch(@PathVariable UUID id) {
+        byte[] patch = store.patch(id).orElseThrow(NotFound::new);
+        return ResponseEntity.ok().contentType(MediaType.APPLICATION_OCTET_STREAM).body(patch);
+    }
+
     @PostMapping("/{id}/cancel")
     @ResponseStatus(HttpStatus.ACCEPTED)
     void cancel(@PathVariable UUID id) {

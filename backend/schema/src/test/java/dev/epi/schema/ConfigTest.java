@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Duration;
+import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -93,7 +95,9 @@ class ConfigTest {
                 }
                 """);
         assertThat(container.image()).isEqualTo("node:22");
-        assertThat(container.warnings()).singleElement().asString().contains("postCreateCommand");
+        assertThat(container.setup())
+                .containsExactly(new DevContainer.Setup("postCreateCommand", List.of("/bin/sh", "-c", "npm ci")));
+        assertThat(container.warnings()).isEmpty();
     }
 
     @ParameterizedTest
@@ -108,9 +112,35 @@ class ConfigTest {
     }
 
     @Test
-    void refusesADevContainerWithoutAnImage() {
-        assertThatThrownBy(() -> DevContainer.parse("{\"build\": {\"dockerfile\": \"Dockerfile\"}}"))
-                .hasMessageContaining("not supported yet")
-                .hasMessageContaining("'image' is required");
+    void readsABuildAndEveryFormOfSetupCommand() {
+        DevContainer container = DevContainer.parse("""
+                {
+                  "build": { "dockerfile": "Dockerfile", "context": "..", "args": { "VERSION": "22" } },
+                  "containerEnv": { "MODE": "test", "HOST": "${localEnv:HOME}" },
+                  "postCreateCommand": { "a": ["npm", "ci"], "b": "make" },
+                  "onCreateCommand": "first"
+                }
+                """);
+        assertThat(container.build())
+                .isEqualTo(new DevContainer.Build(".devcontainer/Dockerfile", "", null, Map.of("VERSION", "22")));
+        assertThat(container.environment()).containsExactly(Map.entry("MODE", "test"));
+        assertThat(container.warnings()).singleElement().asString().contains("HOST");
+        assertThat(container.setup()).extracting(DevContainer.Setup::name)
+                .containsExactly("onCreateCommand", "postCreateCommand a", "postCreateCommand b");
+        assertThat(container.setup().get(1).command()).containsExactly("npm", "ci");
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            {}                                                             | exactly one of
+            {"image": "a", "build": {}}                                    | exactly one of
+            {"image": "a", "features": {}}                                 | not supported
+            {"build": {"context": "../.."}}                                | inside the project
+            {"build": {"dockerfile": "../Dockerfile"}}                     | inside 'build.context'
+            {"build": {"options": ["--network=host"]}}                     | not allowed
+            {"image": "a", "postCreateCommand": 5}                         | a text or a list
+            """)
+    void refusesADevContainerThatItCantUse(String json, String expected) {
+        assertThatThrownBy(() -> DevContainer.parse(json)).hasMessageContaining(expected);
     }
 }

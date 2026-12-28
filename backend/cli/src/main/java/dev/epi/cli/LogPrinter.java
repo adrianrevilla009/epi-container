@@ -4,10 +4,13 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import tools.jackson.databind.JsonNode;
 
 /** Shows a run's log and remembers how far it got. */
 final class LogPrinter {
+
+    private static final Pattern COLOURS = Pattern.compile("\u001b\\[[0-9;?]*[@-~]");
 
     private final Backend backend;
     private final UUID run;
@@ -46,8 +49,10 @@ final class LogPrinter {
      * the terminal shows or does. Line breaks and tabs stay; colours are lost.
      */
     static byte[] withoutControlCharacters(byte[] data) {
+        // Latin-1 gives each byte its own character, so nothing gets lost on the way.
+        String text = COLOURS.matcher(new String(data, StandardCharsets.ISO_8859_1)).replaceAll("");
         var clean = new ByteArrayOutputStream(data.length);
-        for (byte value : data) {
+        for (byte value : text.getBytes(StandardCharsets.ISO_8859_1)) {
             boolean control = (value >= 0 && value < 0x20) || value == 0x7f;
             if (!control || value == '\n' || value == '\t' || value == '\r') {
                 clean.write(value);

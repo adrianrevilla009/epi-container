@@ -3,6 +3,7 @@ package dev.epi.controlplane;
 import dev.epi.schema.DevContainer;
 import dev.epi.schema.EpiConfig;
 import dev.epi.schema.EpiConfigParser;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -11,20 +12,38 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.UUID;
+import java.util.regex.Pattern;
 
-/** Everything needed to carry out a run, checked against the limits of this installation. */
+/**
+ * Everything needed to carry out a run, checked against the limits of this installation.
+ *
+ * @param setup prepares the container; the steps only start if all of it succeeds
+ * @param beforeCollect runs even if a step failed; can be null
+ * @param branch what the run's changes should be called, where {@code *} stands for the run; or null
+ */
 record RunPlan(
-        String image,
+        DevContainer container,
         EpiConfig.Resources resources,
-        List<EpiConfig.Step> steps,
+        List<Task> setup,
+        List<Task> steps,
+        Task beforeCollect,
         Map<String, String> environment,
         List<String> keepFiles,
-        EpiConfig.Requests requests,
-        List<String> warnings) {
+        String branch,
+        EpiConfig.Requests requests) {
+
+    private static final Pattern BRANCH = Pattern.compile("[A-Za-z0-9][A-Za-z0-9_-]*([./][A-Za-z0-9*_-]+)*");
+    /**
+     * Docker itself carries out ADD, outside the closed network. In the middle of a longer command
+     * the word is refused too, which is better than missing one.
+     */
+    private static final Pattern ADD = Pattern.compile("(?im)^\\s*(ONBUILD\\s+)?ADD\\s");
 
     static RunPlan create(
-            Map<String, String> files, String workflowName, Map<String, String> inputs, EpiConfigParser parser,
+            Path archive, String workflowName, Map<String, String> inputs, EpiConfigParser parser,
             EpiProperties.Limits limits) {
+        Map<String, String> files = ProjectArchive.read(archive, Set.of(EpiConfigParser.FILE, DevContainer.FILE));
         String epiYaml = files.get(EpiConfigParser.FILE);
         String devContainerJson = files.get(DevContainer.FILE);
         if (epiYaml == null || devContainerJson == null) {
@@ -32,35 +51,56 @@ record RunPlan(
         }
         EpiConfig config = parser.parse(epiYaml);
         DevContainer container = DevContainer.parse(devContainerJson);
+        if (container.build() != null) {
+            checkBuild(container.build(), archive);
+        }
 
         EpiConfig.Workflow workflow = config.workflows().get(workflowName);
         if (workflow == null) {
             throw new BadRequestException("There is no workflow '" + workflowName + "'. This project has: "
                     + String.join(", ", config.workflows().keySet().stream().sorted().toList()));
         }
-        checkSupported(config, workflow);
+        checkSupported(config);
         checkLimits(config.resources(), limits);
-        return new RunPlan(container.image(), config.resources(), workflow.steps(),
-                environment(workflow, inputs), workflow.keep().files(), config.requests(), container.warnings());
+        String branch = workflow.keep().branch();
+        if (branch != null && !BRANCH.matcher(branch).matches()) {
+            throw new BadRequestException("keep.branch: '" + branch + "' can't be a branch name");
+        }
+
+        Duration hookTimeout = limits.maxHookDuration();
+        List<Task> setup = new ArrayList<>();
+        container.setup().forEach(part -> setup.add(new Task(part.name(), part.command(), hookTimeout, false)));
+        if (config.hooks().afterStart() != null) {
+            setup.add(Task.shell("after_start", config.hooks().afterStart(), hookTimeout));
+        }
+        Task beforeCollect = config.hooks().beforeCollect() == null ? null
+                : Task.shell("before_collect", config.hooks().beforeCollect(), hookTimeout);
+        return new RunPlan(container, config.resources(), setup,
+                workflow.steps().stream().map(step -> Task.of(step, inputs)).toList(), beforeCollect,
+                environment(container, workflow, inputs), workflow.keep().files(), branch, config.requests());
+    }
+
+    private static void checkBuild(DevContainer.Build build, Path archive) {
+        String file = Path.of(build.context()).resolve(build.dockerfile()).toString();
+        String content = ProjectArchive.read(archive, Set.of(file)).get(file);
+        if (content == null) {
+            throw new BadRequestException("The project has no " + file);
+        }
+        if (ADD.matcher(content).find()) {
+            throw new BadRequestException(file + ": ADD is not allowed, because it could reach hosts that you did not"
+                    + " approve. Use COPY for files, and RUN for downloads");
+        }
+    }
+
+    /** The name for this run's branch, or null if it keeps none. */
+    String branchFor(UUID run, String workflow) {
+        return branch == null ? null : branch.replace("*", workflow + "-" + run.toString().substring(0, 8));
     }
 
     /** Valid settings that this version can't carry out are refused, so that nothing is skipped silently. */
-    private static void checkSupported(EpiConfig config, EpiConfig.Workflow workflow) {
-        List<String> missing = new ArrayList<>();
-        if (workflow.steps().stream().anyMatch(step -> step.agentSpec() != null)) {
-            missing.add("'agent' steps");
-        }
-        if (workflow.keep().branch() != null) {
-            missing.add("'keep.branch'");
-        }
-        if (config.hooks().afterStart() != null || config.hooks().beforeCollect() != null) {
-            missing.add("'hooks'");
-        }
+    private static void checkSupported(EpiConfig config) {
         if (config.resources().idlePause() != null) {
-            missing.add("'resources.idle_pause'");
-        }
-        if (!missing.isEmpty()) {
-            throw new BadRequestException("Not supported yet: " + String.join(", ", missing));
+            throw new BadRequestException("Not supported yet: 'resources.idle_pause'");
         }
     }
 
@@ -79,7 +119,8 @@ record RunPlan(
     }
 
     /** Inputs reach commands as variables, never as part of the command text, so they can't change the command. */
-    private static Map<String, String> environment(EpiConfig.Workflow workflow, Map<String, String> inputs) {
+    private static Map<String, String> environment(
+            DevContainer container, EpiConfig.Workflow workflow, Map<String, String> inputs) {
         Set<String> missing = new HashSet<>(workflow.inputs());
         missing.removeAll(inputs.keySet());
         Set<String> unknown = new HashSet<>(inputs.keySet());
@@ -89,12 +130,8 @@ record RunPlan(
                     ? "Unknown inputs: " + String.join(", ", unknown)
                     : "Missing inputs: " + String.join(", ", missing));
         }
-        Map<String, String> environment = new TreeMap<>();
+        Map<String, String> environment = new TreeMap<>(container.environment());
         inputs.forEach((name, value) -> environment.put("EPI_INPUT_" + name.toUpperCase(Locale.ROOT), value));
         return environment;
-    }
-
-    Duration timeoutOf(EpiConfig.Step step) {
-        return step.timeout() == null ? resources.maxDuration() : step.timeout();
     }
 }

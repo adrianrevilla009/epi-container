@@ -26,6 +26,7 @@ epi:
     max-memory: 16GB
     # The longest that AWS allows, so that a project that works here also fits there.
     max-duration: 8h
+    max-hook-duration: 15m
     max-result-size: 50MB
     max-log-size: 10MB
   # infra/local/compose.yaml has the other half of these settings.
@@ -33,6 +34,7 @@ epi:
     enabled: ${EPI_GATEWAY:false}
     internal-port: 7700
     certificate-file: /proxy-ca/mitmproxy-ca-cert.pem
+    extra-certificates-file: ${EPI_EXTRA_CERTIFICATES_FILE:${user.home}/.epi/extra-ca.pem}
     proxy-container: ${EPI_PROXY_CONTAINER:epi-proxy}
     proxy-address: epi-proxy:8080
     ai-container: ${EPI_AI_CONTAINER:epi-ai}

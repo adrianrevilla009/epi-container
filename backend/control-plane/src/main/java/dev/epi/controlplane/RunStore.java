@@ -2,6 +2,7 @@ package dev.epi.controlplane;
 
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -30,9 +31,9 @@ public class RunStore {
     }
 
     @Transactional
-    public Run create(UUID id, String project, String source, String workflow, String runner) {
-        db.sql("insert into runs (id, project, source, workflow, runner, state) values (?, ?, ?, ?, ?, 'REQUESTED')")
-                .params(id, project, source, workflow, runner)
+    public Run create(UUID id, String project, String source, String workflow, String runner, String branch) {
+        db.sql("insert into runs (id, project, source, workflow, runner, branch, state) values (?, ?, ?, ?, ?, ?, 'REQUESTED')")
+                .params(Arrays.asList(id, project, source, workflow, runner, branch))
                 .update();
         addEvent(id, null, RunState.REQUESTED, null);
         return find(id).orElseThrow();
@@ -123,12 +124,25 @@ public class RunStore {
                 .list();
     }
 
-    public void saveResults(UUID id, byte[] archive) {
-        db.sql("insert into run_results (run_id, archive) values (?, ?)").params(id, archive).update();
+    /** Either can be null. */
+    public void saveResults(UUID id, byte[] archive, byte[] patch) {
+        db.sql("insert into run_results (run_id, archive, patch) values (:id, :archive, :patch)")
+                .param("id", id)
+                .param("archive", archive, java.sql.Types.BINARY)
+                .param("patch", patch, java.sql.Types.BINARY)
+                .update();
     }
 
     public Optional<byte[]> results(UUID id) {
-        return db.sql("select archive from run_results where run_id = ?")
+        return result(id, "archive");
+    }
+
+    public Optional<byte[]> patch(UUID id) {
+        return result(id, "patch");
+    }
+
+    private Optional<byte[]> result(UUID id, String column) {
+        return db.sql("select " + column + " from run_results where run_id = ? and " + column + " is not null")
                 .param(id)
                 .query((row, n) -> row.getBytes(1))
                 .optional();
