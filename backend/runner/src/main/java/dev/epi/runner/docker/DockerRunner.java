@@ -39,6 +39,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -444,6 +445,11 @@ public final class DockerRunner extends AgentRunner implements Closeable {
     @Override
     public void resume(String id) {
         attempt("resume the container", () -> docker.unpauseContainerCmd(id).exec());
+    }
+
+    @Override
+    public Optional<String> find(UUID run) {
+        return containers(run).stream().map(Container::getId).findFirst();
     }
 
     @Override

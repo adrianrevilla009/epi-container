@@ -92,7 +92,7 @@ func (all *terminals) open(name string) (*terminal, error) {
 	if len(all.byName) >= maxTerminals {
 		return nil, errors.New("there are too many terminals; end one with \"exit\"")
 	}
-	cmd := exec.Command(shell(), "-l")
+	cmd := exec.Command(shell(), "-i") // not a login shell, whose profile would reset PATH
 	cmd.Dir = all.workspace
 	cmd.Env = append(userEnvironment(), "TERM=xterm-256color")
 	file, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: 80, Rows: 24})

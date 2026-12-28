@@ -3,6 +3,7 @@ package dev.epi.runner;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -51,6 +52,11 @@ public interface Runner {
      */
     default Connection connect(String containerId, List<String> agentArguments, Connection.Listener listener) {
         throw new RunnerException("Connecting to a container is not supported on " + name() + " yet");
+    }
+
+    /** @return the container of a run, if it still exists and can be reached */
+    default Optional<String> find(UUID run) {
+        return Optional.empty();
     }
 
     /** How long nothing has been typed or printed in any terminal of the container. */

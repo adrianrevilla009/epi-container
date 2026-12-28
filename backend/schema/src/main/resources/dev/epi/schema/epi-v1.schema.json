@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "epi.yaml version 1",
   "type": "object",
-  "required": ["version", "workflows"],
+  "required": ["version"],
   "additionalProperties": false,
   "properties": {
     "version": { "const": 1 },

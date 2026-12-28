@@ -40,6 +40,43 @@ record RunPlan(
      */
     private static final Pattern ADD = Pattern.compile("(?im)^\\s*(ONBUILD\\s+)?ADD\\s");
 
+    /** The plan for a machine that a person works in: the image and its setup, without steps. */
+    static RunPlan workspace(Path archive, EpiConfigParser parser, EpiProperties.Limits limits) {
+        Map<String, String> files = ProjectArchive.read(archive, Set.of(EpiConfigParser.FILE, DevContainer.FILE));
+        if (!files.containsKey(DevContainer.FILE)) {
+            throw new BadRequestException("The project has no " + DevContainer.FILE);
+        }
+        // A project that asks for nothing special needs no file of Epi's.
+        EpiConfig config = parser.parse(files.getOrDefault(EpiConfigParser.FILE, "version: 1"));
+        DevContainer container = DevContainer.parse(files.get(DevContainer.FILE));
+        if (container.build() != null) {
+            checkBuild(container.build(), archive);
+        }
+        checkLimits(config.resources(), limits);
+        return new RunPlan(container, config.resources(), setup(config, container, limits), List.of(), null,
+                new TreeMap<>(container.environment()), List.of(), null, config.requests());
+    }
+
+    RunPlan withRequests(EpiConfig.Requests changed) {
+        return new RunPlan(container, resources, setup, steps, beforeCollect, environment, keepFiles, branch, changed);
+    }
+
+    RunPlan withEnvironment(Map<String, String> added) {
+        var all = new TreeMap<>(environment);
+        all.putAll(added);
+        return new RunPlan(container, resources, setup, steps, beforeCollect, all, keepFiles, branch, requests);
+    }
+
+    private static List<Task> setup(EpiConfig config, DevContainer container, EpiProperties.Limits limits) {
+        Duration hookTimeout = limits.maxHookDuration();
+        List<Task> setup = new ArrayList<>();
+        container.setup().forEach(part -> setup.add(new Task(part.name(), part.command(), hookTimeout, null, false)));
+        if (config.hooks().afterStart() != null) {
+            setup.add(Task.shell("after_start", config.hooks().afterStart(), hookTimeout));
+        }
+        return setup;
+    }
+
     static EpiConfig read(Path archive, EpiConfigParser parser) {
         return parser.parse(files(archive).get(EpiConfigParser.FILE));
     }
@@ -75,11 +112,7 @@ record RunPlan(
         }
 
         Duration hookTimeout = limits.maxHookDuration();
-        List<Task> setup = new ArrayList<>();
-        container.setup().forEach(part -> setup.add(new Task(part.name(), part.command(), hookTimeout, null, false)));
-        if (config.hooks().afterStart() != null) {
-            setup.add(Task.shell("after_start", config.hooks().afterStart(), hookTimeout));
-        }
+        List<Task> setup = setup(config, container, limits);
         Task beforeCollect = config.hooks().beforeCollect() == null ? null
                 : Task.shell("before_collect", config.hooks().beforeCollect(), hookTimeout);
         return new RunPlan(container, config.resources(), setup,

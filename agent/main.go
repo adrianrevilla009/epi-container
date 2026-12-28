@@ -34,10 +34,19 @@ func main() {
 			log.Fatal(err)
 		}
 	case "attach": // to a terminal, on stdin and stdout
-		if len(os.Args) != 3 {
+		flags := flag.NewFlagSet("attach", flag.ExitOnError)
+		tty := flags.Bool("tty", false, "for a person, and not for a program that sends frames")
+		_ = flags.Parse(os.Args[2:])
+		if flags.NArg() != 1 {
 			usage()
 		}
-		if err := attach("127.0.0.1:7070", os.Args[2], os.Stdin, os.Stdout); err != nil {
+		var err error
+		if *tty {
+			err = attachTerminal("127.0.0.1:7070", flags.Arg(0), os.Stdin, os.Stdout)
+		} else {
+			err = attach("127.0.0.1:7070", flags.Arg(0), os.Stdin, os.Stdout)
+		}
+		if err != nil {
 			log.Fatal(err)
 		}
 	default:

@@ -1,0 +1,195 @@
+package dev.epi.controlplane;
+
+import dev.epi.controlplane.RunService.Origin;
+import dev.epi.schema.EpiConfig;
+import java.io.IOException;
+import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
+import org.springframework.stereotype.Service;
+
+/**
+ * Machines that a person works in. A workspace is made from a repository: its newest commit says what
+ * to install and what the machine may reach. The project folder is kept from one start to the next.
+ */
+@Service
+class Workspaces {
+
+    private static final Pattern NAME = Pattern.compile("[a-z0-9][a-z0-9-]{0,39}");
+    static final Duration SHORTEST_IDLE = Duration.ofSeconds(10);
+    static final Duration LONGEST_IDLE = Duration.ofDays(7);
+
+    enum State { STOPPED, STARTING, RUNNING, STOPPING }
+
+    /** @param run the newest start, or null; {@code problem} says why that one failed */
+    record View(String name, String url, String branch, String runner, long idleSeconds, State state, UUID run,
+            String problem) {}
+
+    private final WorkspaceStore store;
+    private final RunStore runStore;
+    private final RunService runs;
+    private final GitServer git;
+    private final Secrets secrets;
+    private final EpiProperties.Gateway gateway;
+    /** Names that are being started or removed right now. */
+    private final Set<String> busy = ConcurrentHashMap.newKeySet();
+
+    Workspaces(WorkspaceStore store, RunStore runStore, RunService runs, GitServer git, Secrets secrets,
+            EpiProperties properties) {
+        this.store = store;
+        this.runStore = runStore;
+        this.runs = runs;
+        this.git = git;
+        this.secrets = secrets;
+        this.gateway = properties.gateway();
+    }
+
+    View create(String name, String url, String branch, String runner, long idleSeconds) {
+        if (name == null || !NAME.matcher(name).matches()) {
+            throw new BadRequestException("A name has up to 40 small letters, digits and '-', and starts with no '-'");
+        }
+        if (url == null || url.isBlank()) {
+            throw new BadRequestException("url is required");
+        }
+        if (!runs.runners().containsKey(runner)) {
+            throw new BadRequestException("There is no runner '" + runner + "'. Available: "
+                    + String.join(", ", runs.runners().keySet()));
+        }
+        if (idleSeconds < SHORTEST_IDLE.toSeconds() || idleSeconds > LONGEST_IDLE.toSeconds()) {
+            throw new BadRequestException("The idle time must be between " + SHORTEST_IDLE.toSeconds() + " seconds and "
+                    + LONGEST_IDLE.toDays() + " days");
+        }
+        if (store.find(name).isPresent()) {
+            throw new BadRequestException("There is a workspace '" + name + "' already");
+        }
+        var workspace = new Workspace(UUID.randomUUID(), name, GitServer.checked(url),
+                branch == null ? "" : branch.strip(), runner, idleSeconds, null);
+        store.create(workspace);
+        return view(workspace);
+    }
+
+    List<View> all() {
+        return store.all().stream().map(this::view).toList();
+    }
+
+    View view(String name) {
+        return view(required(name));
+    }
+
+    private View view(Workspace workspace) {
+        Run run = runStore.newestOf(workspace.id()).orElse(null);
+        State state = run == null ? State.STOPPED : switch (run.state()) {
+            case REQUESTED, PROVISIONING, PREPARING -> State.STARTING;
+            case RUNNING -> State.RUNNING;
+            case PAUSED, SAVED, COLLECTING, FAILED -> State.STOPPING;
+            case DESTROYED -> State.STOPPED;
+        };
+        return new View(workspace.name(), workspace.url(), workspace.branch(), workspace.runner(), workspace.idleSeconds(),
+                state, run == null ? null : run.id(),
+                run != null && run.outcome() != null && run.outcome() != Outcome.SUCCEEDED ? run.reason() : null);
+    }
+
+    /** Does nothing if it is running already. */
+    View start(String name) throws IOException {
+        Workspace workspace = required(name);
+        if (!busy.add(name)) {
+            return view(workspace);
+        }
+        try {
+            View now = view(workspace);
+            if (now.state() == State.STOPPING) {
+                throw new BadRequestException(name + " is still stopping. Try again in a moment");
+            }
+            if (now.state() == State.STOPPED) {
+                launch(workspace);
+            }
+            return view(workspace);
+        } finally {
+            busy.remove(name);
+        }
+    }
+
+    private void launch(Workspace workspace) throws IOException {
+        String url = workspace.url();
+        String commit = git.newestCommit(url, workspace.branch());
+        String source = url.replaceFirst("\\.git$", "");
+        Path project = Files.createTempFile("epi-project-", ".tar.gz");
+        try {
+            git.download(url, commit, project);
+            String host = URI.create(url).getHost();
+            String token = GitServer.tokenName(host);
+            // With a token for its server, the machine can fetch and push, through the proxy.
+            boolean withToken = gateway.enabled() && secrets.find(token).isPresent();
+            RunPlan plan = runs.planWorkspace(source, project, requests -> withToken ? allow(requests, token, host) : requests);
+            if (withToken) {
+                plan = plan.withEnvironment(Map.of(
+                        "GIT_CONFIG_COUNT", "1",
+                        "GIT_CONFIG_KEY_0", "credential.https://" + host + ".helper",
+                        "GIT_CONFIG_VALUE_0", "!f() { test \"$1\" = get && printf 'username=x-access-token\\npassword=%s\\n' \"$" + token + "\"; }; f"));
+            }
+            Path saved = store.saved(workspace.id()).orElse(null);
+            Path content = saved;
+            if (content == null) {
+                content = Files.createTempFile("epi-workspace-", ".tar.gz");
+                try {
+                    git.copy(url, workspace.branch(), content);
+                } catch (RuntimeException e) {
+                    RunService.delete(content);
+                    throw e;
+                }
+            }
+            runs.startWorkspace(workspace, source, content, saved == null, plan,
+                    new Origin(url, commit));
+        } finally {
+            RunService.delete(project);
+        }
+    }
+
+    private static EpiConfig.Requests allow(EpiConfig.Requests requests, String token, String host) {
+        var secretsAndToken = new ArrayList<>(requests.secrets());
+        secretsAndToken.add(new EpiConfig.Secret(token, host));
+        return new EpiConfig.Requests(requests.ai(), requests.network(), secretsAndToken);
+    }
+
+    View stop(String name) {
+        Workspace workspace = required(name);
+        runStore.newestOf(workspace.id()).filter(run -> run.state() != RunState.DESTROYED)
+                .ifPresent(run -> runs.stop(run.id()));
+        return view(workspace);
+    }
+
+    /** Removes the workspace and what was saved of it. */
+    void delete(String name) {
+        Workspace workspace = required(name);
+        if (!busy.add(name)) {
+            throw new BadRequestException(name + " is starting. Stop it first");
+        }
+        try {
+            if (view(workspace).state() != State.STOPPED) {
+                throw new BadRequestException(name + " is running. Stop it first");
+            }
+            store.delete(workspace.id());
+        } finally {
+            busy.remove(name);
+        }
+    }
+
+    /** @return the machine of a running workspace */
+    RunService.Machine machine(String name) {
+        View now = view(name);
+        return (now.run() == null ? java.util.Optional.<RunService.Machine>empty() : runs.machine(now.run()))
+                .orElseThrow(() -> new BadRequestException(name + " is not running"));
+    }
+
+    private Workspace required(String name) {
+        return store.find(name).orElseThrow(() -> new BadRequestException("There is no workspace '" + name + "'"));
+    }
+}

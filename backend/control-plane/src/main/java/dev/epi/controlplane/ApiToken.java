@@ -12,6 +12,7 @@ import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.regex.Pattern;
 import org.springframework.stereotype.Component;
@@ -27,6 +28,7 @@ class ApiToken extends OncePerRequestFilter {
 
     static final String LOGIN = "/login";
     static final String SCHEME = "Bearer ";
+    static final String SESSION_PROTOCOL = "epi.session.";
     /** The app's own files, which hold nothing private. Everything else needs a token, so a new address can't be forgotten. */
     private static final Pattern APP = Pattern.compile("/|/index\\.html|/assets/[A-Za-z0-9_-][A-Za-z0-9._-]*");
 
@@ -72,11 +74,11 @@ class ApiToken extends OncePerRequestFilter {
             return;
         }
         response.setHeader("Content-Security-Policy",
-                "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src data:;"
+                "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src data:;"
                         + " base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
         response.setHeader("X-Content-Type-Options", "nosniff");
         response.setHeader("Referrer-Policy", "no-referrer");
-        if (!isPublic(request) && !isAllowed(request.getHeader("Authorization"))) {
+        if (!isPublic(request) && !isAllowed(request.getHeader("Authorization")) && !isAllowedWebSocket(request)) {
             response.sendError(HttpServletResponse.SC_UNAUTHORIZED);
             return;
         }
@@ -95,6 +97,21 @@ class ApiToken extends OncePerRequestFilter {
         return header != null && header.startsWith(SCHEME)
                 && (MessageDigest.isEqual(expected, header.getBytes(StandardCharsets.UTF_8))
                         || sessions.isValid(header.substring(SCHEME.length())));
+    }
+
+    /**
+     * A browser can't add a header to a WebSocket. The app names its session as a protocol instead,
+     * which a page from another address can't know.
+     */
+    private boolean isAllowedWebSocket(HttpServletRequest request) {
+        String offered = request.getHeader("Sec-WebSocket-Protocol");
+        if (offered == null || !"websocket".equalsIgnoreCase(request.getHeader("Upgrade"))) {
+            return false;
+        }
+        return Arrays.stream(offered.split(","))
+                .map(String::strip)
+                .anyMatch(protocol -> protocol.startsWith(SESSION_PROTOCOL)
+                        && sessions.isValid(protocol.substring(SESSION_PROTOCOL.length())));
     }
 
     /** Error pages are produced by a second pass through the filters, which must not turn into another error. */

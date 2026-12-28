@@ -157,7 +157,7 @@ func (s *session) handle(request *ssh.Request, done *sync.WaitGroup) bool {
 		if s.started {
 			return false
 		}
-		command := exec.Command(shell(), "-l")
+		command := exec.Command(shell(), "-i") // not a login shell, whose profile would reset PATH
 		if request.Type == "exec" {
 			var run struct{ Command string }
 			if ssh.Unmarshal(request.Payload, &run) != nil {
