@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.math.MathContext;
 import java.math.RoundingMode;
 import java.util.List;
+import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -69,16 +70,21 @@ class Costs {
         if (limit == null) {
             return;
         }
-        BigDecimal spent = spentThisMonth();
+        BigDecimal spent = spentThisMonth(null);
         if (spent.compareTo(limit) >= 0) {
             throw new BadRequestException("This month's runs cost about $" + spent.setScale(2, RoundingMode.HALF_UP)
                     + ", and the limit is $" + limit.toPlainString() + ". Raise EPI_MONTHLY_SPEND to continue");
         }
     }
 
-    private BigDecimal spentThisMonth() {
-        BigDecimal ai = db.sql("select coalesce(sum(ai_cost), 0) from runs where created_at >= date_trunc('month', now())")
-                .query(BigDecimal.class).single();
+    /** @param workspace null for everything */
+    BigDecimal spentThisMonth(UUID workspace) {
+        // By the time of each request, because a workspace can go on into the next month.
+        BigDecimal ai = db.sql("""
+                select coalesce(sum(dollars), 0) from ai_usage join runs on runs.id = run_id
+                 where at >= date_trunc('month', now()) and (:workspace::uuid is null or workspace_id = :workspace)
+                """)
+                .param("workspace", workspace, java.sql.Types.OTHER).query(BigDecimal.class).single();
         return db.sql("""
                 with spans as (
                     select run_id, to_state, greatest(at, date_trunc('month', now())) as start,
@@ -89,8 +95,10 @@ class Costs {
                        sum(extract(epoch from finish - start) * memory_bytes / 1073741824) as gb_seconds
                   from spans join runs on id = run_id
                  where finish > start and to_state in ('PROVISIONING', 'PREPARING', 'RUNNING', 'COLLECTING', 'FAILED')
+                   and (:workspace::uuid is null or workspace_id = :workspace)
                  group by runner
                 """)
+                .param("workspace", workspace, java.sql.Types.OTHER)
                 .query((row, n) -> containerCost(
                         row.getString("runner"), row.getBigDecimal("cpu_seconds"), row.getBigDecimal("gb_seconds")))
                 .list().stream().reduce(ai, BigDecimal::add);

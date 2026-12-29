@@ -72,6 +72,47 @@ export interface MachineSettings {
   runner: string;
   idleSeconds: number;
   root: boolean;
+  /** Empty for the AI programs' own default. */
+  model: string;
+}
+
+/** What is wrong with a repository's files, and what they ask for. */
+export interface CheckResult {
+  commit: string;
+  problems: string[];
+  warnings: string[];
+  requests: string[];
+  workflows: string[];
+}
+
+/** A model that a person runs themselves. */
+export interface Model {
+  name: string;
+  url: string;
+  model: string;
+  context: number;
+}
+
+export interface NewBudget {
+  /** Nothing for everything. */
+  workspace: string | null;
+  dollars: number;
+  stops: boolean;
+}
+
+export interface Budget extends NewBudget {
+  spent: number;
+  percent: number;
+  /** Only changed where Epi is started. */
+  fixed: boolean;
+}
+
+export interface Alert {
+  id: number;
+  text: string;
+  at: string;
+  seen: boolean;
+  problem: string | null;
 }
 
 export interface Configuration extends MachineSettings {
@@ -171,6 +212,23 @@ export const api = {
   configurations: () => get<Configuration[]>("/v1/configurations"),
   saveConfiguration: (name: string, settings: MachineSettings) => call("PUT", `/v1/configurations/${name}`, settings),
   deleteConfiguration: (name: string) => call("DELETE", `/v1/configurations/${name}`),
+  check: async (settings: MachineSettings): Promise<CheckResult> => (await call("POST", "/v1/configurations/check", settings)).json(),
+  tryOut: async (settings: MachineSettings): Promise<Run> => (await call("POST", "/v1/configurations/try", settings)).json(),
+
+  models: () => get<Model[]>("/v1/models"),
+  claudeModels: () => get<string[]>("/v1/models/claude"),
+  saveModel: ({ name, ...settings }: Model) => call("PUT", `/v1/models/${name}`, settings),
+  deleteModel: (name: string) => call("DELETE", `/v1/models/${name}`),
+  testModel: async (name: string): Promise<{ text: string; milliseconds: number }> =>
+    (await call("POST", `/v1/models/${name}/test`)).json(),
+
+  budgets: () => get<Budget[]>("/v1/budgets"),
+  setBudget: (budget: NewBudget) => call("PUT", "/v1/budgets", budget),
+  deleteBudget: (workspace: string | null) => call("DELETE", `/v1/budgets${workspace === null ? "" : `?workspace=${workspace}`}`),
+  /** The newest first. */
+  alerts: () => get<Alert[]>("/v1/alerts"),
+  markAlertsSeen: (newest: number) => call("POST", "/v1/alerts/seen", { newest }),
+  testAlert: () => call("POST", "/v1/alerts/test"),
   /** Without a workspace, these are the secrets for all. */
   secrets: (workspace?: string) => get<{ name: string }[]>(`/v1/secrets${workspace ? `?workspace=${workspace}` : ""}`),
   putSecret: (workspace: string | undefined, name: string, value: string) => call("PUT", "/v1/secrets", { workspace, name, value }),

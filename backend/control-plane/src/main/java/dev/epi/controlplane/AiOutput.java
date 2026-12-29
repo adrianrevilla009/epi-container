@@ -8,14 +8,14 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-/** Turns Claude Code's event stream, one JSON object on each line, into a log that people can follow. */
+/** Turns the event stream of Claude Code or OpenCode, one JSON object on each line, into a log that people can follow. */
 final class AiOutput implements OutputListener {
 
     private static final JsonMapper JSON = new JsonMapper();
     private static final int MAX_LINE = 4 << 20;
     private static final int MAX_DETAIL = 200;
     /** What says most about a tool call, in the order to look for it. */
-    private static final List<String> DETAILS = List.of("command", "file_path", "path", "pattern", "url", "description");
+    private static final List<String> DETAILS = List.of("command", "file_path", "filePath", "path", "pattern", "url", "description");
 
     private final OutputListener log;
     private final ByteArrayOutputStream line = new ByteArrayOutputStream();
@@ -72,6 +72,14 @@ final class AiOutput implements OutputListener {
                 if (event.path("is_error").asBoolean(false)) {
                     text.append("The AI stopped: ").append(event.path("result").asString(event.path("subtype").asString("")));
                 }
+            }
+            // The rest is OpenCode's.
+            case "text" -> text.append(event.path("part").path("text").asString(""));
+            case "tool_use" -> text.append("> ").append(event.path("part").path("tool").asString(""))
+                    .append(detail(event.path("part").path("state").path("input")));
+            case "error" -> {
+                JsonNode error = event.path("error");
+                text.append("The AI stopped: ").append(error.path("data").path("message").asString(error.path("name").asString("")));
             }
             default -> { }
         }

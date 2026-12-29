@@ -83,6 +83,12 @@ git -C "$TEST_DIR/demo" checkout -qb asks-more
 sed -i 's/service.test/second.test/' "$TEST_DIR/demo/.epi/epi.yaml"
 git -C "$TEST_DIR/demo" -c user.name=Test -c user.email=test@localhost commit -qam "Ask for another host"
 git -C "$TEST_DIR/demo" checkout -q -
+git -C "$TEST_DIR/demo" checkout -qb broken
+sed -i 's/^version: 1/version: 1\nresources: { cpu: 99 }/; /^resources: { cpu: [0-8]/d' "$TEST_DIR/demo/.epi/epi.yaml"
+echo '{' >"$TEST_DIR/demo/.mcp.json"
+git -C "$TEST_DIR/demo" add -A
+git -C "$TEST_DIR/demo" -c user.name=Test -c user.email=test@localhost commit -qm "Break it"
+git -C "$TEST_DIR/demo" checkout -q -
 # The configuration repository of examples/, with an image that is quicker to build and one project to download.
 cp -r "$root/examples/config-repo" "$TEST_DIR/config"
 rm "$TEST_DIR/config/.devcontainer/devcontainer.json"
@@ -208,6 +214,30 @@ if grep -q "maria.lopez\|real-service-value\|612 345 678" "$work/ai-requests"; t
 run=$(epi list 2>/dev/null | awk '$2 == "ai" { print $1; exit }')
 epi audit "$run" | grep "HIDDEN" || fail "the audit log does not say that values were hidden"
 
+step "a model of your own works with both AI programs, and nothing goes to the AI provider"
+if epi run ai own-model >"$work/refused.log" 2>&1; then fail "it ran with an unknown model"; fi
+grep -q "There is no model 'qwen'" "$work/refused.log" || fail "it does not say what is missing"
+epi model add qwen qwen-test:1b --url http://service:9001 >/dev/null
+epi model test qwen | grep -q "hello from the AI" || fail "the test of the model"
+before=$(docker compose exec -T service cat /tmp/ai-requests | wc -l)
+epi run ai own-model || fail "the workflow with the own model failed"
+[ "$(docker compose exec -T service cat /tmp/ai-requests | wc -l)" = "$before" ] || fail "something went to the AI provider"
+docker compose exec -T service cat /tmp/own-requests >"$work/own-requests"
+grep -q "EPI_EMAIL_" "$work/own-requests" || fail "nothing was hidden"
+if grep -q "maria.lopez" "$work/own-requests"; then fail "a value got out"; fi
+
+step "a budget raises an alert, and stops what costs money"
+printf 'http://service:9001/hook' | epi secret set EPI_ALERT_WEBHOOK >/dev/null
+epi budget test >/dev/null || fail "no test alert"
+epi budget set 0.01 --stop
+if epi run project greet --input name=Ada >"$work/refused.log" 2>&1; then fail "it ran without a budget"; fi
+grep -q "budget of .0.01 is used up" "$work/refused.log" || fail "it does not say why"
+has_alert() { docker compose exec -T service cat /tmp/alerts | grep -q "Epi: everything has used"; }
+retry 60 has_alert || fail "the alert did not arrive"
+epi budget list | grep -q "^everything .*stops" || fail "the budget is not listed"
+epi budget remove
+epi secret remove EPI_ALERT_WEBHOOK
+
 step "a run waits for a person, also while the backend restarts"
 status=0; epi run project review >"$work/cli.log" 2>&1 || status=$?
 [ $status = 3 ] || fail "expected the code for waiting, got $status"
@@ -223,6 +253,14 @@ EPI_LOGIN=$(epi app 2>/dev/null) EPI_TOKEN=$(cat "$EPI_TOKEN_FILE") npm --prefix
 branch=$(docker compose exec -T git git -C /tmp/git/demo.git branch --list 'epi/*' --format '%(refname:short)')
 [ "$(docker compose exec -T git git -C /tmp/git/demo.git show "$branch:greeting.txt")" = $'Hello, Ada\nChecked' ] ||
   fail "the pushed branch is wrong"
+
+step "a configuration can be checked, and its machine tried out"
+epi config check https://git.test/config.git >"$work/check.log" || { cat "$work/check.log"; fail "a good one"; }
+grep -q "reach archive.ubuntu.com" "$work/check.log" || fail "it does not say what is asked for"
+if epi config check https://git.test/demo.git --branch broken >"$work/check.log" 2>&1; then fail "a broken one passed"; fi
+[ "$(grep -c "resources.cpu\|not valid JSON" "$work/check.log")" = 2 ] || { cat "$work/check.log"; fail "it does not say everything"; }
+epi config check https://git.test/demo.git --on "$where" --build --approve >"$work/check.log" 2>&1 ||
+  { cat "$work/check.log"; fail "the machine could not be made"; }
 
 state() { epi workspace list 2>/dev/null | awk '$1 == "dev" { print $2 }'; }
 is_state() { [ "$(state)" = "$1" ]; }

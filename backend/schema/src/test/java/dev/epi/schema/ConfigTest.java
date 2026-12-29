@@ -27,6 +27,7 @@ class ConfigTest {
                     inputs: [issue]
                     steps:
                       - agent: { spec: .epi/specs/fix-issue.md }
+                      - agent: { spec: b.md, program: opencode, model: qwen3-coder }
                       - wait: Look at the changes
                       - run: npm test
                         timeout: 90s
@@ -43,7 +44,8 @@ class ConfigTest {
         EpiConfig.Workflow workflow = config.workflows().get("fix-issue");
         assertThat(workflow.inputs()).containsExactly("issue");
         assertThat(workflow.steps()).containsExactly(
-                new EpiConfig.Step(null, ".epi/specs/fix-issue.md", null, null),
+                new EpiConfig.Step(null, new EpiConfig.Agent(".epi/specs/fix-issue.md", EpiConfig.Program.CLAUDE, null), null, null),
+                new EpiConfig.Step(null, new EpiConfig.Agent("b.md", EpiConfig.Program.OPENCODE, "qwen3-coder"), null, null),
                 new EpiConfig.Step(null, null, "Look at the changes", null),
                 new EpiConfig.Step("npm test", null, null, Duration.ofSeconds(90)));
         assertThat(workflow.keep().files()).containsExactly("report/");
@@ -81,6 +83,7 @@ class ConfigTest {
             {version: 1, workflows: {t: {steps: []}}}                                      | /workflows/t/steps
             {version: 1, workflows: {t: {steps: [{timeout: 5m}]}}}                         | exactly one of
             {version: 1, workflows: {t: {steps: [{run: a, agent: {spec: b}}]}}}            | exactly one of
+            {version: 1, requests: {ai: true}, workflows: {t: {steps: [{agent: {spec: b, program: vim}}]}}} | program
             {version: 1, workflows: {t: {steps: [{agent: {spec: b}}]}}}                    | needs 'ai: true'
             {version: 1, workflows: {t: {steps: [{run: a}], keep: {files: [../x]}}}}       | inside the project
             {version: 1, workflows: {t: {steps: [{run: a}], keep: {files: [/etc]}}}}       | inside the project

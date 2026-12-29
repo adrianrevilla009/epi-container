@@ -21,7 +21,7 @@ import tools.jackson.databind.JsonNode;
 @Command(name = "epi", description = "Runs project workflows in containers that are destroyed afterwards.",
         mixinStandardHelpOptions = true, version = "epi 0.1",
         subcommands = {EpiCli.App.class, EpiCli.Run.class, EpiCli.ListRuns.class, EpiCli.Logs.class, EpiCli.Diff.class, EpiCli.Results.class,
-            EpiCli.Pause.class, WorkspaceCommands.Workspace.class, ConfigurationCommands.Configuration.class, SecretCommands.Secret.class, WorkspaceCommands.Shell.class,
+            EpiCli.Pause.class, WorkspaceCommands.Workspace.class, ConfigurationCommands.Configuration.class, SecretCommands.Secret.class, BudgetCommands.Budget.class, ModelCommands.Model.class, WorkspaceCommands.Shell.class,
             WorkspaceCommands.SshInto.class, WorkspaceCommands.SshConfig.class, WorkspaceCommands.SshProxy.class, EpiCli.Resume.class, EpiCli.Destroy.class, EpiCli.Validate.class, EpiCli.Approve.class, EpiCli.Audit.class})
 public final class EpiCli {
 
@@ -340,6 +340,16 @@ public final class EpiCli {
         }
         DevContainer.parse(Files.readString(project.resolve(DevContainer.FILE)));
         return new EpiConfigParser().parse(Files.readString(project.resolve(EpiConfigParser.FILE)));
+    }
+
+    /** Shows a run that keeps nothing until it is over. Ctrl-C stops it. */
+    static int watch(Backend backend, UUID id) throws IOException, InterruptedException {
+        System.err.println("Run " + id);
+        var cancel = new Thread(() -> backend.cancelQuietly(id));
+        Runtime.getRuntime().addShutdownHook(cancel);
+        JsonNode run = follow(backend, id, new LogPrinter(backend, id));
+        Runtime.getRuntime().removeShutdownHook(cancel);
+        return report(run);
     }
 
     /** Shows a run until it is over or waits for a person, and saves what it kept. */

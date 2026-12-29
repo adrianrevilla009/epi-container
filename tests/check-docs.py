@@ -21,10 +21,11 @@ def read(path):
 
 for file in (root / "backend/cli/src/main/java").rglob("*.java"):
     group = {"SecretCommands.java": "secret ", "WorkspaceCommands.java": "workspace ",
-             "ConfigurationCommands.java": "config "}.get(file.name, "")
+             "ConfigurationCommands.java": "config ", "ModelCommands.java": "model ",
+             "BudgetCommands.java": "budget "}.get(file.name, "")
     for annotation in re.findall(r'@Command\((.*?)\)\n', file.read_text(), re.S):
         name = re.search(r'name = "([^"]+)"', annotation)
-        if not name or "hidden = true" in annotation or name[1] in ("epi", "secret", "workspace", "config"):
+        if not name or "hidden = true" in annotation or name[1] in ("epi", "secret", "workspace", "config", "model", "budget"):
             continue
         command = name[1] if name[1] in ("shell", "ssh", "ssh-config") else group + name[1]
         need("command", f"epi {command}", re.search(rf"`epi {command}[` ]", guide) is not None)

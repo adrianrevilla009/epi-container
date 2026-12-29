@@ -1,5 +1,5 @@
 version: 1
-resources: { cpu: 2, memory: 4gb, max_duration: 8h }
+resources: { cpu: 2, memory: 4gb }
 hooks:
   pre_init: sh scripts/pre-init.sh # once, on the first start: downloads the projects
   pre_configure: sh scripts/pre-configure.sh # at every start

@@ -10,6 +10,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.stream.Stream;
 import tools.jackson.core.JacksonException;
@@ -119,7 +120,7 @@ public final class EpiConfigParser {
     private static EpiConfig.Workflow workflow(JsonNode node) {
         List<EpiConfig.Step> steps = new ArrayList<>();
         for (JsonNode step : node.path("steps")) {
-            steps.add(new EpiConfig.Step(text(step, "run"), text(step.path("agent"), "spec"), text(step, "wait"),
+            steps.add(new EpiConfig.Step(text(step, "run"), agent(step.path("agent")), text(step, "wait"),
                     duration(step, "timeout")));
         }
         JsonNode keep = node.path("keep");
@@ -127,6 +128,11 @@ public final class EpiConfigParser {
                 strings(node.path("inputs")),
                 List.copyOf(steps),
                 new EpiConfig.Keep(text(keep, "branch"), strings(keep.path("files"))));
+    }
+
+    private static EpiConfig.Agent agent(JsonNode node) {
+        return node.isMissingNode() ? null : new EpiConfig.Agent(text(node, "spec"),
+                EpiConfig.Program.valueOf(node.path("program").asString("claude").toUpperCase(Locale.ROOT)), text(node, "model"));
     }
 
     private static String text(JsonNode node, String field) {

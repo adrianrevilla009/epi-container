@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, isLoggedIn } from "./api";
 import { Approvals } from "./Approvals";
+import { AlertBanner } from "./Budgets";
 import { Configurations } from "./Configurations";
 import { Costs } from "./Costs";
 import { Login } from "./Login";
+import { Models } from "./Models";
 import { NewRun } from "./NewRun";
 import { RunList } from "./RunList";
 import { RunPage } from "./RunPage";
@@ -16,6 +18,7 @@ const PAGES = [
   ["#/workspaces", "Workspaces"],
   ["#/configurations", "Configurations"],
   ["#/", "Runs"],
+  ["#/models", "Models"],
   ["#/secrets", "Secrets"],
   ["#/approvals", "Approvals"],
   ["#/costs", "Costs"],
@@ -53,6 +56,7 @@ export function App() {
         </nav>
         <button className="plain" onClick={() => void api.logout().then(() => setLoggedIn(false))}>Log out</button>
       </header>
+      <AlertBanner />
       <main>{page(address)}</main>
     </OnLoggedOut>
   );
@@ -66,6 +70,7 @@ function page(address: string) {
   if (workspace) return <TerminalPage key={workspace[1]} name={workspace[1]} />;
   switch (address) {
     case "#/configurations": return <Configurations />;
+    case "#/models": return <Models />;
     case "#/secrets": return <SharedSecrets />;
     case "#/new": return <NewRun />;
     case "#/approvals": return <Approvals />;

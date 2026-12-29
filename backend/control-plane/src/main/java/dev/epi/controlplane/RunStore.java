@@ -1,7 +1,6 @@
 package dev.epi.controlplane;
 
 import dev.epi.schema.EpiConfig;
-import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Arrays;
@@ -125,10 +124,6 @@ public class RunStore {
                 .param("text", waitingFor, java.sql.Types.VARCHAR)
                 .param("id", id)
                 .update();
-    }
-
-    public void addAiCost(UUID id, BigDecimal dollars) {
-        db.sql("update runs set ai_cost = ai_cost + ? where id = ?").params(dollars, id).update();
     }
 
     public void setPushed(UUID id) {

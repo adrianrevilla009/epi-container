@@ -56,17 +56,17 @@ class Secrets {
         return entered.or(() -> Optional.ofNullable(read().get(name)));
     }
 
-    /** @throws BadRequestException if there is no such secret */
     List<String> vaultValues(UUID workspace) {
         return vault == null ? List.of() : vault.values(workspace);
     }
 
-    String get(String name, UUID workspace) {
-        return find(name, workspace).orElseThrow(() -> new BadRequestException(
-                "The secret " + name + " is missing. Add it "
-                        + (workspace == null ? "" : "under the workspace's secrets in the app, or ")
+    /** @return what to do about it if there is no such secret, or nothing if there is one */
+    Optional<String> missing(String name, UUID workspace) {
+        return find(name, workspace).isPresent() ? Optional.empty() : Optional.of(
+                "The secret " + name + " is missing. Add it under "
+                        + (workspace == null ? "Secrets" : "the workspace's secrets") + " in the app, or "
                         + "as a line " + name + "=... to "
-                        + (variable == null ? "~/.epi/secrets" : "Epi's secret in AWS Secrets Manager, and restart Epi")));
+                        + (variable == null ? "~/.epi/secrets" : "Epi's secret in AWS Secrets Manager, and restart Epi"));
     }
 
     private Map<String, String> read() {

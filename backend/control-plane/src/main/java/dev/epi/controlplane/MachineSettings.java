@@ -9,16 +9,18 @@ import java.util.regex.Pattern;
  *
  * @param branch empty for the default branch
  * @param root whether it has root and Docker. Only a person says so, never the repository
+ * @param model what the AI programs start with; empty for their own default. One of the person's own models means
+ *        that only those can be used
  * @param idleSeconds how long it may be idle before it is stopped
  */
-record MachineSettings(String url, String branch, String runner, Long idleSeconds, Boolean root) {
+record MachineSettings(String url, String branch, String runner, Long idleSeconds, Boolean root, String model) {
 
     private static final Pattern NAME = Pattern.compile("[a-z0-9][a-z0-9-]{0,39}");
     private static final Duration SHORTEST_IDLE = Duration.ofSeconds(10);
     private static final Duration LONGEST_IDLE = Duration.ofDays(7);
 
     /** @return the same with defaults for what is null */
-    MachineSettings checked(Set<String> runners) {
+    MachineSettings checked(Set<String> runners, Models models) {
         if (url == null || url.isBlank()) {
             throw new BadRequestException("url is required");
         }
@@ -32,7 +34,7 @@ record MachineSettings(String url, String branch, String runner, Long idleSecond
                     + LONGEST_IDLE.toDays() + " days");
         }
         return new MachineSettings(GitServer.checked(url), branch == null ? "" : branch.strip(), where, idle,
-                Boolean.TRUE.equals(root));
+                Boolean.TRUE.equals(root), models.checkedChoice(model));
     }
 
     static String checkedName(String name) {

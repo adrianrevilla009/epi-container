@@ -23,7 +23,7 @@ class WorkspaceController {
         this.runs = runs;
     }
 
-    record NewWorkspace(String name, String url, String branch, String runner, Long idleSeconds, Boolean root) {}
+    record NewWorkspace(String name, String url, String branch, String runner, Long idleSeconds, Boolean root, String model) {}
 
     /** Where a workspace or a run can be. */
     @GetMapping("/v1/runners")
@@ -45,7 +45,7 @@ class WorkspaceController {
     @ResponseStatus(HttpStatus.CREATED)
     Workspaces.View create(@RequestBody NewWorkspace request) {
         return workspaces.create(request.name(), new MachineSettings(request.url(), request.branch(), request.runner(),
-                request.idleSeconds(), request.root()));
+                request.idleSeconds(), request.root(), request.model()));
     }
 
     @PatchMapping("/v1/workspaces/{name}")

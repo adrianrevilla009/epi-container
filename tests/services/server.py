@@ -1,4 +1,4 @@
-"""Plays the services that a project uses: one that needs a secret, and an AI provider."""
+"""Plays the services that a project uses: one that needs a secret, an AI provider, a model of your own, and a chat for alerts."""
 
 import json
 import re
@@ -31,12 +31,17 @@ class Service(BaseHTTPRequestHandler):
 class Ai(Service):
     """Answers like Anthropic's API. Given tools, it first asks to run a command, and then is done."""
 
+    log = "/tmp/ai-requests"
+
+    def is_allowed(self, request):
+        return self.headers.get("X-Api-Key") == "real-ai-key" and "Authorization" not in self.headers
+
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}"
-        with open("/tmp/ai-requests", "ab") as requests:
+        with open(self.log, "ab") as requests:
             requests.write(body + b"\n")
         request = json.loads(body)
-        if self.headers.get("X-Api-Key") != "real-ai-key" or "Authorization" in self.headers:
+        if not self.is_allowed(request):
             self.answer(401, {"content": "wrong key"})
         elif not request.get("stream"):
             self.answer(200, self.message([{"type": "text", "text": "hello from the AI"}], "end_turn"))
@@ -44,14 +49,16 @@ class Ai(Service):
             self.stream(request)
 
     def message(self, content, stop_reason):
-        usage = {"input_tokens": 1, "output_tokens": 1}
+        usage = {"input_tokens": 1, "output_tokens": 1000}
         return {"id": "msg_1", "type": "message", "role": "assistant", "model": "test", "content": content,
                 "stop_reason": stop_reason, "stop_sequence": None, "usage": usage}
 
     def stream(self, request):
         used_a_tool = "tool_result" in json.dumps(request["messages"])
-        if "Bash" in [tool.get("name") for tool in request.get("tools", [])] and not used_a_tool:
-            block = {"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {}}
+        # Claude Code and OpenCode write it differently.
+        shell = next((tool["name"] for tool in request.get("tools", []) if tool.get("name") in ("Bash", "bash")), None)
+        if shell and not used_a_tool:
+            block = {"type": "tool_use", "id": "toolu_1", "name": shell, "input": {}}
             # The AI only knows the address by its placeholder.
             address = re.search(r"EPI_EMAIL_[0-9a-f]{12}", json.dumps(request["messages"]))
             command = f"cat config.txt; echo made-by-the-ai for {address and address[0]} > feature.txt"
@@ -69,7 +76,7 @@ class Ai(Service):
             *({"type": "content_block_delta", "index": 0, "delta": delta} for delta in deltas),
             {"type": "content_block_stop", "index": 0},
             {"type": "message_delta", "delta": {"stop_reason": stop_reason, "stop_sequence": None},
-             "usage": {"output_tokens": 1}},
+             "usage": {"output_tokens": 1000}},
             {"type": "message_stop"},
         ]
         self.send_response(200)
@@ -82,8 +89,24 @@ class Ai(Service):
         self.close_connection = True
 
 
-ai = ThreadingHTTPServer(("", 9000), Ai)
-threading.Thread(target=ai.serve_forever, daemon=True).start()
+class Own(Ai):
+    """Plays Ollama, which knows its model by its own name and must never get the provider's key. Also takes alerts."""
+
+    log = "/tmp/own-requests"
+
+    def is_allowed(self, request):
+        return request.get("model") == "qwen-test:1b" and "X-Api-Key" not in self.headers and "Authorization" not in self.headers
+
+    def do_POST(self):
+        if self.path != "/hook":
+            return super().do_POST()
+        with open("/tmp/alerts", "ab") as alerts:
+            alerts.write(self.rfile.read(int(self.headers["Content-Length"])) + b"\n")
+        self.answer(200, {})
+
+
+for port, handler in ((9000, Ai), (9001, Own)):
+    threading.Thread(target=ThreadingHTTPServer(("", port), handler).serve_forever, daemon=True).start()
 
 service = ThreadingHTTPServer(("", 443), Service)
 context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)

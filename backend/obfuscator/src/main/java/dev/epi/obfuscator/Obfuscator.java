@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.net.ConnectException;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.URLEncoder;
@@ -37,6 +38,7 @@ public final class Obfuscator {
 
     /** Set by the backend's answer to Traefik. Values get different placeholders in each run. */
     private static final String RUN = "X-Epi-Run";
+    private static final String API_KEY = "x-api-key";
     private static final int MAX_REQUEST = 64 << 20;
     private static final Set<String> NOT_PASSED_ON = Set.of("host", "connection", "content-length", "transfer-encoding",
             "expect", "upgrade", "accept-encoding", "x-epi-run", "x-real-ip", "te", "trailer", "keep-alive");
@@ -76,7 +78,7 @@ public final class Obfuscator {
         HttpServer server = HttpServer.create(address, 0);
         server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
         server.createContext("/", exchange -> {
-            try (exchange) {
+            try {
                 handle(exchange);
             } catch (IOException | RuntimeException e) {
                 // Without the message, which could repeat a part of the request.
@@ -86,6 +88,8 @@ public final class Obfuscator {
                 }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
+            } finally {
+                exchange.close(); // only now, or the refusal would never arrive
             }
         });
         server.start();
@@ -106,6 +110,7 @@ public final class Obfuscator {
         var placeholders = new Placeholders(new Detector(knownSecrets(run)), key, run);
         var messages = new Messages(placeholders);
         String model = "unknown";
+        Route route;
         if (body.length > 0) {
             try {
                 ObjectNode request = (ObjectNode) Messages.JSON.readTree(body);
@@ -119,6 +124,10 @@ public final class Obfuscator {
                         return;
                     }
                 }
+                route = route(run, model);
+                if (route.model() != null) {
+                    request.put("model", route.model());
+                }
                 messages.hide(request);
                 body = Messages.JSON.writeValueAsBytes(request);
             } catch (JacksonException | ClassCastException e) {
@@ -126,14 +135,31 @@ public final class Obfuscator {
                 return;
             }
             report(run, placeholders);
+        } else {
+            route = route(run, model);
         }
-        HttpResponse<InputStream> answer = http.send(forward(exchange, body), BodyHandlers.ofInputStream());
+        if (route.refused() != null) {
+            refuse(exchange, 403, route.refused());
+            return;
+        }
+        if (route.url() == null && report != null && !exchange.getRequestHeaders().containsKey(API_KEY)) {
+            refuse(exchange, 403, "there is no ANTHROPIC_API_KEY. Add it as a secret, or use one of your own models");
+            return;
+        }
+        HttpResponse<InputStream> answer;
+        try {
+            answer = http.send(forward(exchange, body, route), BodyHandlers.ofInputStream());
+        } catch (ConnectException e) {
+            refuse(exchange, 502, route.name() == null ? "the AI provider can't be reached"
+                    : "your model " + route.name() + " can't be reached. Is its server running?");
+            return;
+        }
         answer.headers().map().forEach((name, values) -> {
             if (!name.startsWith(":") && !NOT_PASSED_BACK.contains(name.toLowerCase())) {
                 exchange.getResponseHeaders().put(name, values);
             }
         });
-        var usage = new Usage(model);
+        var usage = new Usage(model, route.name());
         try (InputStream from = answer.body()) {
             if (answer.headers().firstValue("Content-Type").orElse("").startsWith("text/event-stream")) {
                 exchange.sendResponseHeaders(answer.statusCode(), 0);
@@ -152,11 +178,16 @@ public final class Obfuscator {
         }
     }
 
-    private HttpRequest forward(HttpExchange exchange, byte[] body) {
-        var request = HttpRequest.newBuilder(URI.create(provider + exchange.getRequestURI()))
+    private HttpRequest forward(HttpExchange exchange, byte[] body, Route route) {
+        boolean own = route.url() != null;
+        var request = HttpRequest.newBuilder(URI.create((own ? route.url() : provider) + exchange.getRequestURI()))
                 .method(exchange.getRequestMethod(), body.length == 0 ? BodyPublishers.noBody() : BodyPublishers.ofByteArray(body));
         exchange.getRequestHeaders().forEach((name, values) -> {
             String lower = name.toLowerCase();
+            // The provider's key is for the provider only.
+            if (own && lower.equals(API_KEY)) {
+                return;
+            }
             if (!NOT_PASSED_ON.contains(lower) && !lower.startsWith("x-forwarded-")) {
                 values.forEach(value -> request.header(name, value));
             }
@@ -211,6 +242,34 @@ public final class Obfuscator {
                 .toList());
         values.addAll(vaultValues(run));
         return values;
+    }
+
+    /**
+     * Where a request goes. Names as in the backend's answer.
+     *
+     * @param url one of the person's own models, or null for the AI provider
+     * @param model what it is called there, or null for no change
+     * @param name how the person calls it, or null for the AI provider
+     * @param refused why it must not go out, or null
+     */
+    private record Route(String url, String model, String name, String refused) {}
+
+    /** Without the backend's answer nothing is sent, because it could go to the wrong place. */
+    private Route route(String run, String model) throws IOException, InterruptedException {
+        if (report == null) {
+            return new Route(null, null, null, null);
+        }
+        var request = HttpRequest.newBuilder(report.resolve("route?run=" + URLEncoder.encode(run, StandardCharsets.UTF_8)
+                + "&model=" + URLEncoder.encode(model, StandardCharsets.UTF_8))).timeout(Duration.ofSeconds(10)).build();
+        var answer = http.send(request, BodyHandlers.ofString());
+        if (answer.statusCode() != 200) {
+            throw new IOException("The backend did not say where the request goes");
+        }
+        try {
+            return Messages.JSON.readValue(answer.body(), Route.class);
+        } catch (JacksonException e) {
+            throw new IOException("The backend's answer can't be read", e);
+        }
     }
 
     /** Those in the backend's vault. Without them nothing is sent, because they could then slip through. */

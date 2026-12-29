@@ -1,9 +1,7 @@
 import { useState } from "react";
 import { api, type ProjectCost } from "./api";
-import { duration, ErrorNote, usePolling } from "./shared";
-
-const dollars = (amount: number) =>
-  amount.toLocaleString("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 4 });
+import { Budgets } from "./Budgets";
+import { dollars, duration, ErrorNote, usePolling } from "./shared";
 
 const sum = (costs: ProjectCost[], of: (cost: ProjectCost) => number) => costs.reduce((total, cost) => total + of(cost), 0);
 
@@ -21,7 +19,7 @@ export function Costs() {
           </select>
         </label>
       </div>
-      <p>These are estimates. Containers on your own computer cost nothing. The AI cost is what Claude Code reported for its steps.</p>
+      <p>These are estimates. Containers on your own computer cost nothing. The AI cost is the tokens that the gateway counted, at the listed prices. Your own models cost nothing.</p>
       <ErrorNote text={error} />
       {costs?.length === 0 && <p>There were no runs in this time.</p>}
       {costs !== null && costs.length > 0 && (
@@ -59,6 +57,7 @@ export function Costs() {
           </table>
         </div>
       )}
+      <Budgets />
     </>
   );
 }

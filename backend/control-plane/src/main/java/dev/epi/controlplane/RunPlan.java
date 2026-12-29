@@ -21,6 +21,7 @@ import java.util.regex.Pattern;
  * @param setup prepares the container; the steps only start if all of it succeeds
  * @param beforeCollect runs even if a step failed; can be null. A workspace's runs before its machine stops
  * @param root whether the machine has root and Docker
+ * @param ai which model the AI programs start with; a step can name another one
  * @param branch what the run's changes should be called, where {@code *} stands for the run; or null
  */
 record RunPlan(
@@ -33,7 +34,8 @@ record RunPlan(
         List<String> keepFiles,
         String branch,
         EpiConfig.Requests requests,
-        boolean root) {
+        boolean root,
+        Gateway.Ai ai) {
 
     /**
      * Starts Docker in a machine that has it. The first part is what Docker's own image does, so that
@@ -58,7 +60,8 @@ record RunPlan(
     private static final Pattern ADD = Pattern.compile("(?im)^\\s*(ONBUILD\\s+)?ADD\\s");
 
     /** The plan for a machine that a person works in: the image and its setup, without steps. */
-    static RunPlan workspace(Path archive, EpiConfigParser parser, EpiProperties.Limits limits, boolean root) {
+    static RunPlan workspace(Path archive, EpiConfigParser parser, EpiProperties.Limits limits, boolean root,
+            Gateway.Ai ai) {
         Map<String, String> files = ProjectArchive.read(archive, Set.of(EpiConfigParser.FILE, DevContainer.FILE));
         if (!files.containsKey(DevContainer.FILE)) {
             throw new BadRequestException("The project has no " + DevContainer.FILE);
@@ -66,9 +69,7 @@ record RunPlan(
         // A project that asks for nothing special needs no file of Epi's.
         EpiConfig config = parser.parse(files.getOrDefault(EpiConfigParser.FILE, "version: 1"));
         DevContainer container = DevContainer.parse(files.get(DevContainer.FILE));
-        if (container.build() != null) {
-            checkBuild(container.build(), archive);
-        }
+        checkBuild(container, archive);
         checkLimits(config.resources(), limits);
         List<Task> setup = setup(config, container, limits);
         if (root) {
@@ -77,17 +78,34 @@ record RunPlan(
         Task preDestroy = config.hooks().preDestroy() == null ? null
                 : Task.shell("pre_destroy", config.hooks().preDestroy(), limits.maxHookDuration());
         return new RunPlan(container, config.resources(), setup, List.of(), preDestroy,
-                new TreeMap<>(container.environment()), List.of(), null, config.requests(), root);
+                new TreeMap<>(container.environment()), List.of(), null, config.requests(), root, ai);
     }
 
     RunPlan withRequests(EpiConfig.Requests changed) {
-        return new RunPlan(container, resources, setup, steps, beforeCollect, environment, keepFiles, branch, changed, root);
+        return new RunPlan(container, resources, setup, steps, beforeCollect, environment, keepFiles, branch, changed, root, ai);
+    }
+
+    RunPlan withAi(Gateway.Ai changed) {
+        return new RunPlan(container, resources, setup, steps, beforeCollect, environment, keepFiles, branch, requests, root,
+                changed);
+    }
+
+    /** The model of each step that names one. */
+    List<String> models() {
+        return steps.stream().filter(step -> step.agent() != null && step.agent().model() != null)
+                .map(step -> step.agent().model()).toList();
+    }
+
+    /** Whether there are AI steps, and each of them names a model. */
+    boolean everyAgentNamesAModel() {
+        long agents = steps.stream().filter(step -> step.agent() != null).count();
+        return agents > 0 && agents == models().size();
     }
 
     RunPlan withEnvironment(Map<String, String> added) {
         var all = new TreeMap<>(environment);
         all.putAll(added);
-        return new RunPlan(container, resources, setup, steps, beforeCollect, all, keepFiles, branch, requests, root);
+        return new RunPlan(container, resources, setup, steps, beforeCollect, all, keepFiles, branch, requests, root, ai);
     }
 
     private static List<Task> setup(EpiConfig config, DevContainer container, EpiProperties.Limits limits) {
@@ -101,7 +119,7 @@ record RunPlan(
         if (config.hooks().preConfigure() != null) {
             setup.add(Task.shell("pre_configure", config.hooks().preConfigure(), hookTimeout));
         }
-        container.setup().forEach(part -> setup.add(new Task(part.name(), part.command(), hookTimeout, null, false)));
+        container.setup().forEach(part -> setup.add(new Task(part.name(), part.command(), hookTimeout, null, null)));
         if (config.hooks().afterStart() != null) {
             setup.add(Task.shell("after_start", config.hooks().afterStart(), hookTimeout));
         }
@@ -127,9 +145,7 @@ record RunPlan(
         Map<String, String> files = files(archive);
         EpiConfig config = parser.parse(files.get(EpiConfigParser.FILE));
         DevContainer container = DevContainer.parse(files.get(DevContainer.FILE));
-        if (container.build() != null) {
-            checkBuild(container.build(), archive);
-        }
+        checkBuild(container, archive);
 
         EpiConfig.Workflow workflow = config.workflows().get(workflowName);
         if (workflow == null) {
@@ -137,10 +153,7 @@ record RunPlan(
                     + String.join(", ", config.workflows().keySet().stream().sorted().toList()));
         }
         checkLimits(config.resources(), limits);
-        String branch = workflow.keep().branch();
-        if (branch != null && !BRANCH.matcher(branch).matches()) {
-            throw new BadRequestException("keep.branch: '" + branch + "' can't be a branch name");
-        }
+        checkBranch(workflow);
 
         Duration hookTimeout = limits.maxHookDuration();
         List<Task> setup = setup(config, container, limits);
@@ -148,10 +161,22 @@ record RunPlan(
                 : Task.shell("before_collect", config.hooks().beforeCollect(), hookTimeout);
         return new RunPlan(container, config.resources(), setup,
                 workflow.steps().stream().map(step -> Task.of(step, inputs)).toList(), beforeCollect,
-                environment(container, workflow, inputs), workflow.keep().files(), branch, config.requests(), false);
+                environment(container, workflow, inputs), workflow.keep().files(), workflow.keep().branch(), config.requests(), false,
+                new Gateway.Ai("", false));
     }
 
-    private static void checkBuild(DevContainer.Build build, Path archive) {
+    static void checkBranch(EpiConfig.Workflow workflow) {
+        String branch = workflow.keep().branch();
+        if (branch != null && !BRANCH.matcher(branch).matches()) {
+            throw new BadRequestException("keep.branch: '" + branch + "' can't be a branch name");
+        }
+    }
+
+    static void checkBuild(DevContainer container, Path archive) {
+        DevContainer.Build build = container.build();
+        if (build == null) {
+            return;
+        }
         String file = Path.of(build.context()).resolve(build.dockerfile()).toString();
         String content = ProjectArchive.read(archive, Set.of(file)).get(file);
         if (content == null) {
@@ -168,7 +193,7 @@ record RunPlan(
         return branch == null ? null : branch.replace("*", workflow + "-" + run.toString().substring(0, 8));
     }
 
-    private static void checkLimits(EpiConfig.Resources wanted, EpiProperties.Limits limits) {
+    static void checkLimits(EpiConfig.Resources wanted, EpiProperties.Limits limits) {
         if (wanted.cpu() > limits.maxCpu()) {
             throw new BadRequestException("resources.cpu is " + wanted.cpu() + ", but the limit is " + limits.maxCpu());
         }

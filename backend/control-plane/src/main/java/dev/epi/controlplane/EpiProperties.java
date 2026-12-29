@@ -53,6 +53,7 @@ public record EpiProperties(
      * @param proxyAddress the outbound proxy, as host and port, as a run's container sees it; see {@link TaskAddress}
      * @param aiContainer the Docker container of the AI route
      * @param aiAddress the AI route, as host and port, as a run's container sees it
+     * @param hostAddress the person's computer as Epi's own containers see it. Empty if they run elsewhere
      */
     public record Gateway(
             boolean enabled,
@@ -62,5 +63,6 @@ public record EpiProperties(
             String proxyContainer,
             String proxyAddress,
             String aiContainer,
-            String aiAddress) {}
+            String aiAddress,
+            String hostAddress) {}
 }

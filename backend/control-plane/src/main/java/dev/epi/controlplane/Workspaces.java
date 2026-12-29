@@ -25,7 +25,7 @@ class Workspaces {
     enum State { STOPPED, STARTING, RUNNING, STOPPING }
 
     /** @param run the newest start, or null; {@code problem} says why that one failed */
-    record View(String name, String url, String branch, String runner, long idleSeconds, boolean root, State state, UUID run,
+    record View(String name, String url, String branch, String runner, long idleSeconds, boolean root, String model, State state, UUID run,
             String problem) {}
 
     private final WorkspaceStore store;
@@ -34,27 +34,31 @@ class Workspaces {
     private final GitServer git;
     private final Secrets secrets;
     private final EpiProperties.Gateway gateway;
+    private final ConfigurationCheck check;
+    private final Models models;
     /** Names that are being started or removed right now. */
     private final Set<String> busy = ConcurrentHashMap.newKeySet();
 
     Workspaces(WorkspaceStore store, RunStore runStore, RunService runs, GitServer git, Secrets secrets,
-            EpiProperties properties) {
+            EpiProperties properties, ConfigurationCheck check, Models models) {
         this.store = store;
         this.runStore = runStore;
         this.runs = runs;
         this.git = git;
         this.secrets = secrets;
         this.gateway = properties.gateway();
+        this.check = check;
+        this.models = models;
     }
 
     View create(String name, MachineSettings request) {
         MachineSettings.checkedName(name);
-        MachineSettings settings = request.checked(runs.runners().keySet());
+        MachineSettings settings = request.checked(runs.runners().keySet(), models);
         if (store.find(name).isPresent()) {
             throw new BadRequestException("There is a workspace '" + name + "' already");
         }
         var workspace = new Workspace(UUID.randomUUID(), name, settings.url(), settings.branch(), settings.runner(),
-                settings.idleSeconds(), settings.root(), null);
+                settings.idleSeconds(), settings.root(), settings.model(), null);
         store.create(workspace);
         return view(workspace);
     }
@@ -69,7 +73,8 @@ class Workspaces {
                     change.branch() == null ? before.branch() : change.branch(),
                     change.runner() == null ? before.runner() : change.runner(),
                     change.idleSeconds() == null ? before.idleSeconds() : change.idleSeconds(),
-                    change.root() == null ? before.root() : change.root()).checked(runs.runners().keySet());
+                    change.root() == null ? before.root() : change.root(),
+                    change.model() == null ? before.model() : change.model()).checked(runs.runners().keySet(), models);
             store.change(before.id(), settings);
             return view(name);
         });
@@ -92,7 +97,7 @@ class Workspaces {
             case DESTROYED -> State.STOPPED;
         };
         return new View(workspace.name(), workspace.url(), workspace.branch(), workspace.runner(), workspace.idleSeconds(),
-                workspace.root(), state, run == null ? null : run.id(),
+                workspace.root(), workspace.model(), state, run == null ? null : run.id(),
                 run != null && run.outcome() != null && run.outcome() != Outcome.SUCCEEDED ? run.reason() : null);
     }
 
@@ -117,38 +122,71 @@ class Workspaces {
     }
 
     private void launch(Workspace workspace) throws IOException {
-        String url = workspace.url();
-        String commit = git.newestCommit(url, workspace.branch(), workspace.id());
+        Prepared ready = prepare(workspace.id(), workspace.url(), workspace.branch(), workspace.root(),
+                workspace.model());
+        Path saved = store.saved(workspace.id()).orElse(null);
+        Path content = saved == null ? copy(workspace.id(), workspace.url(), workspace.branch()) : saved;
+        runs.startWorkspace(workspace, ready.source(), content, saved == null, ready.plan(), ready.origin());
+    }
+
+    /** Reads the newest commit of a repository and says all that is wrong with its files. Starts nothing. */
+    ConfigurationCheck.Result check(MachineSettings request) throws IOException {
+        MachineSettings settings = request.checked(runs.runners().keySet(), models);
+        String commit = git.newestCommit(settings.url(), settings.branch(), null);
+        Path project = Files.createTempFile("epi-project-", ".tar.gz");
+        try {
+            git.download(settings.url(), commit, project, null);
+            return check.check(commit, project, models.isOwn(settings.model()));
+        } finally {
+            RunService.delete(project);
+        }
+    }
+
+    /** Builds the image and carries out the setup like the start of a workspace, and then destroys the machine. */
+    Run tryOut(MachineSettings request) throws IOException {
+        MachineSettings settings = request.checked(runs.runners().keySet(), models);
+        Prepared ready = prepare(null, settings.url(), settings.branch(), settings.root(), settings.model());
+        String name = ready.source().substring(ready.source().lastIndexOf('/') + 1);
+        return runs.startTrial(name, ready.source(), settings.runner(),
+                copy(null, settings.url(), settings.branch()), ready.plan(), ready.origin());
+    }
+
+    private record Prepared(String source, RunPlan plan, Origin origin) {}
+
+    /** @param workspace null for a trial, which has only the secrets that are for all */
+    private Prepared prepare(UUID workspace, String url, String branch, boolean root, String model) throws IOException {
+        String commit = git.newestCommit(url, branch, workspace);
         String source = url.replaceFirst("\\.git$", "");
         Path project = Files.createTempFile("epi-project-", ".tar.gz");
         try {
-            git.download(url, commit, project, workspace.id());
+            git.download(url, commit, project, workspace);
             String host = URI.create(url).getHost();
             String token = GitServer.tokenName(host);
             // With a token for its server, the machine can fetch and push, through the proxy.
-            boolean withToken = gateway.enabled() && secrets.find(token, workspace.id()).isPresent();
-            RunPlan plan = runs.planWorkspace(workspace.id(), source, project, workspace.root(), requests -> withToken ? allow(requests, token, host) : requests);
+            boolean withToken = gateway.enabled() && secrets.find(token, workspace).isPresent();
+            RunPlan plan = runs.planWorkspace(workspace, source, project, root, model,
+                    requests -> withToken ? allow(requests, token, host) : requests);
             if (withToken) {
                 plan = plan.withEnvironment(Map.of(
                         "GIT_CONFIG_COUNT", "1",
                         "GIT_CONFIG_KEY_0", "credential.https://" + host + ".helper",
                         "GIT_CONFIG_VALUE_0", "!f() { test \"$1\" = get && printf 'username=x-access-token\\npassword=%s\\n' \"$" + token + "\"; }; f"));
             }
-            Path saved = store.saved(workspace.id()).orElse(null);
-            Path content = saved;
-            if (content == null) {
-                content = Files.createTempFile("epi-workspace-", ".tar.gz");
-                try {
-                    git.copy(url, workspace.branch(), content, workspace.id());
-                } catch (RuntimeException e) {
-                    RunService.delete(content);
-                    throw e;
-                }
-            }
-            runs.startWorkspace(workspace, source, content, saved == null, plan,
-                    new Origin(url, commit));
+            return new Prepared(source, plan, new Origin(url, commit));
         } finally {
             RunService.delete(project);
+        }
+    }
+
+    /** @return a new file with the repository and its history, which the caller deletes */
+    private Path copy(UUID workspace, String url, String branch) throws IOException {
+        Path content = Files.createTempFile("epi-workspace-", ".tar.gz");
+        try {
+            git.copy(url, branch, content, workspace);
+            return content;
+        } catch (RuntimeException e) {
+            RunService.delete(content);
+            throw e;
         }
     }
 

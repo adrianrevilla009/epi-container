@@ -39,6 +39,10 @@ final class WorkspaceCommands {
                 + " in it can then take control of the computer, so only for repositories that you trust.")
         Boolean root;
 
+        @Option(names = "--model", description = "What the AI programs start with: one of yours from 'epi model list', and then"
+                + " only those can be used, or one of Claude's. Empty: their own default")
+        String model;
+
         Map<String, Object> given() {
             var given = new HashMap<String, Object>();
             if (branch != null) {
@@ -52,6 +56,9 @@ final class WorkspaceCommands {
             }
             if (root != null) {
                 given.put("root", root);
+            }
+            if (model != null) {
+                given.put("model", model);
             }
             return given;
         }
@@ -84,11 +91,7 @@ final class WorkspaceCommands {
                 workspace.put("url", url);
             } else {
                 JsonNode saved = ConfigurationCommands.find(backend, configuration);
-                workspace.put("url", saved.path("url").asString());
-                workspace.put("branch", saved.path("branch").asString());
-                workspace.put("runner", saved.path("runner").asString());
-                workspace.put("idleSeconds", saved.path("idleSeconds").asLong());
-                workspace.put("root", saved.path("root").asBoolean());
+                workspace.putAll(ConfigurationCommands.settings(saved));
             }
             workspace.putAll(settings.given());
             workspace.put("name", name);
@@ -111,7 +114,7 @@ final class WorkspaceCommands {
         @Override
         public Integer call() throws Exception {
             if (settings.given().isEmpty()) {
-                throw new IllegalArgumentException("Say what to change: --branch, --on, --idle, --root or --no-root");
+                throw new IllegalArgumentException("Say what to change: --branch, --on, --idle, --model, --root or --no-root");
             }
             Backend.connect().changeWorkspace(name, settings.given());
             System.out.println("Changed. It applies when you start it.");

@@ -68,44 +68,65 @@ class Gateway {
     private final JdbcClient db;
     private final Secrets secrets;
     private final Audit audit;
+    private final Models models;
     private final EpiProperties.Gateway settings;
     private final String proxyAddress;
     private final String aiAddress;
     private final SecureRandom random = new SecureRandom();
 
-    Gateway(JdbcClient db, Secrets secrets, Audit audit, EpiProperties properties) {
+    Gateway(JdbcClient db, Secrets secrets, Audit audit, Models models, EpiProperties properties) {
         this.db = db;
         this.secrets = secrets;
         this.audit = audit;
+        this.models = models;
         this.settings = properties.gateway();
         this.proxyAddress = TaskAddress.complete(settings.proxyAddress());
         this.aiAddress = TaskAddress.complete(settings.aiAddress());
     }
 
     /** Finds out before a run starts whether it could get what it was approved for. */
-    void checkAvailable(EpiConfig.Requests requests, UUID workspace) {
-        if (requests.describe().isEmpty()) {
-            return;
-        }
-        if (!settings.enabled()) {
-            throw new BadRequestException("This backend runs without a gateway, so 'requests' can't be granted");
-        }
-        for (EpiConfig.Secret secret : requests.secrets()) {
-            if (secret.name().startsWith(Secrets.GIT_TOKEN)) {
-                throw new BadRequestException(secret.name() + " is for Epi itself and can't be requested");
-            }
-            if (secret.name().equals(Secrets.AI_KEY)) {
-                throw new BadRequestException(Secrets.AI_KEY + " can't be requested as a secret. Use 'ai: true'");
-            }
-            secrets.get(secret.name(), workspace);
-        }
-        if (requests.ai()) {
-            secrets.get(Secrets.AI_KEY, workspace);
+    void checkAvailable(EpiConfig.Requests requests, UUID workspace, boolean localOnly) {
+        List<String> missing = whatIsMissing(requests, workspace, localOnly);
+        if (!missing.isEmpty()) {
+            throw new BadRequestException(missing.getFirst());
         }
     }
 
+    /**
+     * @param localOnly whether only the person's own models will be used, which need no key
+     * @return why the requests can't be granted, one sentence for each reason
+     */
+    List<String> whatIsMissing(EpiConfig.Requests requests, UUID workspace, boolean localOnly) {
+        if (requests.describe().isEmpty()) {
+            return List.of();
+        }
+        if (!settings.enabled()) {
+            return List.of("This backend runs without a gateway, so 'requests' can't be granted");
+        }
+        List<String> missing = new ArrayList<>();
+        for (EpiConfig.Secret secret : requests.secrets()) {
+            if (secret.name().startsWith(Secrets.GIT_TOKEN) || secret.name().equals(Budgets.WEBHOOK)) {
+                missing.add(secret.name() + " is for Epi itself and can't be requested");
+            } else if (secret.name().equals(Secrets.AI_KEY)) {
+                missing.add(Secrets.AI_KEY + " can't be requested as a secret. Use 'ai: true'");
+            } else {
+                secrets.missing(secret.name(), workspace).ifPresent(missing::add);
+            }
+        }
+        if (requests.ai() && !localOnly) {
+            secrets.missing(Secrets.AI_KEY, workspace).ifPresent(missing::add);
+        }
+        return missing.stream().distinct().toList();
+    }
+
+    /**
+     * @param model what the AI programs start with; empty for their own default
+     * @param localOnly whether only the person's own models can be used
+     */
+    record Ai(String model, boolean localOnly) {}
+
     @Transactional
-    Access open(UUID run, EpiConfig.Requests requests) {
+    Access open(UUID run, EpiConfig.Requests requests, Ai ai) {
         if (requests.describe().isEmpty()) {
             return Access.NONE;
         }
@@ -114,8 +135,8 @@ class Gateway {
         String token = randomText();
         List<String> hosts = new ArrayList<>(requests.network());
         requests.secrets().forEach(secret -> hosts.add(secret.host()));
-        db.sql("insert into run_grants (run_id, token_hash, ai, hosts) values (?, ?, ?, ?)")
-                .params(run, hash(token), requests.ai(), hosts.stream().distinct().toArray(String[]::new))
+        db.sql("insert into run_grants (run_id, token_hash, ai, hosts, local_only) values (?, ?, ?, ?, ?)")
+                .params(run, hash(token), requests.ai(), hosts.stream().distinct().toArray(String[]::new), ai.localOnly())
                 .update();
 
         Map<String, String> environment = new TreeMap<>();
@@ -151,8 +172,14 @@ class Gateway {
             environment.put("ANTHROPIC_AUTH_TOKEN", token);
             // Claude Code would otherwise try to reach hosts that are not part of the AI route.
             environment.put("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");
+            environment.putAll(aiPrograms(ai));
         }
         return new Access(proxy, environment, certificates());
+    }
+
+    /** The variables that say which model to use, for a machine or for one step. */
+    Map<String, String> aiPrograms(Ai ai) {
+        return AiPrograms.environment("http://" + aiAddress, ai.model(), models.all(), ai.localOnly());
     }
 
     HostDecision authorizeHost(String token, String host, int port) {
@@ -183,9 +210,10 @@ class Gateway {
                 .optional().flatMap(found -> found).orElse(null));
     }
 
+    /** @param key null if there is none. The person's own models need none */
     record AiAccess(UUID run, String key) {}
 
-    /** @return the AI provider key, if the run may make this call */
+    /** @return the run and the AI provider's key, if the run may make this call. {@link Models#route} then decides where it goes */
     Optional<AiAccess> authorizeAi(String token, String method, String path) {
         Grant grant = find(token).orElse(null);
         if (grant == null) {
@@ -193,7 +221,9 @@ class Gateway {
         }
         boolean allowed = grant.ai() && AI_PATHS.matcher(path).matches();
         audit.record(grant.runId(), Audit.Kind.AI, method + " " + path.split("\\?")[0], allowed);
-        return allowed ? secrets.find(Secrets.AI_KEY, grant.workspaceId()).map(key -> new AiAccess(grant.runId(), key)) : Optional.empty();
+        return allowed
+                ? Optional.of(new AiAccess(grant.runId(), secrets.find(Secrets.AI_KEY, grant.workspaceId()).orElse(null)))
+                : Optional.empty();
     }
 
     private Optional<Grant> find(String token) {

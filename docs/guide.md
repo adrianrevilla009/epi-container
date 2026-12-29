@@ -8,7 +8,8 @@ Everything about using, configuring and changing Epi. Change this guide in the s
 - [A project's files](#a-projects-files) and [features](#features)
 - [Runs](#runs)
 - [Secrets](#network-and-secrets)
-- [The AI: privacy, costs and warnings](#costs-metrics-and-warnings)
+- [Choosing the AI: programs and models](#choosing-the-ai), also [your own](#your-own-models)
+- [The AI: privacy, costs and warnings](#costs-metrics-and-warnings), and [budgets](#budgets-and-alerts)
 - [Command reference](#command-reference)
 - [Settings reference](#settings-reference)
 - [HTTP API](#http-api)
@@ -24,7 +25,7 @@ Epi creates containers from a git repository, with the tools and the AI configur
  you ── app (browser) / epi (CLI) ──> backend ──> container (your repo + tools + the Epi agent)
                                         │              │ no network of its own
                                      Postgres          ├─> proxy ──> approved hosts
-                                                       └─> AI route ──> hides values, counts tokens ──> Anthropic
+                                                       └─> AI route ──> hides values, counts tokens ──> Anthropic, or your own model
 ```
 
 | Part | What it does |
@@ -32,7 +33,7 @@ Epi creates containers from a git repository, with the tools and the AI configur
 | Backend | API and app, run states, approvals, secrets, costs, cleanup |
 | Container | The image of your project, with the Epi agent for steps, terminals and SSH |
 | Proxy | The only way out. Lets through approved hosts and puts secrets into requests for them |
-| AI route and obfuscator | Adds the API key, hides secrets and personal data, counts tokens, warns about prompt injections |
+| AI route and obfuscator | Adds the API key, sends each request to Anthropic or to a model of your own, hides secrets and personal data, counts tokens, warns about prompt injections |
 
 ## Install and start
 
@@ -49,9 +50,9 @@ bin/epi run examples/hello greet --input name=Ada --on local
 
 The first start creates `~/.epi/` with the login token (`token`), the key that encrypts secrets (`vault-key`) and a secrets file (`secrets`). Keep `vault-key`: without it the entered secrets can't be read again.
 
-To use the AI, add `ANTHROPIC_API_KEY=...` to `~/.epi/secrets`, or enter it as a secret in the app. It must be an API key; a Claude subscription login is not supported.
+To use Claude, add `ANTHROPIC_API_KEY=...` to `~/.epi/secrets`, or enter it as a secret in the app. It must be an API key; a Claude subscription login is not supported. [Your own models](#your-own-models) need no key.
 
-The app has these pages: **Workspaces**, **Configurations** (repositories to choose from), **Runs** (where you also start a new run), **Secrets** (those for all), **Approvals** and **Costs**. A run's page shows its log, changes and audit.
+The app has these pages: **Workspaces**, **Configurations** (repositories to choose from), **Runs** (where you also start a new run), **Models** (your own), **Secrets** (those for all), **Approvals** and **Costs** (with your budgets). A run's page shows its log, changes and audit.
 
 ## Workspaces
 
@@ -68,6 +69,14 @@ bin/epi workspace stop demo
 **VS Code** (or another editor that connects over SSH): add the output of `bin/epi ssh-config demo` to `~/.ssh/config`, then connect to the host it names with the *Remote - SSH* extension. Connecting starts a stopped workspace. Set `remote.SSH.localServerDownload` to `always`, so VS Code's server is copied from your computer and not downloaded from inside. The image needs glibc and git, so not an Alpine image.
 
 **Saved configurations.** Under **Configurations** you save a repository once, with its branch, its idle time and whether it gets root and Docker. Then choose it for each new workspace. In a terminal: `bin/epi config save shop https://github.com/you/shop-machine --idle 1h`, and then `bin/epi workspace create demo --config shop`. A workspace copies the settings when you create it, so changing or deleting a configuration does not change workspaces that exist.
+
+**Check a configuration** before you use it, with **Check** on its card or `bin/epi config check shop` (a git address works too). It reads the newest commit, starts nothing, and lists everything at once:
+
+- **Problems**, with which nothing would start: mistakes in the project's files, a missing Dockerfile or spec, a model that you don't have, invalid JSON in `.mcp.json` or `.claude/settings.json`, more than this Epi allows.
+- **Warnings**: secrets that you have not entered, settings without effect, and MCP servers whose host is not under `requests`.
+- What it will ask you to approve, and its workflows.
+
+**Test the build too** (`--build`) then builds the image, carries out the hooks and setup commands in a machine like a new workspace's, and destroys it. That is a run called `check`, with a log to read. It needs your approval like a workspace, uses only the secrets for all, and costs the machine's time on AWS.
 
 **Change a workspace** with **Edit** while it is stopped, or with `bin/epi workspace edit demo --idle 2h`. It keeps its project folder and secrets, and the change applies at the next start. A new branch only decides which configuration files the machine is made from: the project folder stays on the branch that it was on. The address can't be changed, because the project folder came from it.
 
@@ -118,7 +127,7 @@ A machine normally runs without root, and Docker doesn't work in it. Tick **Root
 - Docker starts before the hooks. Images you pull are lost when the machine stops.
 - The network limits still apply to what goes through them. To pull images, list the registry's hosts under `requests.network`, such as `registry-1.docker.io`, `auth.docker.io` and `production.cloudflare.docker.com`.
 - To reach the network from a container inside, run it with `--network host` (`network_mode: host` in Compose, `docker build --network host`), and pass it `HTTP_PROXY` and `HTTPS_PROXY`.
-- Runs never have root.
+- Runs never have root, except the one that tests the build of a configuration with **Root and Docker**.
 - On AWS it asks for all operating system capabilities of the MicroVM. This has not been tried on a real AWS account.
 
 ## A project's files
@@ -131,7 +140,7 @@ workflows:
   fix-issue:
     inputs: [issue]                 # commands read it as $EPI_INPUT_ISSUE
     steps:
-      - agent: { spec: .epi/specs/fix-issue.md }   # Claude Code works on this file
+      - agent: { spec: .epi/specs/fix-issue.md }   # Claude Code works on this file. "program" and "model" choose others
       - wait: Check what the AI did   # optional: pauses until you run "epi resume"
       - run: npm test
     keep:                           # everything else is lost with the container
@@ -150,7 +159,7 @@ requests:                           # what the project wants to reach. Leave it 
 `.devcontainer/devcontainer.json` is the usual [dev container](https://containers.dev) file. Epi uses `image`, or `build` with a Dockerfile, and `containerEnv`, `onCreateCommand`, `updateContentCommand`, `postCreateCommand` and `postStartCommand`. It refuses settings that would weaken the isolation, such as `privileged` or `mounts`. `features` are supported too (below).
 
 - **Images** are built within the same network limits as the run, and are reused until the Dockerfile or its files change. `docker image prune -a --filter label=dev.epi.image` removes the ones that are not in use.
-- **Agent steps** need `claude` in the image, for example from `npm install -g @anthropic-ai/claude-code`, and `ai: true` in the requests.
+- **Agent steps** need `ai: true` in the requests, and their program in the image: `claude`, for example from `npm install -g @anthropic-ai/claude-code`, or `opencode`, from `npm install -g opencode-ai`.
 - **Pauses** happen between steps. After 30 minutes the container is destroyed and the project folder is saved. `epi resume` then continues in a new container: the setup runs again, and what a step changed outside the project folder is lost. A saved run is kept for 7 days.
 - **Branches** need `git` in the image. The container can't push. Epi brings the changes back and creates the branch next to your own work, without touching your files. You decide whether to push it.
 
@@ -187,13 +196,46 @@ When a run is over, the app shows its changes, and a button pushes them as a new
 
 The costs are estimates: how long containers ran, times the prices in `application.yaml`, plus the AI requests that the gateway counted. Containers on your computer cost nothing.
 
+## Choosing the AI
+
+Two programs work with Epi without any setup: **Claude Code** (`claude`) and [**OpenCode**](https://opencode.ai) (`opencode`, tested with 1.19). Put one or both into the image. Epi tells them through variables where the AI is and which model to start with, also in a workspace's terminals. Others work if they speak Anthropic's API and follow `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN`. Codex and Gemini CLI speak other languages, which Epi does not support.
+
+| Where | How to choose the model |
+| --- | --- |
+| A workspace or configuration | **AI model** in its settings, or `--model`. Empty for the program's own default |
+| One step of a workflow | `agent: { spec: plan.md, program: opencode, model: qwen }` |
+| While you work | `claude --model qwen`, or `/models` in OpenCode |
+
+A model is one of yours, by the name you gave it, or one of Claude's, such as `claude-opus-5-6`. So a workflow can let a small model summarise and Claude write the code.
+
+**If a workspace's model is one of yours, only yours can be used in it.** Requests for Claude are refused, nothing goes to Anthropic, and no API key is needed. The same goes for a run in which every agent step names a model of yours. To use both in one workspace, leave its model empty or choose one of Claude's, and switch while you work.
+
+## Your own models
+
+Any server that speaks Anthropic's Messages API works. [Ollama](https://docs.ollama.com/api/anthropic-compatibility) does, from version 0.14. You register the server's address and the model's name there, not a folder: Ollama looks after the files.
+
+```sh
+ollama list                              # what your models are called
+bin/epi model add qwen qwen3-coder:30b   # a name of your choice, and Ollama's. The app has the page Models for this
+bin/epi model test qwen                  # asks it something, and says how long it took
+bin/epi workspace create demo https://github.com/you/project --model qwen
+```
+
+- **Address.** Without `--url` it is `http://localhost:11434`, Ollama on your computer. Epi's programs run in containers, so on **Linux** Ollama must also listen for them: start it with `OLLAMA_HOST=172.17.0.1` (the usual address of Docker's own network on your computer), or `0.0.0.0`, which lets your whole network use it. A firewall can block it too. On **macOS and Windows** Docker Desktop reaches it as it is.
+- **Context.** Coding programs send long requests, and Ollama's default is only 4,000 tokens on a graphics card with less than 24 GB. Ollama recommends [at least 64,000](https://docs.ollama.com/context-length): start it with `OLLAMA_CONTEXT_LENGTH=64000`, and give Epi the same number with `--context`. In a workspace that starts with Claude, use `CLAUDE_CODE_MAX_CONTEXT_TOKENS=64000 claude --model qwen`, because Claude Code can't know it otherwise.
+- **The model** must support tools. Small ones make mistakes with them, so expect them to suit small tasks.
+- **Privacy.** Secrets and personal data are hidden in these requests too, and they are checked for prompt injections.
+- **Costs.** Their tokens are counted, at a price of zero.
+- **On AWS** (`bin/epi-aws deploy`) Epi can't reach your computer. Only a model with an address that can be reached from there works.
+- Epi sends no key to such a server, so a service that needs one does not work.
+
 ## Network and secrets
 
 `epi run` shows you a project's requests and asks for your approval. If they change later, it asks again.
 
 - **Hosts.** A container reaches approved hosts through a proxy, on ports 80 and 443. Everything else fails, and `epi audit` shows the attempt.
 - **Secrets.** Put real values in `~/.epi/secrets`, one `NAME=value` on each line. The container gets a placeholder in the variable `NAME`. The proxy puts the real value into request headers for the host you approved, and nowhere else.
-- **AI.** Put `ANTHROPIC_API_KEY` in the same file. Programs that follow `ANTHROPIC_BASE_URL`, such as Claude Code, work without seeing the key.
+- **AI.** Put `ANTHROPIC_API_KEY` in the same file. Programs that follow `ANTHROPIC_BASE_URL`, such as Claude Code, work without seeing the key. See [choosing the AI](#choosing-the-ai).
 
 ### What the AI provider sees
 
@@ -214,6 +256,16 @@ The key that encrypts them is `~/.epi/vault-key`, or a secret in AWS Secrets Man
 ## Costs, metrics and warnings
 
 The gateway counts the tokens of every AI request, of runs and of workspaces, and prices them with the list in `application.yaml`. It is an estimate: check it against your provider's bill. `GET /v1/metrics`, with the backend's token, gives runs, tokens, cost, connections and warnings in Prometheus's format.
+
+### Budgets and alerts
+
+On the page **Costs**, or with `bin/epi budget set 50`, you say what you want to spend in a calendar month (in UTC), for everything or for one workspace. It counts the same estimate: containers and AI, without AWS's fixed costs. Epi looks every 30 seconds, and raises an alert at **50, 80 and 100%**, each once a month. If you change the budget, they start again.
+
+- **Where alerts go.** They show at the top of the app until you press **OK** or change the budget. To get them elsewhere, save a web address as the secret `EPI_ALERT_WEBHOOK`, on the page **Secrets**. Epi posts `{"text": "..."}` to it, which Slack, Mattermost and Google Chat accept, and Discord if you add `/slack` to its address. `bin/epi budget test` sends a test. What can't be sent is tried again for a day.
+- **Stop at 100%** (`--stop`) also refuses new runs and starts of workspaces, and AI requests that cost money. Machines that already run go on, as do your own models, so a little more than the budget can be spent.
+- `EPI_MONTHLY_SPEND`, the limit that AWS needs, raises the same alerts. Nothing new starts once it is reached, but AI requests of what runs go on.
+
+### Warnings
 
 The gateway also looks at what is new in each AI request for signs of a **prompt injection** or a jailbreak, such as a web page that tells the AI to ignore its instructions, and adds a warning to the run's audit (`epi audit`, or the run's page). It knows common wordings, and fingerprints of the 666 published jailbreak prompts that the red-team tool [garak](https://github.com/NVIDIA/garak) ships (`tools/jailbreak-fingerprints.py` makes the list).
 
@@ -239,11 +291,12 @@ It misses what is new or worded differently: when it knew the fingerprints of on
 | `epi pause <run>` | Pauses a run after its current step |
 | `epi resume <run>` | Continues a paused run |
 | `epi destroy <run>` | Stops a run and destroys its container |
-| `epi config save <name> <git address>` | Adds or replaces a configuration. `--branch`, `--on`, `--idle 30m`, `--root` |
+| `epi config save <name> <git address>` | Adds or replaces a configuration. `--branch`, `--on`, `--idle 30m`, `--model`, `--root` |
 | `epi config list` | Shows your configurations |
+| `epi config check <name or git address>` | Says what is wrong with its files. `--build` also tries to make the machine, `--approve` approves without asking. Options of `config save` win over the saved ones |
 | `epi config delete <name>` | Removes one. Workspaces made from it stay |
-| `epi workspace create <name> <git address>` | Saves a workspace. `--branch`, `--on`, `--idle 30m`, `--root`. `--config <name>` instead of the address takes a configuration, and the other options win over it |
-| `epi workspace edit <name>` | Changes a stopped workspace. `--branch`, `--on`, `--idle`, `--root` or `--no-root` |
+| `epi workspace create <name> <git address>` | Saves a workspace. `--branch`, `--on`, `--idle 30m`, `--model`, `--root`. `--config <name>` instead of the address takes a configuration, and the other options win over it |
+| `epi workspace edit <name>` | Changes a stopped workspace. `--branch`, `--on`, `--idle`, `--model`, `--root` or `--no-root` |
 | `epi workspace list` | Shows your workspaces |
 | `epi workspace start <name>` | Starts its machine. `--approve` approves without asking |
 | `epi workspace stop <name>` | Saves the project folder and removes the machine |
@@ -254,6 +307,14 @@ It misses what is new or worded differently: when it knew the fingerprints of on
 | `epi secret set <NAME>` | Adds or replaces a secret, asked for or read from standard input. `--workspace` |
 | `epi secret list` | Shows the names of the secrets. `--workspace` |
 | `epi secret remove <NAME>` | Removes a secret. `--workspace` |
+| `epi model add <name> <model>` | Adds or replaces a model of your own. `--url`, `--context` |
+| `epi model list` | Shows your models |
+| `epi model test <name>` | Asks it something small, which also loads it |
+| `epi model remove <name>` | Removes it. Its server keeps it |
+| `epi budget set <dollars>` | Sets a monthly budget for everything. `--workspace` for one, `--stop` to stop at 100% |
+| `epi budget list` | Shows your budgets, what is used, and the newest alerts |
+| `epi budget remove` | Removes the budget for everything, or that of `--workspace` |
+| `epi budget test` | Sends a test alert |
 
 The CLI finds the backend through `EPI_URL` and the login token through `EPI_TOKEN_FILE` or `EPI_TOKEN`.
 
@@ -273,10 +334,13 @@ The CLI finds the backend through `EPI_URL` and the login token through `EPI_TOK
 | `hooks.before_collect` | Command after the steps, also if one failed | none |
 | `hooks.pre_destroy` | Command before a workspace's machine stops | none |
 | `workflows.<name>.inputs` | Names that `--input` must give. Read as `$EPI_INPUT_<NAME>` | none |
-| `workflows.<name>.steps` | Each has one of `run`, `agent: { spec }` or `wait`, and may have `timeout` | required |
+| `workflows.<name>.steps` | Each has one of `run`, `agent` or `wait`, and may have `timeout` | required |
+| `agent.spec` | The file that says what to do | required |
+| `agent.program` | `claude` or `opencode` | `claude` |
+| `agent.model` | One of [your own models](#your-own-models) or of Claude's | the program's own |
 | `workflows.<name>.keep.branch` | Branch name for the changes, `*` stands for the run | none |
 | `workflows.<name>.keep.files` | Files and folders to bring back | none |
-| `requests.ai` | Use the Anthropic API with your key | false |
+| `requests.ai` | Use the Anthropic API with your key, and your own models | false |
 | `requests.network` | Hosts the container may reach | none |
 | `requests.secrets` | `{ name, host }`: a secret that is only sent to that host | none |
 
@@ -318,6 +382,7 @@ More settings are in [application.yaml](../backend/control-plane/src/main/resour
 | `epi.limits.keep-saved`, `max-saved-size` | 7d, 1GB |
 | `epi.limits.max-result-size`, `max-log-size` | 50MB, 10MB |
 | `epi.ai-prices`, `epi.prices` | Prices for the cost estimates |
+| `epi.alert-interval` | 30s, how often budgets are looked at |
 | `epi.feature-registries` | `ghcr.io` |
 
 ## HTTP API
@@ -334,9 +399,16 @@ The app and CLI use this API on `http://127.0.0.1:7600`. Send `Authorization: Be
 | `GET`, `PUT`, `DELETE /v1/approvals` | What projects may reach |
 | `GET /v1/runners` | Where containers can run |
 | `GET`, `POST /v1/workspaces` | List and save workspaces |
-| `GET`, `PATCH`, `DELETE /v1/workspaces/{name}` | One workspace. `PATCH` changes `branch`, `runner`, `idleSeconds` and `root` while it is stopped |
+| `GET`, `PATCH`, `DELETE /v1/workspaces/{name}` | One workspace. `PATCH` changes `branch`, `runner`, `idleSeconds`, `model` and `root` while it is stopped |
 | `GET /v1/configurations` | Saved configurations |
 | `PUT`, `DELETE /v1/configurations/{name}` | Add or replace one, and remove it |
+| `POST /v1/configurations/check` | What is wrong with a repository's files. It takes the settings of a configuration |
+| `POST /v1/configurations/try` | Make its machine and destroy it, as a run |
+| `GET /v1/models`, `PUT`, `DELETE /v1/models/{name}` | Your own models: `url`, `model` and `context` |
+| `POST /v1/models/{name}/test` | Ask one something small |
+| `GET /v1/models/claude` | Names of Claude's models, as suggestions |
+| `GET`, `PUT`, `DELETE /v1/budgets` | Monthly budgets: `workspace` (none for everything), `dollars` and `stops` |
+| `GET /v1/alerts`, `POST /v1/alerts/seen`, `POST /v1/alerts/test` | The newest alerts, mark them as seen up to `newest`, and send a test |
 | `POST /v1/workspaces/{name}/start`, `/stop` | Start and stop it |
 | `GET`, `PUT`, `DELETE /v1/secrets` | Names of secrets, set and remove. Values are never returned |
 | `GET /v1/costs` | Estimated costs by project |
@@ -386,6 +458,10 @@ Runs then go on while your computer is off. `connect` needs [AWS's plugin for tu
 | `need your approval` | `bin/epi approve <folder>`, or approve in the app |
 | `The secret NAME is missing` | Add it under the workspace's **Secrets**, or to `~/.epi/secrets` |
 | A download fails inside a container or a build | Add the host to `requests.network`. `bin/epi audit <run>` lists refused hosts |
+| `can't be reached` or `does not answer` for your own model | Start its server. On Linux, let it listen for containers, see [your own models](#your-own-models) |
+| `uses only your own models` | The workspace's **AI model** is one of yours. Empty it to use Claude too |
+| `budget … is used up` | Raise or remove it on the page **Costs** |
+| Your own model forgets its instructions or never uses tools | Its context is too small, see [your own models](#your-own-models) |
 | An AI request is refused as a prompt injection | You run with `EPI_GUARD=block`. Start a new conversation |
 | The app does not open | `bin/epi-server logs`, and use a fresh link from `bin/epi app` |
 
@@ -404,7 +480,7 @@ Runs then go on while your computer is off. `connect` needs [AWS's plugin for tu
 | `infra/local/` | What `bin/epi-server` starts |
 | `infra/aws/` | What `bin/epi-aws` creates |
 | `tests/hostile/` | A project that tries to get out, run on every change |
-| `tests/ai/` | A project that Claude Code works on, with a stand-in for the AI |
+| `tests/ai/` | A project that Claude Code and OpenCode work on, with stand-ins for the AI and for Ollama |
 | `tests/real/` | The project files for two projects made by others, in Python and Go |
 | `tests/aws/` | A stand-in for AWS, and what runs `backend.yaml` in Docker with it |
 
