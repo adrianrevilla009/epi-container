@@ -153,6 +153,25 @@ final class Backend {
         send(request("/v1/workspaces/" + name).DELETE());
     }
 
+    JsonNode secrets(String workspace) throws IOException, InterruptedException {
+        return json(send(request("/v1/secrets" + (workspace == null ? "" : "?workspace=" + workspace))));
+    }
+
+    void putSecret(String workspace, String name, String value) throws IOException, InterruptedException {
+        var secret = new java.util.HashMap<String, String>();
+        secret.put("workspace", workspace);
+        secret.put("name", name);
+        secret.put("value", value);
+        send(request("/v1/secrets").header("Content-Type", "application/json")
+                .PUT(BodyPublishers.ofString(JSON.writeValueAsString(secret))));
+    }
+
+    void deleteSecret(String workspace, String name) throws IOException, InterruptedException {
+        String query = "?name=" + java.net.URLEncoder.encode(name, java.nio.charset.StandardCharsets.UTF_8)
+                + (workspace == null ? "" : "&workspace=" + workspace);
+        send(request("/v1/secrets" + query).DELETE());
+    }
+
     /** Opens the WebSocket that leads to the SSH server of a running workspace. */
     WebSocket ssh(String name, WebSocket.Listener listener) throws IOException, InterruptedException {
         URI address = URI.create(url.replaceFirst("^http", "ws") + "/v1/workspaces/" + name + "/connect?ssh");

@@ -167,6 +167,9 @@ export const api = {
   startWorkspace: (name: string) => call("POST", `/v1/workspaces/${name}/start`),
   stopWorkspace: (name: string) => call("POST", `/v1/workspaces/${name}/stop`),
   deleteWorkspace: (name: string) => call("DELETE", `/v1/workspaces/${name}`),
+  secrets: (workspace: string) => get<{ name: string }[]>(`/v1/secrets?workspace=${workspace}`),
+  putSecret: (workspace: string, name: string, value: string) => call("PUT", "/v1/secrets", { workspace, name, value }),
+  deleteSecret: (workspace: string, name: string) => call("DELETE", `/v1/secrets?workspace=${workspace}&name=${name}`),
   runners: () => get<string[]>("/v1/runners"),
   /** A browser can't add a header to a WebSocket, so the session goes as a protocol. */
   terminal(name: string, terminal: string): WebSocket {

@@ -119,6 +119,14 @@ It finds keys, tokens, passwords, email addresses, phone numbers, card numbers, 
 
 Programs must follow the usual `HTTPS_PROXY` variable; Java, Maven and Node.js are set up for it too. If your company's network signs its own certificates, put its authority in `~/.epi/extra-ca.pem` and restart Epi. A host that you approve can receive anything the container can read, so approve only hosts that you trust with the project.
 
+## Secrets in the app
+
+Besides the file, you can enter secrets in the app (**Secrets** on a workspace) or with `bin/epi secret set NAME --workspace demo`. Leave out `--workspace` for one that everything may ask for. They are stored encrypted, and their values are never shown again. A workspace's own secret wins over one for all, and that over the file. So each workspace can have its own `ANTHROPIC_API_KEY`, git token or MCP token.
+
+A secret still reaches only what the repository's `requests` ask for and you approve. An MCP server that reads its token from a variable, such as `${CONFLUENCE_TOKEN}` in `.mcp.json`, gets the placeholder, and the gateway puts the real value into its HTTPS requests to that host.
+
+The key that encrypts them is `~/.epi/vault-key`, or a secret in AWS Secrets Manager on AWS. Without it they can't be read again.
+
 ## Containers on AWS
 
 `--on aws` starts each container as an [AWS Lambda MicroVM](https://docs.aws.amazon.com/lambda/latest/dg/microvms-launching.html), a small virtual machine of its own. Use an AWS account that has nothing else in it. With the AWS CLI signed in to it as an administrator:

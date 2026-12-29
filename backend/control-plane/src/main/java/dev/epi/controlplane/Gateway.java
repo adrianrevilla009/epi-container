@@ -63,7 +63,7 @@ class Gateway {
     /** Java wants one, although the file has only public certificates in it. */
     private static final String JAVA_FILE_PASSWORD = "changeit";
 
-    private record Grant(UUID runId, boolean ai, List<String> hosts) {}
+    private record Grant(UUID runId, UUID workspaceId, boolean ai, List<String> hosts) {}
 
     private final JdbcClient db;
     private final Secrets secrets;
@@ -83,7 +83,7 @@ class Gateway {
     }
 
     /** Finds out before a run starts whether it could get what it was approved for. */
-    void checkAvailable(EpiConfig.Requests requests) {
+    void checkAvailable(EpiConfig.Requests requests, UUID workspace) {
         if (requests.describe().isEmpty()) {
             return;
         }
@@ -97,10 +97,10 @@ class Gateway {
             if (secret.name().equals(Secrets.AI_KEY)) {
                 throw new BadRequestException(Secrets.AI_KEY + " can't be requested as a secret. Use 'ai: true'");
             }
-            secrets.get(secret.name());
+            secrets.get(secret.name(), workspace);
         }
         if (requests.ai()) {
-            secrets.get(Secrets.AI_KEY);
+            secrets.get(Secrets.AI_KEY, workspace);
         }
     }
 
@@ -170,8 +170,17 @@ class Gateway {
                 .params(grant.runId(), host)
                 .query((row, n) -> Map.entry(row.getString("placeholder"), row.getString("name")))
                 .list()
-                .forEach(entry -> secrets.find(entry.getValue()).ifPresent(value -> values.put(entry.getKey(), value)));
+                .forEach(entry -> secrets.find(entry.getValue(), grant.workspaceId())
+                        .ifPresent(value -> values.put(entry.getKey(), value)));
         return new HostDecision(true, null, values);
+    }
+
+    /** What is in the vault for a run, so that the obfuscator can hide it from the AI provider. */
+    List<String> vaultValues(UUID run) {
+        return secrets.vaultValues(db.sql("select workspace_id from runs where id = ?")
+                .param(run)
+                .query((row, n) -> Optional.ofNullable(row.getObject("workspace_id", UUID.class)))
+                .optional().flatMap(found -> found).orElse(null));
     }
 
     record AiAccess(UUID run, String key) {}
@@ -184,16 +193,17 @@ class Gateway {
         }
         boolean allowed = grant.ai() && AI_PATHS.matcher(path).matches();
         audit.record(grant.runId(), Audit.Kind.AI, method + " " + path.split("\\?")[0], allowed);
-        return allowed ? secrets.find(Secrets.AI_KEY).map(key -> new AiAccess(grant.runId(), key)) : Optional.empty();
+        return allowed ? secrets.find(Secrets.AI_KEY, grant.workspaceId()).map(key -> new AiAccess(grant.runId(), key)) : Optional.empty();
     }
 
     private Optional<Grant> find(String token) {
         return db.sql("""
-                select run_id, ai, hosts from run_grants join runs on runs.id = run_id
+                select run_id, workspace_id, ai, hosts from run_grants join runs on runs.id = run_id
                  where token_hash = ? and state in ('PROVISIONING', 'PREPARING', 'RUNNING')
                 """)
                 .param(hash(token))
-                .query((row, n) -> new Grant(row.getObject("run_id", UUID.class), row.getBoolean("ai"),
+                .query((row, n) -> new Grant(row.getObject("run_id", UUID.class), row.getObject("workspace_id", UUID.class),
+                        row.getBoolean("ai"),
                         List.of((String[]) row.getArray("hosts").getArray())))
                 .optional();
     }

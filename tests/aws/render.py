@@ -21,6 +21,7 @@ VALUES = {
     "Database.Endpoint.Address": "database",
     # What the secrets contain
     "DatabasePassword": "database-password", "Token": "e2e" * 20,
+    "VaultKey": "not-a-real-key-only-for-this-test-0123456789",
     "Secrets": "# One NAME=value on each line\nANTHROPIC_API_KEY=real-ai-key\n"
                "SERVICE_TOKEN=real-service-value\nGIT_TOKEN_GIT_TEST=real-git-token\n",
 }

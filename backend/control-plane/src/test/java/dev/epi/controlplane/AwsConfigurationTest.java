@@ -49,8 +49,8 @@ class AwsConfigurationTest {
     @Test
     void readsSecretsWithoutAFile() {
         var secrets = new Secrets(null, "# comment\nNAME = a=${b}\r\nEMPTY=\n");
-        assertThat(secrets.get("NAME")).isEqualTo("a=${b}");
-        assertThatThrownBy(() -> secrets.get("EMPTY")).hasMessageContaining("Secrets Manager");
+        assertThat(secrets.get("NAME", null)).isEqualTo("a=${b}");
+        assertThatThrownBy(() -> secrets.get("EMPTY", null)).hasMessageContaining("Secrets Manager");
     }
 
     @Test

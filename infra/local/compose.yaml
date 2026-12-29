@@ -11,6 +11,7 @@ services:
       EPI_DB_URL: jdbc:postgresql://postgres:5432/epi
       EPI_TOKEN_FILE: /epi-home/token
       EPI_SECRETS_FILE: /epi-home/secrets
+      EPI_VAULT_KEY_FILE: /epi-home/vault-key
       EPI_EXTRA_CERTIFICATES_FILE: /epi-home/extra-ca.pem
       EPI_SAVED_DIRECTORY: /saved
       EPI_KEEP_PAUSED: ${EPI_KEEP_PAUSED:-30m}

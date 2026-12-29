@@ -11,6 +11,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import java.util.zip.GZIPOutputStream;
@@ -91,8 +92,13 @@ class GitServer {
      * @return the newest commit
      */
     String newestCommit(String url, String branch) {
+        return newestCommit(url, branch, null);
+    }
+
+    /** @param workspace whose own token counts first; null for none */
+    String newestCommit(String url, String branch, UUID workspace) {
         try {
-            LsRemoteCommand command = with(Git.lsRemoteRepository().setRemote(url), url);
+            LsRemoteCommand command = with(Git.lsRemoteRepository().setRemote(url), url, workspace);
             var refs = command.callAsMap();
             Ref found = branch.isEmpty() ? refs.get(Constants.HEAD) : null;
             for (String prefix : new String[] {Constants.R_HEADS, Constants.R_TAGS}) {
@@ -110,7 +116,11 @@ class GitServer {
 
     /** Writes the files of a commit to {@code target}, in the form that {@link ProjectArchive} reads. */
     void download(String url, String commit, Path target) {
-        withCommit(url, commit, (git, id) -> {
+        download(url, commit, target, null);
+    }
+
+    void download(String url, String commit, Path target, UUID workspace) {
+        withCommit(url, commit, workspace, (git, id) -> {
             Repository repository = git.getRepository();
             try (OutputStream file = Files.newOutputStream(target);
                     var tar = new TarArchiveOutputStream(new GZIPOutputStream(file), "UTF-8");
@@ -153,11 +163,11 @@ class GitServer {
     }
 
     /** Writes a whole repository, with its history, to {@code target}: what a person works in. */
-    void copy(String url, String branch, Path target) {
+    void copy(String url, String branch, Path target, UUID workspace) {
         Path directory = null;
         try {
             directory = Files.createTempDirectory("epi-git-");
-            var command = with(Git.cloneRepository().setURI(url).setDirectory(directory.toFile()), url);
+            var command = with(Git.cloneRepository().setURI(url).setDirectory(directory.toFile()), url, workspace);
             if (!branch.isEmpty()) {
                 command.setBranch(branch);
             }
@@ -202,12 +212,12 @@ class GitServer {
 
     /** Makes a commit from {@code patch} and pushes it as a new branch. Never changes a branch that exists. */
     void push(String url, String commit, byte[] patch, String branch, String message) {
-        withCommit(url, commit, (git, base) -> {
+        withCommit(url, commit, null, (git, base) -> {
             ObjectId result = commit(git.getRepository(), base, patch, message);
             var update = new RemoteRefUpdate(git.getRepository(), null, result, Constants.R_HEADS + branch, false, null,
                     ObjectId.zeroId());
             try (var transport = Transport.open(git.getRepository(), new URIish(url))) {
-                transport.setCredentialsProvider(new Token(url));
+                transport.setCredentialsProvider(new Token(url, null));
                 transport.setTimeout(TIMEOUT_SECONDS);
                 PushResult answer = transport.push(NullProgressMonitor.INSTANCE, List.of(update));
                 RemoteRefUpdate done = answer.getRemoteUpdate(Constants.R_HEADS + branch);
@@ -252,7 +262,7 @@ class GitServer {
     }
 
     /** Fetches one commit without its history into a repository that is gone afterwards. */
-    private void withCommit(String url, String commit, Work work) {
+    private void withCommit(String url, String commit, UUID workspace, Work work) {
         if (!COMMIT.matcher(commit).matches()) {
             throw new BadRequestException("'" + commit + "' is not a commit");
         }
@@ -260,7 +270,7 @@ class GitServer {
         try {
             directory = Files.createTempDirectory("epi-git-");
             try (Git git = Git.init().setBare(true).setDirectory(directory.toFile()).call()) {
-                with(git.fetch().setRemote(url).setDepth(1).setRefSpecs(new RefSpec(commit + ":refs/epi/base")), url).call();
+                with(git.fetch().setRemote(url).setDepth(1).setRefSpecs(new RefSpec(commit + ":refs/epi/base")), url, workspace).call();
                 work.on(git, ObjectId.fromString(commit));
             }
         } catch (GitAPIException e) {
@@ -274,8 +284,8 @@ class GitServer {
         }
     }
 
-    private <C extends TransportCommand<C, ?>> C with(C command, String url) {
-        return command.setTimeout(TIMEOUT_SECONDS).setCredentialsProvider(new Token(url));
+    private <C extends TransportCommand<C, ?>> C with(C command, String url, UUID workspace) {
+        return command.setTimeout(TIMEOUT_SECONDS).setCredentialsProvider(new Token(url, workspace));
     }
 
     private BadRequestException refused(String url, GitAPIException cause) {
@@ -290,8 +300,10 @@ class GitServer {
     private final class Token extends CredentialsProvider {
 
         private final String host;
+        private final UUID workspace;
 
-        Token(String url) {
+        Token(String url, UUID workspace) {
+            this.workspace = workspace;
             this.host = URI.create(url).getHost();
         }
 
@@ -310,7 +322,7 @@ class GitServer {
             if (host == null || !"https".equals(uri.getScheme()) || !host.equalsIgnoreCase(uri.getHost())) {
                 return false;
             }
-            Optional<String> token = secrets.find(tokenName(host));
+            Optional<String> token = secrets.find(tokenName(host), workspace);
             if (token.isEmpty()) {
                 return false;
             }

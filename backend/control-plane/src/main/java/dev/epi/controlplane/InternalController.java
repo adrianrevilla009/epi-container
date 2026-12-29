@@ -1,6 +1,8 @@
 package dev.epi.controlplane;
 
 import java.util.Map;
+import org.springframework.web.bind.annotation.RequestParam;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.http.HttpHeaders;
@@ -52,6 +54,12 @@ class InternalController {
                         .header("X-Epi-Run", access.get().run().toString())
                         .build()
                 : ResponseEntity.status(HttpStatus.FORBIDDEN).body("Epi: this run may not make this AI request\n");
+    }
+
+    /** Only the obfuscator asks: the internal port is not reachable from a run's container. */
+    @GetMapping("ai/secrets")
+    List<String> vaultValues(@RequestParam UUID run) {
+        return gateway.vaultValues(run);
     }
 
     record HiddenValues(UUID run, Map<String, Integer> hidden) {}

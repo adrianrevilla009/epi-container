@@ -17,6 +17,8 @@ case "${1:-start}" in
     umask 077 # only you can read these files
     mkdir -p "$EPI_HOME"
     [ -s "$EPI_HOME/token" ] || od -An -N32 -tx1 /dev/urandom | tr -d ' \n' >"$EPI_HOME/token"
+    # Encrypts the secrets that you enter in the app. Without it they can't be read again.
+    [ -s "$EPI_HOME/vault-key" ] || od -An -N32 -tx1 /dev/urandom | tr -d ' \n' >"$EPI_HOME/vault-key"
     [ -e "$EPI_HOME/secrets" ] || cat >"$EPI_HOME/secrets" <<'TEXT'
 # Secrets that Epi may use, one NAME=value on each line. Containers never see the values.
 # ANTHROPIC_API_KEY is for projects with "ai: true" in their requests.

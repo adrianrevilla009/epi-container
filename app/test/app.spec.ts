@@ -113,6 +113,13 @@ test("a workspace with a terminal", async ({ page }) => {
   await page.getByLabel("Git address").fill("https://git.test/demo.git");
   await page.getByRole("button", { name: "Save" }).click();
 
+  await page.getByRole("button", { name: "Secrets" }).click();
+  await page.getByLabel("Secret's name").fill("MCP_TOKEN");
+  await page.getByLabel("Value").fill("typed-in-the-browser");
+  await page.getByRole("button", { name: "Save secret" }).click();
+  await expect(page.getByRole("list", { name: "Secrets of in-browser" })).toContainText("MCP_TOKEN");
+  await expect(page.getByLabel("Value")).toHaveValue("");
+
   await page.getByRole("button", { name: "Start" }).click();
   await expect(page.getByRole("listitem").filter({ hasText: "GIT_TOKEN_GIT_TEST" })).toBeVisible();
   await page.getByRole("button", { name: "Approve and start" }).click();

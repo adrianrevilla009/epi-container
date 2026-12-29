@@ -1,5 +1,6 @@
 package dev.epi.controlplane;
 
+import org.springframework.jdbc.core.simple.JdbcClient;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -72,6 +73,7 @@ class ControlPlaneTest {
         registry.add("epi.token-file", () -> home.resolve("token"));
         registry.add("epi.saved-directory", () -> home.resolve("saved"));
         registry.add("epi.secrets-file", () -> home.resolve("secrets"));
+        registry.add("epi.vault-key-file", () -> home.resolve("vault-key").toString());
         registry.add("epi.gateway.certificate-file", () -> home.resolve("ca.pem"));
         registry.add("epi.gateway.proxy-container", proxyContainer::getContainerId);
         registry.add("epi.gateway.ai-container", aiContainer::getContainerId);
@@ -99,6 +101,10 @@ class ControlPlaneTest {
     @Autowired Audit audit;
     @Autowired Gateway gateway;
     @Autowired Cleanup cleanup;
+    @Autowired Vault vault;
+    @Autowired Secrets secrets;
+    @Autowired Workspaces workspaces;
+    @Autowired JdbcClient db;
     @Autowired DockerRunner docker;
     @LocalServerPort int port;
 
@@ -519,5 +525,29 @@ class ControlPlaneTest {
             assertThat(System.nanoTime()).as("timed out").isLessThan(deadline);
             Thread.sleep(50);
         }
+    }
+
+    @Test
+    void theVaultKeepsSecretsEncryptedAndTheWorkspacesOwnComesFirst() {
+        workspaces.create("vaulted", "https://git.test/vaulted.git", "", "local", 60);
+        UUID own = workspaces.id("vaulted");
+        vault.put(null, "TOKEN", "for-all-of-them");
+        vault.put(own, "TOKEN", " only-for-this-one ");
+
+        assertThat(secrets.find("TOKEN", own)).contains("only-for-this-one");
+        assertThat(secrets.find("TOKEN", null)).contains("for-all-of-them");
+        assertThat(secrets.vaultValues(own)).containsExactlyInAnyOrder("for-all-of-them", "only-for-this-one");
+        assertThat(vault.list(own)).extracting(Vault.Entry::name).containsExactly("TOKEN");
+        assertThat(db.sql("select string_agg(encode(sealed, 'escape'), ' ') from vault_secrets").query(String.class).single())
+                .doesNotContain("for-all", "only-for");
+
+        // A value that was moved to another row is refused.
+        db.sql("update vault_secrets set name = 'OTHER' where workspace_id is null").update();
+        assertThatThrownBy(() -> vault.find(null, "OTHER")).hasMessageContaining("can't be read");
+
+        db.sql("delete from vault_secrets where workspace_id is null").update();
+        assertThat(secrets.find("TOKEN", null)).contains("real-token"); // what the file has
+        workspaces.delete("vaulted");
+        assertThat(vault.list(own)).isEmpty();
     }
 }

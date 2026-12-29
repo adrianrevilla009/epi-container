@@ -20,6 +20,8 @@ epi:
   token-file: ${EPI_TOKEN_FILE:${user.home}/.epi/token}
   secrets-file: ${EPI_SECRETS_FILE:${user.home}/.epi/secrets}
   saved-directory: ${EPI_SAVED_DIRECTORY:${user.home}/.epi/saved}
+  # Encrypts the secrets that are entered in Epi. Created if it is missing. On AWS, EPI_VAULT_KEY instead.
+  vault-key-file: ${EPI_VAULT_KEY_FILE:${user.home}/.epi/vault-key}
   cleanup-interval: 15s
   limits:
     max-running: 4

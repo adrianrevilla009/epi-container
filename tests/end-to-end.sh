@@ -202,6 +202,14 @@ epi workspace start dev --approve >"$work/start.log" 2>&1 || { cat "$work/start.
 inside 'git log --oneline | grep -q "A demo project"' # a real clone, with its history
 inside 'echo kept >kept.txt'
 
+step "a secret is entered in Epi, kept encrypted, and only its name comes back"
+printf 'vault-secret-value' | epi secret set MCP_TOKEN --workspace dev >/dev/null
+[ "$(epi secret list --workspace dev)" = MCP_TOKEN ] || fail "the secret is not listed"
+docker compose exec -T database pg_dump -U epi epi >"$work/dump.sql" 2>/dev/null ||
+  docker compose exec -T postgres pg_dump -U epi epi >"$work/dump.sql" || fail "no dump"
+grep -q MCP_TOKEN "$work/dump.sql" || fail "it is not in the database"
+grep -q vault-secret-value "$work/dump.sql" && fail "it is in the database as it is"
+
 step "git works from inside, and the token stays outside"
 token=$(inside 'echo $GIT_TOKEN_GIT_TEST')
 [[ $token == epi-secret-* ]] || fail "expected a placeholder, got $token"
@@ -260,7 +268,7 @@ docker compose run --rm --no-deps backend >"$work/second.log" 2>&1 && fail "it s
 grep -q "Another Epi backend" "$work/second.log" || fail "wrong reason"
 
 step "no secret is in a log"
-if docker compose logs 2>&1 | grep -n "real-ai-key\|real-service-value\|real-git-token\|$(cat "$EPI_TOKEN_FILE")"; then fail "there is one"; fi
+if docker compose logs 2>&1 | grep -n "real-ai-key\|real-service-value\|real-git-token\|vault-secret-value\|$(cat "$EPI_TOKEN_FILE")"; then fail "there is one"; fi
 
 if [ "$where" = aws ]; then
   step "the backend did only what its role allows"

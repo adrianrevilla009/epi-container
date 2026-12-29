@@ -130,10 +130,10 @@ public class RunService {
     }
 
     /** What a workspace needs to start, checked like a workflow. */
-    RunPlan planWorkspace(String source, Path project, java.util.function.UnaryOperator<EpiConfig.Requests> more) {
+    RunPlan planWorkspace(UUID workspace, String source, Path project, java.util.function.UnaryOperator<EpiConfig.Requests> more) {
         costs.checkLimit();
         RunPlan plan = RunPlan.workspace(project, parser, limits);
-        gateway.checkAvailable(plan.requests());
+        gateway.checkAvailable(plan.requests(), workspace);
         RunPlan full = plan.withRequests(more.apply(plan.requests()));
         approvals.check(source, full.requests().describe());
         return full;
@@ -175,7 +175,7 @@ public class RunService {
         costs.checkLimit();
         RunPlan plan = RunPlan.create(archive, workflow, inputs, parser, limits);
         approvals.check(source, plan.requests().describe());
-        gateway.checkAvailable(plan.requests());
+        gateway.checkAvailable(plan.requests(), null);
         return plan;
     }
 
