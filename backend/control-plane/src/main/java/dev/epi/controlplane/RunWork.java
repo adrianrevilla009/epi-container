@@ -342,7 +342,7 @@ final class RunWork {
         var command = new Command(task.command(), Map.of(), timeout);
         ExecResult result;
         if (task.ai()) {
-            var readable = new AiOutput(output::output, dollars -> store.addAiCost(id, dollars));
+            var readable = new AiOutput(output::output);
             result = runner.exec(container, command, readable);
             readable.finish();
         } else {

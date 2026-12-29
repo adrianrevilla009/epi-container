@@ -143,7 +143,7 @@ class ObfuscatorTest {
             append(stream, 1, "input_json_delta", "partial_json", json, size);
             var out = new ByteArrayOutputStream();
             Obfuscator.restoreStream(new ByteArrayInputStream(stream.toString().getBytes(StandardCharsets.UTF_8)), out,
-                    new Messages(placeholders));
+                    new Messages(placeholders), new Usage("m"));
 
             assertThat(collect(out, 0, "text")).isEqualTo("To " + EMAIL + ", END EPI_");
             assertThat(Messages.JSON.readTree(collect(out, 1, "partial_json")).path("command").asString())

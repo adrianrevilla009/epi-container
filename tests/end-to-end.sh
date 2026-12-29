@@ -167,6 +167,12 @@ branch=$(git -C ai branch --list 'epi/*' --format '%(refname:short)')
 epi run ai feature 2>&1 | grep -q "RUN npm" && fail "the image was built again"
 
 step "the AI provider never saw a planted value"
+for _ in $(seq 20); do # the count arrives a moment after the answer
+  curl -sf -H "Authorization: Bearer $(cat "$EPI_TOKEN_FILE")" "$EPI_URL/v1/metrics" >"$work/metrics"
+  grep -q '^epi_ai_tokens_total{.*kind="output"}' "$work/metrics" && break
+  sleep 1
+done
+grep -q '^epi_ai_tokens_total{.*kind="output"}' "$work/metrics" || fail "the gateway counted no tokens"
 docker compose exec -T service cat /tmp/ai-requests >"$work/ai-requests"
 for kind in EMAIL SECRET PHONE; do
   grep -q "EPI_${kind}_" "$work/ai-requests" || fail "no $kind was hidden, so this proves nothing"

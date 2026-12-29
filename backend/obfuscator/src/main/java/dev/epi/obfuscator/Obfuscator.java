@@ -101,9 +101,15 @@ public final class Obfuscator {
         }
         var placeholders = new Placeholders(new Detector(knownSecrets(run)), key, run);
         var messages = new Messages(placeholders);
+        String model = "unknown";
         if (body.length > 0) {
             try {
                 ObjectNode request = (ObjectNode) Messages.JSON.readTree(body);
+                model = request.path("model").asString(model);
+                Map<String, Integer> signs = Guard.signs(request);
+                if (!signs.isEmpty()) {
+                    tell("warnings", Map.of("run", run, "signs", signs));
+                }
                 messages.hide(request);
                 body = Messages.JSON.writeValueAsBytes(request);
             } catch (JacksonException | ClassCastException e) {
@@ -118,14 +124,21 @@ public final class Obfuscator {
                 exchange.getResponseHeaders().put(name, values);
             }
         });
+        var usage = new Usage(model);
         try (InputStream from = answer.body()) {
             if (answer.headers().firstValue("Content-Type").orElse("").startsWith("text/event-stream")) {
                 exchange.sendResponseHeaders(answer.statusCode(), 0);
-                restoreStream(from, exchange.getResponseBody(), messages);
+                restoreStream(from, exchange.getResponseBody(), messages, usage);
             } else {
-                byte[] restored = restore(from.readAllBytes(), messages);
+                byte[] restored = restore(from.readAllBytes(), messages, usage);
                 exchange.sendResponseHeaders(answer.statusCode(), restored.length == 0 ? -1 : restored.length);
                 exchange.getResponseBody().write(restored);
+            }
+        } finally {
+            // Also when the caller went away: the provider counts what it sent.
+            Map<String, Object> used = usage.report(run);
+            if (!used.isEmpty()) {
+                tell("usage", used);
             }
         }
     }
@@ -142,17 +155,21 @@ public final class Obfuscator {
         return request.build();
     }
 
-    private static byte[] restore(byte[] answer, Messages messages) {
+    private static byte[] restore(byte[] answer, Messages messages, Usage usage) {
         try {
             JsonNode json = Messages.JSON.readTree(answer);
-            return json == null || json.isMissingNode() ? answer : Messages.JSON.writeValueAsBytes(messages.restore(json));
+            if (json == null || json.isMissingNode()) {
+                return answer;
+            }
+            usage.read(json);
+            return Messages.JSON.writeValueAsBytes(messages.restore(json));
         } catch (JacksonException notJson) {
             return answer; // it can only contain placeholders
         }
     }
 
     /** Server-sent events. The API puts the data of each event on one line. */
-    static void restoreStream(InputStream from, OutputStream to, Messages messages) throws IOException {
+    static void restoreStream(InputStream from, OutputStream to, Messages messages, Usage usage) throws IOException {
         var lines = new BufferedReader(new InputStreamReader(from, StandardCharsets.UTF_8));
         for (String line = lines.readLine(); line != null; line = lines.readLine()) {
             if (line.startsWith("event:")) {
@@ -165,6 +182,7 @@ public final class Obfuscator {
                 continue;
             }
             JsonNode event = Messages.JSON.readTree(line.substring("data:".length()));
+            usage.read(event);
             for (JsonNode restored : messages.restoreEvent(event)) {
                 String text = "event: " + restored.path("type").asString("message") + "\ndata: "
                         + Messages.JSON.writeValueAsString(restored) + "\n\n";
@@ -202,12 +220,18 @@ public final class Obfuscator {
 
     /** Tells the backend's audit log how many values were hidden, but not which. */
     private void report(String run, Placeholders placeholders) {
-        if (report == null || placeholders.counts().isEmpty()) {
+        if (!placeholders.counts().isEmpty()) {
+            tell("hidden", Map.of("run", run, "hidden", placeholders.counts()));
+        }
+    }
+
+    /** @param what the last part of the backend's address for it */
+    private void tell(String what, Map<String, ?> message) {
+        if (report == null) {
             return;
         }
-        String body = Messages.JSON.writeValueAsString(Map.of("run", run, "hidden", placeholders.counts()));
-        var request = HttpRequest.newBuilder(report).header("Content-Type", "application/json")
-                .POST(BodyPublishers.ofString(body)).build();
+        var request = HttpRequest.newBuilder(report.resolve(what)).header("Content-Type", "application/json")
+                .POST(BodyPublishers.ofString(Messages.JSON.writeValueAsString(message))).build();
         http.sendAsync(request, BodyHandlers.discarding());
     }
 

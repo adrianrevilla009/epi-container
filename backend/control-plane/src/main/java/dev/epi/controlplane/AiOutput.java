@@ -2,10 +2,8 @@ package dev.epi.controlplane;
 
 import dev.epi.runner.OutputListener;
 import java.io.ByteArrayOutputStream;
-import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
-import java.util.function.Consumer;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -15,19 +13,15 @@ final class AiOutput implements OutputListener {
 
     private static final JsonMapper JSON = new JsonMapper();
     private static final int MAX_LINE = 4 << 20;
-    private static final double MAX_COST = 10_000;
     private static final int MAX_DETAIL = 200;
     /** What says most about a tool call, in the order to look for it. */
     private static final List<String> DETAILS = List.of("command", "file_path", "path", "pattern", "url", "description");
 
     private final OutputListener log;
-    private final Consumer<BigDecimal> cost;
     private final ByteArrayOutputStream line = new ByteArrayOutputStream();
 
-    /** @param cost gets what each session says it cost, in US dollars */
-    AiOutput(OutputListener log, Consumer<BigDecimal> cost) {
+    AiOutput(OutputListener log) {
         this.log = log;
-        this.cost = cost;
     }
 
     @Override
@@ -53,20 +47,11 @@ final class AiOutput implements OutputListener {
         try {
             JsonNode event = JSON.readTree(text);
             readable = describe(event);
-            reportCost(event);
         } catch (JacksonException notAnEvent) {
             readable = text;
         }
         if (!readable.isBlank()) {
             log.onOutput(Stream.STDOUT, (readable.strip() + "\n").getBytes(StandardCharsets.UTF_8));
-        }
-    }
-
-    /** Claude Code calculates this itself. It runs in the container, so the number is only as honest as the project. */
-    private void reportCost(JsonNode event) {
-        double dollars = event.path("total_cost_usd").asDouble(0);
-        if (event.path("type").asString("").equals("result") && dollars > 0 && dollars < MAX_COST) {
-            cost.accept(BigDecimal.valueOf(dollars));
         }
     }
 

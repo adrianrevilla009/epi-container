@@ -207,7 +207,7 @@ function useLog(id: string, over: boolean) {
 }
 
 const KINDS: Record<string, string> = {
-  GRANT: "Approved", HOST: "Connection", AI: "AI request", HIDDEN: "Hidden from the AI",
+  GRANT: "Approved", HOST: "Connection", AI: "AI request", HIDDEN: "Hidden from the AI", WARNING: "Warning",
 };
 
 function Audit({ id, over }: { id: string; over: boolean }) {

@@ -26,10 +26,12 @@ class InternalController {
 
     private final Gateway gateway;
     private final Audit audit;
+    private final Telemetry telemetry;
 
-    InternalController(Gateway gateway, Audit audit) {
+    InternalController(Gateway gateway, Audit audit, Telemetry telemetry) {
         this.gateway = gateway;
         this.audit = audit;
+        this.telemetry = telemetry;
     }
 
     record HostRequest(String token, String host, int port) {}
@@ -60,6 +62,26 @@ class InternalController {
     @GetMapping("ai/secrets")
     List<String> vaultValues(@RequestParam UUID run) {
         return gateway.vaultValues(run);
+    }
+
+    record Used(UUID run, String model, long input, long output, long cacheWrite, long cacheWriteHour, long cacheRead) {}
+
+    /** The obfuscation service says what an answer of the AI provider counted. */
+    @PostMapping("ai/usage")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void recordUsage(@RequestBody Used used) {
+        telemetry.record(used.run(), used.model(), new AiPrices.Tokens(
+                used.input(), used.output(), used.cacheWrite(), used.cacheWriteHour(), used.cacheRead()));
+    }
+
+    record Warnings(UUID run, Map<String, Integer> signs) {}
+
+    /** It also says if a request shows signs of a prompt injection. */
+    @PostMapping("ai/warnings")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void recordWarnings(@RequestBody Warnings warnings) {
+        warnings.signs().keySet().forEach(sign ->
+                audit.record(warnings.run(), Audit.Kind.WARNING, "Possible prompt injection: " + sign, true));
     }
 
     record HiddenValues(UUID run, Map<String, Integer> hidden) {}
