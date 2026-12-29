@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { api, ApprovalNeeded, type Workspace } from "./api";
+import { Secrets } from "./Secrets";
 import { duration, ErrorNote, useAction, usePolling } from "./shared";
 
 export function Workspaces() {
@@ -78,6 +79,7 @@ function New({ onDone }: { onDone: () => void }) {
 function Card({ workspace, onChange }: { workspace: Workspace; onChange: () => void }) {
   const [approval, setApproval] = useState<ApprovalNeeded | null>(null);
   const [removing, setRemoving] = useState(false);
+  const [secrets, setSecrets] = useState(false);
   const { busy, error, act } = useAction();
   const { name, state } = workspace;
 
@@ -116,6 +118,7 @@ function Card({ workspace, onChange }: { workspace: Workspace; onChange: () => v
         </>
       )}
       <ErrorNote text={error} />
+      {secrets && <Secrets workspace={name} />}
       <div className="actions">
         {approval ? (
           <>
@@ -131,6 +134,7 @@ function Card({ workspace, onChange }: { workspace: Workspace; onChange: () => v
                 onClick={() => void act(() => api.stopWorkspace(name).then(onChange))}>Stop</button>
             )}
             {workspace.run && <a href={`#/runs/${workspace.run}`}>Log</a>}
+            <button type="button" className="plain" aria-expanded={secrets} onClick={() => setSecrets(!secrets)}>Secrets</button>
             {state === "STOPPED" && (removing
               ? <button className="danger" disabled={busy} onClick={() => void act(() => api.deleteWorkspace(name).then(onChange))}>
                   Delete it and its files

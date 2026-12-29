@@ -4,8 +4,10 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -25,27 +27,45 @@ class Secrets {
 
     private final Path file;
     private final String variable;
+    private final Vault vault;
 
     @Autowired
-    Secrets(EpiProperties properties) {
+    Secrets(EpiProperties properties, Vault vault) {
         // Not one of the properties, because Spring would replace a "${" in a value.
-        this(properties.secretsFile(), System.getenv("EPI_SECRETS"));
+        this(properties.secretsFile(), System.getenv("EPI_SECRETS"), vault);
     }
 
     /** @param variable null to read the file */
     Secrets(Path file, String variable) {
-        this.file = file;
-        this.variable = variable;
+        this(file, variable, null);
     }
 
-    Optional<String> find(String name) {
-        return Optional.ofNullable(read().get(name));
+    private Secrets(Path file, String variable, Vault vault) {
+        this.file = file;
+        this.variable = variable;
+        this.vault = vault;
+    }
+
+    /**
+     * The workspace's own secret comes first, then one from the vault that is for all, then the file.
+     *
+     * @param workspace null for a run that belongs to none
+     */
+    Optional<String> find(String name, UUID workspace) {
+        Optional<String> entered = vault == null ? Optional.empty() : vault.find(workspace, name);
+        return entered.or(() -> Optional.ofNullable(read().get(name)));
     }
 
     /** @throws BadRequestException if there is no such secret */
-    String get(String name) {
-        return find(name).orElseThrow(() -> new BadRequestException(
-                "The secret " + name + " is missing. Add a line " + name + "=... to "
+    List<String> vaultValues(UUID workspace) {
+        return vault == null ? List.of() : vault.values(workspace);
+    }
+
+    String get(String name, UUID workspace) {
+        return find(name, workspace).orElseThrow(() -> new BadRequestException(
+                "The secret " + name + " is missing. Add it "
+                        + (workspace == null ? "" : "under the workspace's secrets in the app, or ")
+                        + "as a line " + name + "=... to "
                         + (variable == null ? "~/.epi/secrets" : "Epi's secret in AWS Secrets Manager, and restart Epi")));
     }
 

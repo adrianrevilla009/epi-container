@@ -20,7 +20,7 @@ class GitServerTest {
     @TempDir Path temp;
     private Path work;
     private String url;
-    private final GitServer git = new GitServer(new Secrets(new EpiProperties(null, Path.of("/none"), null, null, null, null, null, null)));
+    private final GitServer git = new GitServer(new Secrets(new EpiProperties(null, Path.of("/none"), null, null, null, null, null, null), null));
 
     @BeforeEach
     void createRepository() throws Exception {

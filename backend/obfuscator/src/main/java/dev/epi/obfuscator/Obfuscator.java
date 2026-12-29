@@ -9,6 +9,7 @@ import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpRequest.BodyPublishers;
@@ -19,6 +20,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.SecureRandom;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -97,7 +99,7 @@ public final class Obfuscator {
             refuse(exchange, 413, "the AI request is too large");
             return;
         }
-        var placeholders = new Placeholders(new Detector(knownSecrets()), key, run);
+        var placeholders = new Placeholders(new Detector(knownSecrets(run)), key, run);
         var messages = new Messages(placeholders);
         if (body.length > 0) {
             try {
@@ -173,13 +175,29 @@ public final class Obfuscator {
     }
 
     /** Read for each request, so that a changed file counts at once. */
-    private List<String> knownSecrets() throws IOException {
+    private List<String> knownSecrets(String run) throws IOException, InterruptedException {
         List<String> lines = secretsVariable != null ? secretsVariable.lines().toList()
                 : Files.exists(secretsFile) ? Files.readAllLines(secretsFile) : List.of();
-        return lines.stream()
+        var values = new ArrayList<>(lines.stream()
                 .filter(line -> !line.startsWith("#") && line.contains("="))
                 .map(line -> line.substring(line.indexOf('=') + 1).strip())
-                .toList();
+                .toList());
+        values.addAll(vaultValues(run));
+        return values;
+    }
+
+    /** Those in the backend's vault. Without them nothing is sent, because they could then slip through. */
+    private List<String> vaultValues(String run) throws IOException, InterruptedException {
+        if (report == null) {
+            return List.of();
+        }
+        var request = HttpRequest.newBuilder(report.resolve("secrets?run=" + URLEncoder.encode(run, StandardCharsets.UTF_8)))
+                .timeout(Duration.ofSeconds(10)).build();
+        var answer = http.send(request, BodyHandlers.ofString());
+        if (answer.statusCode() != 200) {
+            throw new IOException("The backend did not say which values are secret");
+        }
+        return Messages.JSON.readTree(answer.body()).valueStream().map(JsonNode::asString).toList();
     }
 
     /** Tells the backend's audit log how many values were hidden, but not which. */

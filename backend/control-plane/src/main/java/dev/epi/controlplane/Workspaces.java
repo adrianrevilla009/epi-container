@@ -119,16 +119,16 @@ class Workspaces {
 
     private void launch(Workspace workspace) throws IOException {
         String url = workspace.url();
-        String commit = git.newestCommit(url, workspace.branch());
+        String commit = git.newestCommit(url, workspace.branch(), workspace.id());
         String source = url.replaceFirst("\\.git$", "");
         Path project = Files.createTempFile("epi-project-", ".tar.gz");
         try {
-            git.download(url, commit, project);
+            git.download(url, commit, project, workspace.id());
             String host = URI.create(url).getHost();
             String token = GitServer.tokenName(host);
             // With a token for its server, the machine can fetch and push, through the proxy.
-            boolean withToken = gateway.enabled() && secrets.find(token).isPresent();
-            RunPlan plan = runs.planWorkspace(source, project, requests -> withToken ? allow(requests, token, host) : requests);
+            boolean withToken = gateway.enabled() && secrets.find(token, workspace.id()).isPresent();
+            RunPlan plan = runs.planWorkspace(workspace.id(), source, project, requests -> withToken ? allow(requests, token, host) : requests);
             if (withToken) {
                 plan = plan.withEnvironment(Map.of(
                         "GIT_CONFIG_COUNT", "1",
@@ -140,7 +140,7 @@ class Workspaces {
             if (content == null) {
                 content = Files.createTempFile("epi-workspace-", ".tar.gz");
                 try {
-                    git.copy(url, workspace.branch(), content);
+                    git.copy(url, workspace.branch(), content, workspace.id());
                 } catch (RuntimeException e) {
                     RunService.delete(content);
                     throw e;
@@ -180,6 +180,10 @@ class Workspaces {
         } finally {
             busy.remove(name);
         }
+    }
+
+    UUID id(String name) {
+        return required(name).id();
     }
 
     /** @return the machine of a running workspace */
