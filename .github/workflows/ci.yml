@@ -19,6 +19,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: docker run --rm -v "$PWD/gateway/proxy:/addon:ro" -w /addon mitmproxy/mitmproxy:12.3.2 python -B -m unittest
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 tests/check-docs.py
   aws:
     runs-on: ubuntu-latest
     steps:
