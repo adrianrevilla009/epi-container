@@ -108,7 +108,8 @@ public final class EpiConfigParser {
                         resources.path("cpu").asDouble(DEFAULT_CPU),
                         resources.has("memory") ? bytes(text(resources, "memory")) : DEFAULT_MEMORY,
                         resources.has("max_duration") ? duration(resources, "max_duration") : DEFAULT_MAX_DURATION),
-                new EpiConfig.Hooks(text(hooks, "after_start"), text(hooks, "before_collect")),
+                new EpiConfig.Hooks(text(hooks, "pre_init"), text(hooks, "pre_configure"), text(hooks, "after_start"),
+                        text(hooks, "before_collect"), text(hooks, "pre_destroy")),
                 Map.copyOf(workflows),
                 new EpiConfig.Requests(
                         root.path("requests").path("ai").asBoolean(false),

@@ -58,7 +58,7 @@ The app has these pages: **Workspaces**, **Runs** (where you also start a new ru
 In the app, under **Workspaces**, save one: a name, a git address, a branch, where it runs, and after how many minutes without use it stops. **Start** reads the repository's newest commit, asks you to approve what it wants to reach, and boots a machine with it. **Open** gives you terminals in the browser. What runs in a terminal, such as an AI agent, goes on when you close the page. The same from a terminal:
 
 ```sh
-bin/epi workspace create demo https://github.com/you/project --idle 30m
+bin/epi workspace create demo https://github.com/you/project --idle 30m   # "--root" adds root and Docker
 bin/epi workspace start demo
 bin/epi shell demo --terminal agent1    # one of the same terminals as in the browser
 bin/epi ssh demo                        # plain SSH; "-L 3000:localhost:3000" reaches a server inside
@@ -74,6 +74,48 @@ bin/epi workspace stop demo
 - A workspace stops by itself, and keeps its project folder, after 7 days at the latest, or after somewhat less than 8 hours on AWS, which ends every MicroVM then. Start it again to go on.
 
 A workspace needs only `.devcontainer/devcontainer.json`. Add `.epi/epi.yaml` for `resources`, `requests` and `hooks`. Claude Code finds its own files (`CLAUDE.md`, `.claude/`, `.mcp.json`) in the project folder.
+
+### A configuration repository
+
+A workspace's repository doesn't have to be a project. It can be one that only describes a machine: which tools it has, and which projects to download into it. [`examples/config-repo`](../examples/config-repo) is ready to copy into a repository of your own:
+
+| File | What it does |
+| --- | --- |
+| `.devcontainer/` | Ubuntu with git, GitHub CLI (`gh`), Node 22 and Claude Code |
+| `projects.txt` | The projects to clone into `projects/` |
+| `.epi/epi.yaml` | Resources, the hosts to approve, and the hooks |
+| `scripts/pre-init.sh` | Clones the projects, on the first start |
+| `scripts/pre-configure.sh` | At every start: clones new ones, fetches the rest. Install their dependencies here |
+| `scripts/pre-destroy.sh` | Before the machine stops: says what was not pushed |
+
+- **Private projects** on the same server as the configuration repository use the same `GIT_TOKEN_…` secret, so it needs access to all of them. Projects on another server can only be cloned if they are public, with their host under `requests.network`.
+- **`gh`** is not signed in. To use it on your account, ask for a secret for `api.github.com` under `requests.secrets`, such as `{ name: GH_TOKEN, host: api.github.com }`, and save its value.
+- The projects are inside `/workspace`, so they are kept between starts, with what you have not committed. They count towards `epi.limits.max-saved-size`.
+
+### Hooks of a machine
+
+| Hook | When |
+| --- | --- |
+| `pre_init` | Once, at the first start of a project folder. It runs again at the next start if it failed |
+| `pre_configure` | At every start, after `pre_init` |
+| devcontainer commands, such as `postCreateCommand` | At every start, after `pre_configure` |
+| `after_start` | At every start, last |
+| `pre_destroy` | Before a workspace's machine stops, and before its folder is saved |
+
+A hook that fails at the start stops the start. A failing `pre_destroy` is written to the log and the machine stops all the same. Each can take up to `epi.limits.max-hook-duration`. They run as the machine's user, with `sudo` in a machine that has root.
+
+### Root and Docker
+
+A machine normally runs without root, and Docker doesn't work in it. Tick **Root and Docker** when you save a workspace (`--root`) for a machine where you can `sudo apt-get install …` and use `docker` and `docker compose`.
+
+> **What you give up.** On your computer such a machine is a privileged container: whatever runs in it, such as a package a project installs or an AI agent, can take control of your computer and read your secrets. Use it only for repositories you trust. The repository can't switch it on. Only the person who saves the workspace can.
+
+- The image needs `apt-get`, so Debian or Ubuntu. Epi adds `sudo` and Docker to it, so the build needs your distribution's package servers under `requests.network`.
+- Docker starts before the hooks. Images you pull are lost when the machine stops.
+- The network limits still apply to what goes through them. To pull images, list the registry's hosts under `requests.network`, such as `registry-1.docker.io`, `auth.docker.io` and `production.cloudflare.docker.com`.
+- To reach the network from a container inside, run it with `--network host` (`network_mode: host` in Compose, `docker build --network host`), and pass it `HTTP_PROXY` and `HTTPS_PROXY`.
+- Runs never have root.
+- On AWS it asks for all operating system capabilities of the MicroVM. This has not been tried on a real AWS account.
 
 ## A project's files
 
@@ -91,7 +133,7 @@ workflows:
     keep:                           # everything else is lost with the container
       branch: "epi/*"               # what changed, as a branch in your repository
       files: [report/]
-hooks:
+hooks:                              # pre_init, pre_configure and pre_destroy are for workspaces, see above
   after_start: ./scripts/seed-db.sh # before the steps
   before_collect: ./scripts/report.sh   # after the steps, also if one failed
 requests:                           # what the project wants to reach. Leave it out for no network at all
@@ -193,7 +235,7 @@ It misses what is new or worded differently: when it knew the fingerprints of on
 | `epi pause <run>` | Pauses a run after its current step |
 | `epi resume <run>` | Continues a paused run |
 | `epi destroy <run>` | Stops a run and destroys its container |
-| `epi workspace create <name> <git address>` | Saves a workspace. `--branch`, `--on`, `--idle 30m` |
+| `epi workspace create <name> <git address>` | Saves a workspace. `--branch`, `--on`, `--idle 30m`, `--root` |
 | `epi workspace list` | Shows your workspaces |
 | `epi workspace start <name>` | Starts its machine. `--approve` approves without asking |
 | `epi workspace stop <name>` | Saves the project folder and removes the machine |
@@ -217,8 +259,11 @@ The CLI finds the backend through `EPI_URL` and the login token through `EPI_TOK
 | `resources.cpu` | Processors, at least 0.25 | 1 |
 | `resources.memory` | Such as `512mb` or `4gb` | 2gb |
 | `resources.max_duration` | Such as `30s`, `20m`, `2h`. The run ends then | 1h |
+| `hooks.pre_init` | Command at the first start of a project folder | none |
+| `hooks.pre_configure` | Command at every start, before the container's setup | none |
 | `hooks.after_start` | Command after the container's setup, before the steps | none |
 | `hooks.before_collect` | Command after the steps, also if one failed | none |
+| `hooks.pre_destroy` | Command before a workspace's machine stops | none |
 | `workflows.<name>.inputs` | Names that `--input` must give. Read as `$EPI_INPUT_<NAME>` | none |
 | `workflows.<name>.steps` | Each has one of `run`, `agent: { spec }` or `wait`, and may have `timeout` | required |
 | `workflows.<name>.keep.branch` | Branch name for the changes, `*` stands for the run | none |
@@ -317,7 +362,7 @@ Runs then go on while your computer is off. `connect` needs [AWS's plugin for tu
 
 ## What to expect
 
-- A container has no access to your files and no root user. Files that git ignores are not copied into it.
+- A container has no access to your files and no root user, unless you gave a workspace [root and Docker](#root-and-docker). Files that git ignores are not copied into it.
 - Stopping the CLI with Ctrl-C stops the run. If the CLI is killed, the run finishes by itself.
 - If the backend is killed, it destroys what was left behind as soon as it is running again. The container also stops by itself at its maximum duration.
 - Docker containers share your computer's kernel, so don't use the local way for code that you believe is hostile.

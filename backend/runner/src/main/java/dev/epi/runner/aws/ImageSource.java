@@ -38,9 +38,9 @@ final class ImageSource {
             ENV HOME=/home/epi
             WORKDIR /workspace
             HEALTHCHECK NONE
-            ENTRYPOINT ["/epi/agent", "serve", "-listen", "0.0.0.0:%3$d", "-user", "%2$d", "-late-setup"]
+            ENTRYPOINT ["/epi/agent", "serve", "-listen", "0.0.0.0:%3$d", "-user", "%2$d", "-late-setup"%4$s]
             CMD []
-            """.formatted(AGENT, USER, PORT);
+            """;
     private static final Pattern FROM = Pattern.compile("(?im)^[ \\t]*FROM[ \\t].*$");
 
     private ImageSource() {}
@@ -48,7 +48,7 @@ final class ImageSource {
     /** For a project that uses an image as it is. */
     static void write(String image, byte[] agent, Path target) throws IOException {
         try (var zip = new ZipArchiveOutputStream(target)) {
-            add(zip, "Dockerfile", 0644, dockerfile("FROM " + image + "\n", null, null));
+            add(zip, "Dockerfile", 0644, dockerfile("FROM " + image + "\n", null, null, false));
             add(zip, AGENT, 0755, agent);
         }
     }
@@ -86,7 +86,7 @@ final class ImageSource {
             for (var argument : build.arguments().entrySet()) {
                 text = withArgument(text, argument.getKey(), argument.getValue());
             }
-            add(zip, "Dockerfile", 0644, dockerfile(text, build.target(), build.proxy()));
+            add(zip, "Dockerfile", 0644, dockerfile(text, build.target(), build.proxy(), build.root()));
             var ignored = new ByteArrayOutputStream();
             ignored.writeBytes(ignore);
             ignored.writeBytes(("\n!" + AGENT + "\n").getBytes(StandardCharsets.UTF_8));
@@ -95,7 +95,7 @@ final class ImageSource {
         }
     }
 
-    private static byte[] dockerfile(String text, String target, String proxy) {
+    private static byte[] dockerfile(String text, String target, String proxy, boolean root) {
         if (proxy != null) {
             // AWS has no build arguments. The run's token stays in the image, but stops working when the run ends.
             String lines = String.join("", List.of("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy").stream()
@@ -103,7 +103,8 @@ final class ImageSource {
             text = FROM.matcher(text).replaceAll(match -> Matcher.quoteReplacement(match.group() + lines));
         }
         String stage = target == null ? "" : "\nFROM " + target + "\n";
-        return (text + "\n" + stage + ADD_AGENT).getBytes(StandardCharsets.UTF_8);
+        String agent = ADD_AGENT.formatted(AGENT, USER, PORT, root ? ", \"-keep-privileges\"" : "");
+        return (text + "\n" + stage + agent).getBytes(StandardCharsets.UTF_8);
     }
 
     /** Gives an ARG another default value, because AWS has no build arguments. */

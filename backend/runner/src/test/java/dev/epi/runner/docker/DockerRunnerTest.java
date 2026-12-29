@@ -64,6 +64,22 @@ class DockerRunnerTest extends RunnerContract {
     }
 
     @Test
+    void givesRootOnlyToAMachineThatWasAskedForWithIt() {
+        String script = "grep -E '^(CapBnd|NoNewPrivs)' /proc/self/status; grep -c ' /var/lib/docker ' /proc/mounts";
+        assertThat(sh(create(LIFETIME), script).stdout()).contains("CapBnd:\t0000000000000000", "NoNewPrivs:\t1");
+
+        UUID run = UUID.randomUUID();
+        String container = runner().create(
+                new ContainerSpec(run, image(), 1, 256L << 20, LIFETIME, false, Map.of(), Map.of(), true));
+        try {
+            assertThat(sh(container, script).stdout())
+                    .contains("NoNewPrivs:\t0", "\n1\n").doesNotContain("CapBnd:\t0000000000000000");
+        } finally {
+            runner().destroy(run);
+        }
+    }
+
+    @Test
     void connectsAPersonToTerminalsAndSsh() throws Exception {
         String container = create(LIFETIME);
         var shown = new StringBuffer();

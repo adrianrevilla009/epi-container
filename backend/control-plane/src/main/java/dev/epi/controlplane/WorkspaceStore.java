@@ -24,9 +24,9 @@ class WorkspaceStore {
     }
 
     void create(Workspace workspace) {
-        db.sql("insert into workspaces (id, name, url, branch, runner, idle_seconds) values (?, ?, ?, ?, ?, ?)")
+        db.sql("insert into workspaces (id, name, url, branch, runner, idle_seconds, root) values (?, ?, ?, ?, ?, ?, ?)")
                 .params(workspace.id(), workspace.name(), workspace.url(), workspace.branch(), workspace.runner(),
-                        workspace.idleSeconds())
+                        workspace.idleSeconds(), workspace.root())
                 .update();
     }
 

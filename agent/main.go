@@ -66,10 +66,11 @@ func serve(args []string) {
 	maxLife := flags.Duration("max-lifetime", 0, "exit after this long, which stops the container")
 	user := flags.Int("user", 0, "when started as root, become this user first")
 	late := flags.Bool("late-setup", false, "do nothing before PUT /v1/setup")
+	keep := flags.Bool("keep-privileges", false, "let -user get root again with sudo")
 	_ = flags.Parse(args)
 
 	if *user != 0 && os.Getuid() == 0 {
-		log.Fatal(dropPrivileges(*user, args)) // only returns if it fails
+		log.Fatal(dropPrivileges(*user, *keep, args)) // only returns if it fails
 	}
 	handler := newHandler(*workspace)
 	if *late {
