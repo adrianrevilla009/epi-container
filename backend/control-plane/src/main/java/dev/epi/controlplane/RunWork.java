@@ -41,6 +41,7 @@ final class RunWork {
     private final Gateway gateway;
     private final SavedRuns savedRuns;
     private final EpiProperties.Limits limits;
+    private final Features features;
     private final RunLog output;
 
     private String container;
@@ -54,7 +55,8 @@ final class RunWork {
 
     /** @param saved where to continue, or null for a new run */
     RunWork(UUID id, ActiveRun run, RunPlan plan, Map<String, String> inputs, Runner runner, Path project, SavedRun saved,
-            RunStore store, Gateway gateway, SavedRuns savedRuns, EpiProperties.Limits limits) {
+            RunStore store, Gateway gateway, SavedRuns savedRuns, EpiProperties.Limits limits,
+            Features features) {
         this.id = id;
         this.run = run;
         this.plan = plan;
@@ -66,6 +68,7 @@ final class RunWork {
         this.gateway = gateway;
         this.savedRuns = savedRuns;
         this.limits = limits;
+        this.features = features;
         this.output = new RunLog(store, id, limits.maxLogSize().toBytes());
     }
 
@@ -233,7 +236,7 @@ final class RunWork {
     private void createContainer(Duration time) {
         Gateway.Access access = gateway.open(id, plan.requests());
         String image = plan.container().image();
-        if (image == null) {
+        if (image == null || !plan.container().features().isEmpty()) {
             image = buildImage(access);
         }
         output.note("Creating a container from " + image);
@@ -318,13 +321,26 @@ final class RunWork {
         Path context = null;
         try {
             context = Files.createTempFile("epi-image-", ".tar");
-            String files = ProjectArchive.copyFolder(project, build.context(), context);
+            // With an image and features, the build gets nothing of the project but the features.
+            String files = build == null ? "" : ProjectArchive.copyFolder(project, build.context(), context);
+            String dockerfile = build == null ? null : build.dockerfile();
+            String target = build == null ? null : build.target();
+            String added = "";
+            if (!plan.container().features().isEmpty()) {
+                output.note("Fetching the features");
+                Features.Added features = this.features.add(plan.container().features(), context, project,
+                        plan.container().image(), dockerfile, target);
+                dockerfile = features.dockerfile();
+                target = null;
+                added = features.hash();
+            }
             // The same settings and files always give the same image, so it needs to be built only once.
-            byte[] everything = (build + files).getBytes(StandardCharsets.UTF_8);
+            byte[] everything = (plan.container().image() + " " + build + files + added).getBytes(StandardCharsets.UTF_8);
             String key = HexFormat.of().formatHex(ProjectArchive.sha256().digest(everything));
-            output.note("Preparing the image from " + build.dockerfile());
-            return runner.build(new ImageBuild(id, key, context, build.dockerfile(), build.target(), build.arguments(),
-                    access.proxy(), plan.resources().cpu(), plan.resources().memoryBytes(), run.remaining()), output::output);
+            output.note("Preparing the image from " + (build == null ? plan.container().image() : build.dockerfile()));
+            return runner.build(new ImageBuild(id, key, context, dockerfile, target,
+                    build == null ? Map.of() : build.arguments(), access.proxy(), plan.resources().cpu(),
+                    plan.resources().memoryBytes(), run.remaining()), output::output);
         } catch (IOException e) {
             throw new RunnerException("Could not prepare the image", e);
         } finally {
