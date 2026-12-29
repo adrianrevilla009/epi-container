@@ -173,6 +173,32 @@ class ControlPlaneTest {
         assertThat(logOf(run)).endsWith("made-with-" + unique + "\n");
     }
 
+    @Test
+    void installsTheProjectsFeaturesOnAnImageAndOnADockerfile() throws Exception {
+        String unique = UUID.randomUUID().toString();
+        var files = Map.of(
+                ".devcontainer/tool/devcontainer-feature.json", """
+                        {"id": "tool", "version": "1.0.0", "options": {"greeting": {"type": "string", "default": "hi"},
+                          "unique": {"type": "string"}}, "dependsOn": {"./base": {}},
+                         "containerEnv": {"TOOL_HOME": "/opt/tool", "PATH": "/opt/tool:${PATH}"}}""",
+                ".devcontainer/tool/install.sh", """
+                        #!/bin/sh
+                        set -e
+                        printf '#!/bin/sh\necho "%s %s"\n' "$(cat /opt/base)" "$GREETING $UNIQUE" > /opt/tool/tool
+                        chmod 755 /opt/tool/tool
+                        """,
+                ".devcontainer/base/devcontainer-feature.json", "{\"id\": \"base\", \"version\": \"1.0.0\"}",
+                ".devcontainer/base/install.sh", "#!/bin/sh\nmkdir -p /opt/tool && echo base > /opt/base\n",
+                ".devcontainer/Dockerfile", "FROM " + IMAGE + "\nUSER nobody\nRUN true\n");
+        for (String start : List.of("\"image\": \"" + IMAGE + "\"", "\"build\": {}")) {
+            Run run = waitUntilOver(startProject("p", "s", "test", "local", Map.of(), archive(
+                    workflow("tool && echo $TOOL_HOME"),
+                    "{" + start + ", \"features\": {\"./tool\": {\"unique\": \"" + unique + "\"}}}", files)));
+            assertThat(run.outcome()).as(logOf(run)).isEqualTo(Outcome.SUCCEEDED);
+            assertThat(logOf(run)).contains("base hi " + unique + "\n/opt/tool\n");
+        }
+    }
+
     /** A script plays Claude Code. The real one is tested in tests/end-to-end.sh. */
     @Test
     void keepsWhatTheAiChangedAsAPatch() throws Exception {

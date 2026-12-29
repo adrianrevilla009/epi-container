@@ -136,7 +136,9 @@ class ConfigTest {
     @CsvSource(delimiter = '|', textBlock = """
             {}                                                             | exactly one of
             {"image": "a", "build": {}}                                    | exactly one of
-            {"image": "a", "features": {}}                                 | not supported
+            {"image": "a", "overrideFeatureInstallOrder": []}              | not supported
+            {"image": "a", "features": []}                                 | must be an object
+            {"image": "a b"}                                               | not an image's name
             {"build": {"context": "../.."}}                                | inside the project
             {"build": {"dockerfile": "../Dockerfile"}}                     | inside 'build.context'
             {"build": {"options": ["--network=host"]}}                     | not allowed

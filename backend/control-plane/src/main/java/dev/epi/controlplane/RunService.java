@@ -33,6 +33,7 @@ public class RunService {
     private final Gateway gateway;
     private final SavedRuns savedRuns;
     private final Costs costs;
+    private final Features features;
     private final EpiProperties.Limits limits;
     private final Semaphore slots;
     /** The machines that people work in, by their run. */
@@ -46,7 +47,7 @@ public class RunService {
     record Origin(String url, String commit) {}
 
     RunService(RunStore store, List<Runner> runners, EpiConfigParser parser, Approvals approvals, Gateway gateway,
-            SavedRuns savedRuns, Costs costs, EpiProperties properties, WorkspaceStore workspaces) {
+            SavedRuns savedRuns, Costs costs, EpiProperties properties, WorkspaceStore workspaces, Features features) {
         this.store = store;
         this.workspaces = workspaces;
         // In this order, because the app offers the first one, and only the local one is free.
@@ -56,6 +57,7 @@ public class RunService {
         this.gateway = gateway;
         this.savedRuns = savedRuns;
         this.costs = costs;
+        this.features = features;
         this.limits = properties.limits();
         this.slots = new Semaphore(limits.maxRunning(), true);
     }
@@ -86,7 +88,7 @@ public class RunService {
                 throw e;
             }
             launch(id, activeRun, runner, archive, new RunWork(id, activeRun, plan, inputs, runner, archive, null,
-                    store, gateway, savedRuns, limits));
+                    store, gateway, savedRuns, limits, features));
             started = true;
             return run;
         } finally {
@@ -112,7 +114,8 @@ public class RunService {
             Run run = store.create(id, workspace.name(), source, "workspace", workspace.runner(), null,
                     plan.resources(), origin);
             store.setWorkspace(id, workspace.id());
-            var work = new RunWork(id, activeRun, plan, Map.of(), runner, content, null, store, gateway, savedRuns, limits);
+            var work = new RunWork(id, activeRun, plan, Map.of(), runner, content, null, store, gateway, savedRuns, limits,
+                    features);
             var session = new WorkspaceSession(workspace.id(), Duration.ofSeconds(workspace.idleSeconds()));
             work.workIn(session, workspaces);
             sessions.put(id, session);
@@ -231,7 +234,7 @@ public class RunService {
             SavedRuns.SavedRun saved = savedRuns.load(id);
             RunPlan plan = plan(run.source(), run.workflow(), saved.inputs(), saved.project());
             launch(id, activeRun, runner, null, new RunWork(id, activeRun, plan, saved.inputs(), runner, saved.project(),
-                    saved, store, gateway, savedRuns, limits));
+                    saved, store, gateway, savedRuns, limits, features));
             started = true;
         } finally {
             if (!started) {

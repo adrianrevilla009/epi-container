@@ -86,7 +86,7 @@ requests:                           # what the project wants to reach. Leave it 
     - { name: STRIPE_TEST_KEY, host: api.stripe.com }
 ```
 
-`.devcontainer/devcontainer.json` is the usual [dev container](https://containers.dev) file. Epi uses `image`, or `build` with a Dockerfile, and `containerEnv`, `onCreateCommand`, `updateContentCommand`, `postCreateCommand` and `postStartCommand`. It refuses settings that would weaken the isolation, such as `privileged` or `mounts`, and does not support `features`.
+`.devcontainer/devcontainer.json` is the usual [dev container](https://containers.dev) file. Epi uses `image`, or `build` with a Dockerfile, and `containerEnv`, `onCreateCommand`, `updateContentCommand`, `postCreateCommand` and `postStartCommand`. It refuses settings that would weaken the isolation, such as `privileged` or `mounts`. `features` are supported too (below).
 
 - **Images** are built within the same network limits as the run, and are reused until the Dockerfile or its files change. `docker image prune -a --filter label=dev.epi.image` removes the ones that are not in use.
 - **Agent steps** need `claude` in the image, for example from `npm install -g @anthropic-ai/claude-code`, and `ai: true` in the requests.
@@ -94,6 +94,25 @@ requests:                           # what the project wants to reach. Leave it 
 - **Branches** need `git` in the image. The container can't push. Epi brings the changes back and creates the branch next to your own work, without touching your files. You decide whether to push it.
 
 The [schema](backend/schema/src/main/resources/dev/epi/schema/epi-v1.schema.json) lists every setting.
+
+## Features
+
+Dev container [`features`](https://containers.dev/features) add tools to the image without a Dockerfile:
+
+```json
+{
+  "image": "mcr.microsoft.com/devcontainers/base:noble",
+  "features": {
+    "ghcr.io/devcontainers/features/node:1": { "version": "22" },
+    "ghcr.io/anthropics/devcontainer-features/claude-code:1": {}
+  }
+}
+```
+
+- They come from `ghcr.io` (more registries with `epi.feature-registries`), or from a folder of the project, such as `"./my-tool"` for `.devcontainer/my-tool/`.
+- Their scripts run in the image build, inside the same closed network as everything else. So list the hosts they download from under `requests.network` in `.epi/epi.yaml`, such as your distribution's package servers, `github.com` and `registry.npmjs.org`. If a build fails, `bin/epi audit` lists the hosts that were refused.
+- Refused: features that need `privileged`, more capabilities, mounts or their own entry point (Docker-in-Docker, for example), features with their own setup commands, and `overrideFeatureInstallOrder`.
+- They are installed for `root`, while you work as another user. Tools installed for everyone work; ones installed into root's home folder don't.
 
 ## Runs from the app
 

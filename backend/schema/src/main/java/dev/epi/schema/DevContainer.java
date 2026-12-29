@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.regex.Pattern;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.json.JsonReadFeature;
 import tools.jackson.databind.JsonNode;
@@ -16,11 +17,23 @@ import tools.jackson.databind.json.JsonMapper;
  * believes they are in effect.
  *
  * @param image the image to use, or null if there is a {@code build}
+ * @param features what to install on top of the image, in the order in which the file names it
  * @param setup the setup commands, in the order in which they must run
  * @param warnings settings that are accepted but have no effect
  */
 public record DevContainer(
-        String image, Build build, Map<String, String> environment, List<Setup> setup, List<String> warnings) {
+        String image, Build build, List<Feature> features, Map<String, String> environment, List<Setup> setup,
+        List<String> warnings) {
+
+    /**
+     * @param reference where it comes from: an entry of a registry, or {@code ./name} for a folder in
+     *        {@code .devcontainer}
+     */
+    public record Feature(String reference, Map<String, String> options) {}
+
+    /** Both end up in a Dockerfile, where a space or a new line would start something else. */
+    private static final Pattern IMAGE = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._/:@-]*");
+    private static final Pattern STAGE = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]*");
 
     /**
      * @param dockerfile relative to {@code context}
@@ -35,7 +48,7 @@ public record DevContainer(
 
     private static final List<String> UNSAFE =
             List.of("privileged", "capAdd", "securityOpt", "mounts", "workspaceMount", "runArgs", "initializeCommand");
-    private static final List<String> NOT_SUPPORTED_YET = List.of("dockerFile", "dockerComposeFile", "features");
+    private static final List<String> NOT_SUPPORTED_YET = List.of("dockerFile", "dockerComposeFile", "overrideFeatureInstallOrder");
     private static final List<String> SETUP =
             List.of("onCreateCommand", "updateContentCommand", "postCreateCommand", "postStartCommand");
     private static final List<String> NO_EFFECT =
@@ -65,7 +78,7 @@ public record DevContainer(
         }
         for (String name : NOT_SUPPORTED_YET) {
             if (root.has(name)) {
-                problems.add("'" + name + "' is not supported; use 'image', or 'build' with a Dockerfile");
+                problems.add("'" + name + "' is not supported yet");
             }
         }
         String image = root.path("image").asString("");
@@ -73,6 +86,10 @@ public record DevContainer(
         if (image.isBlank() == (build == null)) {
             problems.add("exactly one of 'image' and 'build' is required");
         }
+        if (!image.isBlank() && !IMAGE.matcher(image).matches()) {
+            problems.add("'image' is not an image's name");
+        }
+        List<Feature> features = features(root.path("features"), problems);
         List<String> warnings = new ArrayList<>();
         for (String name : NO_EFFECT) {
             if (root.has(name)) {
@@ -96,7 +113,7 @@ public record DevContainer(
         if (!problems.isEmpty()) {
             throw new InvalidConfigException(FILE, problems);
         }
-        return new DevContainer(image.isBlank() ? null : image, build, environment, setup, warnings);
+        return new DevContainer(image.isBlank() ? null : image, build, features, environment, setup, warnings);
     }
 
     private static Build build(JsonNode node, List<String> problems) {
@@ -111,10 +128,32 @@ public record DevContainer(
             problems.add("'build.dockerfile' must be inside 'build.context', and that inside the project");
             return null;
         }
+        String target = node.path("target").asString(null);
+        if (target != null && !STAGE.matcher(target).matches()) {
+            problems.add("'build.target' is not a stage's name");
+        }
         Map<String, String> arguments = new TreeMap<>();
         node.path("args").forEachEntry((name, value) -> arguments.put(name, value.asString("")));
         return new Build(context.relativize(dockerfile).toString(), context.toString(),
-                node.path("target").asString(null), arguments);
+                target, arguments);
+    }
+
+    /** Each is given options, or a text that stands for its version. */
+    private static List<Feature> features(JsonNode node, List<String> problems) {
+        if (!node.isMissingNode() && !node.isObject()) {
+            problems.add("'features' must be an object");
+        }
+        List<Feature> features = new ArrayList<>();
+        node.forEachEntry((reference, given) -> {
+            Map<String, String> options = new TreeMap<>();
+            if (given.isString()) {
+                options.put("version", given.asString());
+            } else {
+                given.forEachEntry((name, value) -> options.put(name, value.asString("")));
+            }
+            features.add(new Feature(reference, options));
+        });
+        return features;
     }
 
     /** A command is a text for the shell, a list for no shell, or several named commands. */
