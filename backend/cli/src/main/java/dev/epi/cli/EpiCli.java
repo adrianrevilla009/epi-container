@@ -21,7 +21,7 @@ import tools.jackson.databind.JsonNode;
 @Command(name = "epi", description = "Runs project workflows in containers that are destroyed afterwards.",
         mixinStandardHelpOptions = true, version = "epi 0.1",
         subcommands = {EpiCli.App.class, EpiCli.Run.class, EpiCli.ListRuns.class, EpiCli.Logs.class, EpiCli.Diff.class, EpiCli.Results.class,
-            EpiCli.Pause.class, WorkspaceCommands.Workspace.class, ConfigurationCommands.Configuration.class, SecretCommands.Secret.class, BudgetCommands.Budget.class, ModelCommands.Model.class, WorkspaceCommands.Shell.class,
+            EpiCli.Pause.class, WorkspaceCommands.Workspace.class, ConfigurationCommands.Configuration.class, SecretCommands.Secret.class, BudgetCommands.Budget.class, ModelCommands.Model.class, TriggerCommands.Trigger.class, WorkspaceCommands.Shell.class,
             WorkspaceCommands.SshInto.class, WorkspaceCommands.SshConfig.class, WorkspaceCommands.SshProxy.class, EpiCli.Resume.class, EpiCli.Destroy.class, EpiCli.Validate.class, EpiCli.Approve.class, EpiCli.Audit.class})
 public final class EpiCli {
 

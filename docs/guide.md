@@ -6,7 +6,7 @@ Everything about using, configuring and changing Epi. Change this guide in the s
 - [Install and start](#install-and-start)
 - [Your first workspace](#workspaces)
 - [A project's files](#a-projects-files) and [features](#features)
-- [Runs](#runs)
+- [Runs](#runs), and [triggers](#triggers) that start them
 - [Secrets](#network-and-secrets)
 - [Choosing the AI: programs and models](#choosing-the-ai), also [your own](#your-own-models)
 - [The AI: privacy, costs and warnings](#costs-metrics-and-warnings), and [budgets](#budgets-and-alerts)
@@ -52,7 +52,7 @@ The first start creates `~/.epi/` with the login token (`token`), the key that e
 
 To use Claude, add `ANTHROPIC_API_KEY=...` to `~/.epi/secrets`, or enter it as a secret in the app. It must be an API key; a Claude subscription login is not supported. [Your own models](#your-own-models) need no key.
 
-The app has these pages: **Workspaces**, **Configurations** (repositories to choose from), **Runs** (where you also start a new run), **Models** (your own), **Secrets** (those for all), **Approvals** and **Costs** (with your budgets). A run's page shows its log, changes and audit.
+The app has these pages: **Workspaces**, **Configurations** (repositories to choose from), **Runs** (where you also start a new run), **Triggers** (which start runs for you), **Models** (your own), **Secrets** (those for all), **Approvals** and **Costs** (with your budgets). A run's page shows its log, changes and audit.
 
 ## Workspaces
 
@@ -196,6 +196,56 @@ When a run is over, the app shows its changes, and a button pushes them as a new
 
 The costs are estimates: how long containers ran, times the prices in `application.yaml`, plus the AI requests that the gateway counted. Containers on your computer cost nothing.
 
+## Triggers
+
+A trigger starts a workflow without you: at a time, or for a new issue or pull request on GitHub. Make them on the page **Triggers**, or in a terminal:
+
+```sh
+bin/epi trigger save nightly https://github.com/you/project update-libraries --schedule "0 3 * * 1-5"
+bin/epi trigger save fix-issues https://github.com/you/project fix-issue --issues --label epi \
+  --input 'issue={title}: {body}'
+bin/epi trigger save review https://github.com/you/project review --pull-requests --input 'number={number}'
+bin/epi trigger list                      # what they started, and why something did not start
+bin/epi trigger start fix-issues --number 12   # now, also for an old issue or one that failed
+```
+
+They only work **while Epi is running**. Your computer needs no address that GitHub can reach, because Epi asks GitHub every minute.
+
+| Starts | When | The workflow comes from |
+| --- | --- | --- |
+| `--schedule` | At the times of a cron expression: minute, hour, day, month and weekday, or a word such as `@daily`. In your computer's time zone, or that of `--zone`. If both a day and a weekday are given, both must match | The newest commit of `--branch`, or of the default branch |
+| `--issues` | Once for each issue that is opened, or that gets the `--label` | The same |
+| `--pull-requests` | For each pull request, and again for each new commit in it. Not for drafts. `--branch` takes only those into that branch, `--label` only those with a label | The pull request's own commit |
+
+**Inputs** can have `{number}`, `{title}`, `{body}`, `{author}` and `{url}` in them, and for pull requests also `{branch}`, `{base}` and `{commit}`. They reach commands as variables, like all inputs. A text is cut after 20,000 characters.
+
+**What starts nothing:**
+
+- What was there when you saved the trigger, or came while it was paused.
+- Issues and pull requests of people who don't belong to the repository (GitHub's *owner*, *member* or *collaborator*), also with the label, and those of bots. In a public repository anybody can write an issue, and with it instructions for your AI. If you have read one, `trigger start` with its number starts it all the same. A member who hides their membership in the organization can look like a stranger.
+- Projects that ask for more than you approved. Epi asks for the approval when you save the trigger. If a commit asks for something else later, the run does not start by itself. `trigger start` or **Start now** shows you what it wants and asks. A new approval replaces the one before, also for the project's other triggers and runs.
+- A schedule whose run before is not over, also if that one waits for you.
+- More than 50 runs of one trigger within 24 hours (`epi.triggers.max-per-day`), and anything that a [budget](#budgets-and-alerts) stops.
+
+If a trigger can't start something, you get an [alert](#budgets-and-alerts). If Epi was off at a scheduled time, that run starts once when Epi is back, and so do those for issues and pull requests that came in the meantime.
+
+**The token.** For private repositories, the token in `GIT_TOKEN_GITHUB_COM` also needs read access to *Issues* and *Pull requests*. Public ones work without a token, but then Epi asks only every 5 minutes, because GitHub allows few requests. A GitHub Enterprise Server works with its own `GIT_TOKEN_…`. GitLab and others only work with a schedule.
+
+**Results** wait for you on the run's page, where you can push its changes. Epi writes nothing on GitHub by itself. If a workflow should read a pull request's changes or comment on it, let the project ask for a token of its own, and call GitHub from a step:
+
+```yaml
+requests:
+  secrets: [{ name: GH_TOKEN, host: api.github.com }]
+workflows:
+  review:
+    inputs: [number]
+    steps:
+      - run: >-
+          curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github.diff"
+          "https://api.github.com/repos/you/project/pulls/$EPI_INPUT_NUMBER" >changes.diff
+      - agent: { spec: .epi/specs/review.md }
+```
+
 ## Choosing the AI
 
 Two programs work with Epi without any setup: **Claude Code** (`claude`) and [**OpenCode**](https://opencode.ai) (`opencode`, tested with 1.19). Put one or both into the image. Epi tells them through variables where the AI is and which model to start with, also in a workspace's terminals. Others work if they speak Anthropic's API and follow `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN`. Codex and Gemini CLI speak other languages, which Epi does not support.
@@ -262,6 +312,7 @@ The gateway counts the tokens of every AI request, of runs and of workspaces, an
 On the page **Costs**, or with `bin/epi budget set 50`, you say what you want to spend in a calendar month (in UTC), for everything or for one workspace. It counts the same estimate: containers and AI, without AWS's fixed costs. Epi looks every 30 seconds, and raises an alert at **50, 80 and 100%**, each once a month. If you change the budget, they start again.
 
 - **Where alerts go.** They show at the top of the app until you press **OK** or change the budget. To get them elsewhere, save a web address as the secret `EPI_ALERT_WEBHOOK`, on the page **Secrets**. Epi posts `{"text": "..."}` to it, which Slack, Mattermost and Google Chat accept, and Discord if you add `/slack` to its address. `bin/epi budget test` sends a test. What can't be sent is tried again for a day.
+- [Triggers](#triggers) that could not start something raise alerts too.
 - **Stop at 100%** (`--stop`) also refuses new runs and starts of workspaces, and AI requests that cost money. Machines that already run go on, as do your own models, so a little more than the budget can be spent.
 - `EPI_MONTHLY_SPEND`, the limit that AWS needs, raises the same alerts. Nothing new starts once it is reached, but AI requests of what runs go on.
 
@@ -311,6 +362,12 @@ It misses what is new or worded differently: when it knew the fingerprints of on
 | `epi model list` | Shows your models |
 | `epi model test <name>` | Asks it something small, which also loads it |
 | `epi model remove <name>` | Removes it. Its server keeps it |
+| `epi trigger save <name> <git address> <workflow>` | Adds or replaces a trigger. One of `--schedule "0 9 * * 1-5"`, `--issues` or `--pull-requests`. `--input name=value`, `--label`, `--branch`, `--zone`, `--on`, `--approve` |
+| `epi trigger list` | Shows your triggers, and the newest things they dealt with |
+| `epi trigger start <name>` | Starts it now. `--number` says for which issue or pull request, `--approve` approves without asking |
+| `epi trigger pause <name>` | Starts nothing until you resume it |
+| `epi trigger resume <name>` | Goes on, without what came in the meantime |
+| `epi trigger delete <name>` | Removes it. Its runs stay |
 | `epi budget set <dollars>` | Sets a monthly budget for everything. `--workspace` for one, `--stop` to stop at 100% |
 | `epi budget list` | Shows your budgets, what is used, and the newest alerts |
 | `epi budget remove` | Removes the budget for everything, or that of `--workspace` |
@@ -383,6 +440,8 @@ More settings are in [application.yaml](../backend/control-plane/src/main/resour
 | `epi.limits.max-result-size`, `max-log-size` | 50MB, 10MB |
 | `epi.ai-prices`, `epi.prices` | Prices for the cost estimates |
 | `epi.alert-interval` | 30s, how often budgets are looked at |
+| `epi.triggers.interval`, `github-interval` | 10s and 60s: how often schedules are looked at, and GitHub is asked |
+| `epi.triggers.max-per-day` | 50 runs of one trigger within 24 hours |
 | `epi.feature-registries` | `ghcr.io` |
 
 ## HTTP API
@@ -407,6 +466,8 @@ The app and CLI use this API on `http://127.0.0.1:7600`. Send `Authorization: Be
 | `GET /v1/models`, `PUT`, `DELETE /v1/models/{name}` | Your own models: `url`, `model` and `context` |
 | `POST /v1/models/{name}/test` | Ask one something small |
 | `GET /v1/models/claude` | Names of Claude's models, as suggestions |
+| `GET /v1/triggers`, `PUT`, `DELETE /v1/triggers/{name}` | Triggers: `event` (`SCHEDULE`, `ISSUE` or `PULL_REQUEST`), `url`, `branch`, `workflow`, `runner`, `inputs`, `schedule`, `zone` and `label` |
+| `POST /v1/triggers/{name}/start`, `/pause`, `/resume` | Start it now, for the `number` of an issue or pull request, and stop and go on |
 | `GET`, `PUT`, `DELETE /v1/budgets` | Monthly budgets: `workspace` (none for everything), `dollars` and `stops` |
 | `GET /v1/alerts`, `POST /v1/alerts/seen`, `POST /v1/alerts/test` | The newest alerts, mark them as seen up to `newest`, and send a test |
 | `POST /v1/workspaces/{name}/start`, `/stop` | Start and stop it |
@@ -463,6 +524,8 @@ Runs then go on while your computer is off. `connect` needs [AWS's plugin for tu
 | `budget … is used up` | Raise or remove it on the page **Costs** |
 | Your own model forgets its instructions or never uses tools | Its context is too small, see [your own models](#your-own-models) |
 | An AI request is refused as a prompt injection | You run with `EPI_GUARD=block`. Start a new conversation |
+| `does not show this` for a trigger | The address is wrong, or the token can't read issues and pull requests. See [triggers](#triggers) |
+| A trigger does not start | `bin/epi trigger list` says why. Epi must be running |
 | The app does not open | `bin/epi-server logs`, and use a fresh link from `bin/epi app` |
 
 ## Working on Epi

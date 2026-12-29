@@ -57,23 +57,15 @@ function Start({ project }: { project: Project }) {
   }
 
   async function approveAndStart(requests: string[]) {
-    await api.approve({ source: project.url.replace(/\.git$/, ""), requests });
+    await api.approve({ source: sourceOf(project.url), requests });
     setApproval(null);
     await start();
   }
 
   if (approval) {
     return (
-      <section className="card narrow">
-        <h2>{approval.approvedBefore.length > 0 ? "This project's requests have changed" : "This project needs your approval"}</h2>
-        <p>Its containers could then do the following. Everything else stays blocked.</p>
-        <Changes now={approval.requests} before={approval.approvedBefore} />
-        <ErrorNote text={error} />
-        <div className="actions">
-          <button disabled={busy} onClick={() => void act(() => approveAndStart(approval.requests))}>Approve and start</button>
-          <button className="second" onClick={() => setApproval(null)}>Back</button>
-        </div>
-      </section>
+      <Approval of={approval} busy={busy} error={error} action="Approve and start"
+        onApprove={() => void act(() => approveAndStart(approval.requests))} onBack={() => setApproval(null)} />
     );
   }
   return (
@@ -103,6 +95,33 @@ function Start({ project }: { project: Project }) {
       <ErrorNote text={error} />
       <button disabled={busy}>Start</button>
     </form>
+  );
+}
+
+/** The name of a project in its approval. */
+export const sourceOf = (url: string) => url.replace(/\.git$/, "");
+
+interface ApprovalProps {
+  of: ApprovalNeeded;
+  busy: boolean;
+  error: string | null;
+  action: string;
+  onApprove: () => void;
+  onBack: () => void;
+}
+
+export function Approval({ of: { requests, approvedBefore }, busy, error, action, onApprove, onBack }: ApprovalProps) {
+  return (
+    <section className="card narrow">
+      <h2>{approvedBefore.length > 0 ? "This project's requests have changed" : "This project needs your approval"}</h2>
+      <p>Its containers could then do the following. Everything else stays blocked.</p>
+      <Changes now={requests} before={approvedBefore} />
+      <ErrorNote text={error} />
+      <div className="actions">
+        <button disabled={busy} onClick={onApprove}>{action}</button>
+        <button className="second" onClick={onBack}>Back</button>
+      </div>
+    </section>
   );
 }
 

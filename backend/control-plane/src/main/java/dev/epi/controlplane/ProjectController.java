@@ -1,9 +1,7 @@
 package dev.epi.controlplane;
 
-import dev.epi.controlplane.RunService.Origin;
 import dev.epi.schema.EpiConfig;
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.List;
@@ -20,11 +18,11 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 class ProjectController {
 
-    private final GitServer git;
+    private final Projects projects;
     private final RunService runs;
 
-    ProjectController(GitServer git, RunService runs) {
-        this.git = git;
+    ProjectController(Projects projects, RunService runs) {
+        this.projects = projects;
         this.runs = runs;
     }
 
@@ -40,8 +38,8 @@ class ProjectController {
     @PostMapping("/v1/projects/look")
     Project look(@RequestBody Question question) throws IOException {
         String url = GitServer.checked(required(question.url(), "url"));
-        String commit = git.newestCommit(url, question.branch() == null ? "" : question.branch().strip());
-        Path archive = download(url, commit);
+        String commit = projects.newestCommit(url, question.branch() == null ? "" : question.branch().strip());
+        Path archive = projects.download(url, commit);
         try {
             EpiConfig config = runs.read(archive);
             List<Workflow> workflows = config.workflows().entrySet().stream()
@@ -58,23 +56,8 @@ class ProjectController {
     Run start(@RequestBody StartRequest request) throws IOException {
         String url = GitServer.checked(required(request.url(), "url"));
         String commit = required(request.commit(), "commit");
-        // The same names as the CLI gives, so that an approval counts for both.
-        String source = url.replaceFirst("\\.git$", "");
-        String name = source.substring(source.lastIndexOf('/') + 1);
-        Path archive = download(url, commit);
-        return runs.start(name, source, required(request.workflow(), "workflow"), required(request.runner(), "runner"),
-                request.inputs() == null ? Map.of() : request.inputs(), archive, new Origin(url, commit));
-    }
-
-    private Path download(String url, String commit) throws IOException {
-        Path archive = Files.createTempFile("epi-project-", ".tar.gz");
-        try {
-            git.download(url, commit, archive);
-            return archive;
-        } catch (RuntimeException e) {
-            RunService.delete(archive);
-            throw e;
-        }
+        return projects.start(url, commit, required(request.workflow(), "workflow"), required(request.runner(), "runner"),
+                request.inputs() == null ? Map.of() : request.inputs());
     }
 
     private static String required(String value, String name) {

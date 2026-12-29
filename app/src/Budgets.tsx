@@ -110,7 +110,8 @@ export function AlertBanner() {
   return (
     <div className="banner" role="alert">
       <div>{unseen.map((alert) => <p key={alert.id}>{alert.text}</p>)}</div>
-      <a href="#/costs">Costs</a>
+      {unseen.some(({ percent }) => percent !== null) && <a href="#/costs">Costs</a>}
+      {unseen.some(({ percent }) => percent === null) && <a href="#/triggers">Triggers</a>}
       <button className="second" disabled={busy} onClick={() => void act(() => api.markAlertsSeen(unseen[0].id).then(reload))}>OK</button>
     </div>
   );

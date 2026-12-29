@@ -24,6 +24,10 @@ epi:
   vault-key-file: ${EPI_VAULT_KEY_FILE:${user.home}/.epi/vault-key}
   cleanup-interval: 15s
   alert-interval: 30s # how often budgets are looked at
+  triggers:
+    interval: 10s # how often schedules are looked at
+    github-interval: 60s # how often GitHub is asked, for each trigger. Five times as long without a token
+    max-per-day: 50 # runs that one trigger can start within 24 hours
   limits:
     max-running: 4
     monthly-spend: ${EPI_MONTHLY_SPEND:} # US dollars, estimated. Empty means no limit, which AWS does not allow

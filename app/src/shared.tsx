@@ -74,15 +74,17 @@ export function ErrorNote({ text }: { text: string | null }) {
   return text === null ? null : <p className="error" role="alert">{text}</p>;
 }
 
-export const isWaiting = (run: Run) => run.state === "PAUSED" || run.state === "SAVED";
+type RunStatus = Pick<Run, "state" | "outcome">;
+
+export const isWaiting = (run: RunStatus) => run.state === "PAUSED" || run.state === "SAVED";
 export const isOver = (run: Run) => run.state === "DESTROYED";
 
-export function Status({ run }: { run: Run }) {
+export function Status({ run }: { run: RunStatus }) {
   const [text, tone] = describe(run);
   return <span className={`status ${tone}`}>{text}</span>;
 }
 
-function describe(run: Run): [string, string] {
+function describe(run: RunStatus): [string, string] {
   if (run.outcome === "SUCCEEDED") return ["Succeeded", "good"];
   if (run.outcome === "CANCELLED") return ["Cancelled", "quiet"];
   if (run.outcome === "FAILED") return ["Failed", "bad"];

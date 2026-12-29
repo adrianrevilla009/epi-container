@@ -209,6 +209,33 @@ final class Backend {
         return json(send(request("/v1/models/" + name + "/test").POST(BodyPublishers.noBody())));
     }
 
+    JsonNode triggers() throws IOException, InterruptedException {
+        return json(send(request("/v1/triggers")));
+    }
+
+    void saveTrigger(String name, Map<String, Object> settings) throws IOException, InterruptedException {
+        send(request("/v1/triggers/" + name).header("Content-Type", "application/json")
+                .PUT(BodyPublishers.ofString(JSON.writeValueAsString(settings))));
+    }
+
+    /**
+     * @param number of an issue or a pull request, or null
+     * @return the run
+     */
+    JsonNode startTrigger(String name, Long number) throws IOException, InterruptedException {
+        return json(send(request("/v1/triggers/" + name + "/start").header("Content-Type", "application/json")
+                .POST(BodyPublishers.ofString(JSON.createObjectNode().put("number", number).toString()))));
+    }
+
+    /** @param action pause or resume */
+    void changeTrigger(String name, String action) throws IOException, InterruptedException {
+        send(request("/v1/triggers/" + name + "/" + action).POST(BodyPublishers.noBody()));
+    }
+
+    void deleteTrigger(String name) throws IOException, InterruptedException {
+        send(request("/v1/triggers/" + name).DELETE());
+    }
+
     JsonNode startWorkspace(String name) throws IOException, InterruptedException {
         return json(send(request("/v1/workspaces/" + name + "/start").POST(BodyPublishers.noBody())));
     }

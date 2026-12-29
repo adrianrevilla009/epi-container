@@ -94,6 +94,12 @@ public class RunService {
         return launch(project, source, "check", runnerName, Map.of(), content, plan, origin);
     }
 
+    /** Says why a run could not start now, by throwing it. */
+    void check(String source, String workflow, String runnerName, Map<String, String> inputs, Path archive) {
+        runner(runnerName);
+        plan(source, workflow, inputs, archive);
+    }
+
     private Run launch(String project, String source, String workflow, String runnerName, Map<String, String> inputs,
             Path archive, RunPlan plan, Origin origin) {
         boolean started = false;

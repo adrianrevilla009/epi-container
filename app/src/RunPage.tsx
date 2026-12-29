@@ -17,6 +17,7 @@ export function RunPage({ id }: { id: string }) {
             <span>Started {dateTime(run.createdAt)}</span>
             {run.finishedAt && <span>Took {duration((Date.parse(run.finishedAt) - Date.parse(run.createdAt)) / 1000)}</span>}
             <span>On {run.runner}</span>
+            {run.cause && <span>By the {run.cause}</span>}
           </p>
         </div>
         {!isOver(run) && <Controls run={run} onChange={reload} />}

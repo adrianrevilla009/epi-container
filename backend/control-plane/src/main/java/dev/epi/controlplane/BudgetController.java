@@ -17,10 +17,12 @@ import org.springframework.web.bind.annotation.RestController;
 class BudgetController {
 
     private final Budgets budgets;
+    private final Alerts alerts;
     private final Workspaces workspaces;
 
-    BudgetController(Budgets budgets, Workspaces workspaces) {
+    BudgetController(Budgets budgets, Alerts alerts, Workspaces workspaces) {
         this.budgets = budgets;
+        this.alerts = alerts;
         this.workspaces = workspaces;
     }
 
@@ -50,20 +52,20 @@ class BudgetController {
     }
 
     @GetMapping("/v1/alerts")
-    List<Budgets.Alert> alerts() {
-        return budgets.alerts();
+    List<Alerts.Alert> alerts() {
+        return alerts.all();
     }
 
     @PostMapping("/v1/alerts/seen")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void seen(@RequestBody Seen seen) {
-        budgets.markSeen(seen.newest());
+        alerts.markSeen(seen.newest());
     }
 
     @PostMapping("/v1/alerts/test")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void test() {
-        budgets.sendTest();
+        alerts.sendTest();
     }
 
     private UUID id(String workspace) {

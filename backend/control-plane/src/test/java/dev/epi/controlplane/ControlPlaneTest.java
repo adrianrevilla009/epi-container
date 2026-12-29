@@ -46,7 +46,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {"epi.cleanup-interval=1h", "epi.limits.max-log-size=6KB", "epi.limits.keep-paused=4s",
             "epi.limits.monthly-spend=5000",
-            "epi.prices.local.cpu-hour=3600", "epi.prices.local.gb-hour=0", "epi.gateway.enabled=true", "epi.alert-interval=1h",
+            "epi.prices.local.cpu-hour=3600", "epi.prices.local.gb-hour=0", "epi.gateway.enabled=true", "epi.alert-interval=1h", "epi.triggers.interval=1h",
             "epi.gateway.host-address=127.0.0.1",
             "epi.gateway.internal-port=17700"})
 @Testcontainers
@@ -109,8 +109,10 @@ class ControlPlaneTest {
     @Autowired Workspaces workspaces;
     @Autowired ConfigurationController configurations;
     @Autowired Budgets budgets;
+    @Autowired Alerts alerts;
     @Autowired Models models;
     @Autowired ConfigurationCheck check;
+    @Autowired TriggerStore triggerStore;
     @Autowired JdbcClient db;
     @Autowired DockerRunner docker;
     @LocalServerPort int port;
@@ -692,14 +694,14 @@ class ControlPlaneTest {
         // A million tokens for $10. Another run's costs don't count for this workspace.
         Runnable spendTen = () -> telemetry.record(run.id(), "claude-sonnet-5-6", false, new AiPrices.Tokens(0, 1_000_000, 0, 0, 0));
         try {
-            assertThatThrownBy(budgets::sendTest).hasMessageContaining("EPI_ALERT_WEBHOOK");
+            assertThatThrownBy(alerts::sendTest).hasMessageContaining("EPI_ALERT_WEBHOOK");
             budgets.put(own, new java.math.BigDecimal("40"), false);
             spendTen.run();
             budgets.raiseAlerts();
-            assertThat(budgets.alerts()).noneMatch(alert -> alert.text().contains("spender"));
+            assertThat(alerts.all()).noneMatch(alert -> alert.text().contains("spender"));
 
             spendTen.run();
-            vault.put(null, Budgets.WEBHOOK, "http://127.0.0.1:" + hook.getAddress().getPort() + "/hook");
+            vault.put(null, Alerts.WEBHOOK, "http://127.0.0.1:" + hook.getAddress().getPort() + "/hook");
             budgets.raiseAlerts();
             budgets.raiseAlerts(); // says nothing new
             assertThat(received).filteredOn(text -> text.contains("spender")).singleElement().asString()
@@ -717,7 +719,7 @@ class ControlPlaneTest {
             assertThat(budgets.whatIsUsedUp(null)).isEmpty();
             budgets.check(null);
             budgets.put(own, new java.math.BigDecimal("50"), true); // more money, so alerts start again
-            assertThat(budgets.alerts()).allMatch(Budgets.Alert::seen); // the old ones are no longer true
+            assertThat(alerts.all()).allMatch(Alerts.Alert::seen); // the old ones are no longer true
             budgets.raiseAlerts();
             assertThat(received).filteredOn(text -> text.contains("spender")).hasSize(3).last().asString().contains("used 80%");
             assertThat(budgets.whatIsUsedUp(own)).isEmpty();
@@ -730,17 +732,17 @@ class ControlPlaneTest {
             hook.stop(0);
             spendTen.run();
             budgets.raiseAlerts();
-            assertThat(budgets.alerts().getFirst()).satisfies(alert -> {
+            assertThat(alerts.all().getFirst()).satisfies(alert -> {
                 assertThat(alert.sentAt()).isNull();
                 assertThat(alert.problem()).contains("does not answer").doesNotContain("127.0.0.1");
                 assertThat(alert.seen()).isFalse();
             });
-            budgets.markSeen(budgets.alerts().getFirst().id());
-            assertThat(budgets.alerts()).allMatch(Budgets.Alert::seen);
+            alerts.markSeen(alerts.all().getFirst().id());
+            assertThat(alerts.all()).allMatch(Alerts.Alert::seen);
             assertThatThrownBy(() -> budgets.put(own, java.math.BigDecimal.ZERO, false)).isInstanceOf(BadRequestException.class);
         } finally {
             hook.stop(0);
-            vault.delete(null, Budgets.WEBHOOK);
+            vault.delete(null, Alerts.WEBHOOK);
             db.sql("delete from ai_usage where run_id = ?").param(run.id()).update();
             cleanup.cleanUp();
             workspaces.delete("spender");
@@ -853,6 +855,273 @@ class ControlPlaneTest {
         } finally {
             Files.writeString(home.resolve("secrets"), secretsBefore);
             models.delete("qwen");
+        }
+    }
+
+    /** Triggers with the real runs, a repository that is only an archive, and an HTTP server that plays GitHub. */
+    private final class TriggerSetup implements AutoCloseable {
+
+        private static final String URL = "https://github.test/you/shop.git";
+
+        final Map<String, String> issues = new java.util.concurrent.ConcurrentSkipListMap<>();
+        final Map<String, String> pulls = new java.util.concurrent.ConcurrentSkipListMap<>();
+        final List<String> asked = new java.util.concurrent.CopyOnWriteArrayList<>();
+        final List<String> commits = new java.util.concurrent.CopyOnWriteArrayList<>();
+        volatile int refuse;
+        volatile boolean gitIsDown;
+        volatile String epiYaml = """
+                version: 1
+                workflows: { fix: { inputs: [text], steps: [{ run: 'echo "got <$EPI_INPUT_TEXT>"' }] }, slow: { steps: [{ run: sleep 60 }] } }
+                """;
+        final com.sun.net.httpserver.HttpServer server;
+        final Triggers triggers;
+
+        TriggerSetup() throws IOException {
+            server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+            server.createContext("/repos/you/shop/", exchange -> {
+                String path = exchange.getRequestURI().getPath().substring("/repos/you/shop/".length());
+                Map<String, String> from = path.startsWith("issues") ? issues : pulls;
+                String etag = "\"" + from.hashCode() + "\"";
+                boolean same = etag.equals(exchange.getRequestHeaders().getFirst("If-None-Match"));
+                asked.add(exchange.getRequestURI() + (same ? " same" : ""));
+                exchange.getResponseHeaders().add("ETag", etag);
+                if (refuse != 0) {
+                    exchange.getResponseHeaders().add("X-RateLimit-Remaining", refuse == 403 ? "0" : "1");
+                    exchange.getResponseHeaders().add("X-RateLimit-Reset", "4102444800");
+                }
+                String one = path.replaceFirst("\\w+/?", "");
+                byte[] body = (one.isEmpty() ? "[" + String.join(",", from.values()) + "]" : from.get(one)).getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(refuse != 0 ? refuse : same ? 304 : 200, same || refuse != 0 ? -1 : body.length);
+                if (!same && refuse == 0) {
+                    exchange.getResponseBody().write(body);
+                }
+                exchange.close();
+            });
+            server.start();
+            var git = new GitServer(secrets) {
+                @Override
+                String newestCommit(String url, String branch) {
+                    if (gitIsDown) {
+                        throw new UnreachableException("git is down");
+                    }
+                    return "0".repeat(40);
+                }
+
+                @Override
+                void download(String url, String commit, Path target) {
+                    commits.add(commit);
+                    try {
+                        Path project = archive(epiYaml, "{\"image\": \"" + IMAGE + "\"}");
+                        Files.move(project, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                    } catch (IOException e) {
+                        throw new java.io.UncheckedIOException(e);
+                    }
+                }
+            };
+            var gitHub = new GitHub(secrets) {
+                @Override
+                String api(URI repository) {
+                    return "http://127.0.0.1:" + server.getAddress().getPort();
+                }
+            };
+            triggers = new Triggers(triggerStore, store, new Projects(git, runs), gitHub, alerts, Duration.ofMinutes(1), 3, null);
+        }
+
+        void save(Trigger.Event event, String workflow, String input, String schedule, String label) throws IOException {
+            triggers.save("t", new Triggers.Settings(event, URL, null, workflow, null,
+                    input == null ? null : Map.of("text", input), schedule, null, label));
+        }
+
+        static String issue(int number, String author, String more) {
+            return "{\"number\": " + number + ", \"title\": \"$(id) {body}\", \"body\": null, \"user\": {\"login\": \"ada\"},"
+                    + " \"html_url\": \"u\", \"author_association\": \"" + author + "\"" + more + "}";
+        }
+
+        static String pull(int number, String commit, String more) {
+            return issue(number, "MEMBER", ", \"head\": {\"sha\": \"" + commit + "\", \"ref\": \"work\"}, \"base\": {\"ref\": \"main\"}" + more);
+        }
+
+        /** As if the time for it had come. */
+        void look() {
+            db.sql("update triggers set next_at = now() - interval '1 day'").update();
+            triggers.look();
+        }
+
+        Triggers.View view() {
+            return triggers.all().getFirst();
+        }
+
+        /** Each as "item state", the oldest first. */
+        List<String> items() {
+            return view().newest().reversed().stream().map(each -> each.item() + " " + each.state()).toList();
+        }
+
+        long alertsAbout(String text) {
+            return alerts.all().stream().filter(alert -> !alert.seen() && alert.text().contains(text)).count();
+        }
+
+        @Override
+        public void close() throws Exception {
+            server.stop(0);
+            for (Run run : store.unfinished()) {
+                runs.cancel(run.id());
+                waitFor(() -> !runs.isActive(run.id()));
+            }
+            db.sql("delete from triggers").update();
+            db.sql("delete from alerts where scope like 'trigger %'").update();
+        }
+    }
+
+    @Test
+    void aTriggerStartsOnceForEachNewIssueOfSomebodyWhoBelongsToTheRepository() throws Exception {
+        try (var setup = new TriggerSetup()) {
+            setup.issues.put("1", TriggerSetup.issue(1, "OWNER", ""));
+            setup.save(Trigger.Event.ISSUE, "fix", "{number}: {title}, {body}", null, "epi now");
+            assertThat(setup.asked.getFirst()).contains("/issues?", "state=open", "&labels=epi+now");
+            setup.look();
+            assertThat(setup.items()).isEmpty(); // it was there before
+
+            setup.issues.put("2", TriggerSetup.issue(2, "OWNER", ""));
+            setup.issues.put("3", TriggerSetup.issue(3, "CONTRIBUTOR", ""));
+            setup.issues.put("4", TriggerSetup.issue(4, "OWNER", ", \"pull_request\": {}"));
+            setup.look();
+            assertThat(setup.items()).containsExactlyInAnyOrder("2 STARTED", "3 SKIPPED");
+            UUID id = setup.view().newest().stream().filter(item -> item.runId() != null).findFirst().orElseThrow().runId();
+            Run run = waitUntilOver(store.find(id).orElseThrow());
+            assertThat(logOf(run)).contains("got <2: $(id) {body}, >\n");
+            assertThat(run.cause()).isEqualTo("trigger t, issue 2");
+            assertThat(run.source()).isEqualTo("https://github.test/you/shop");
+
+            setup.look();
+            assertThat(setup.asked.getLast()).endsWith(" same");
+            setup.issues.put("2", TriggerSetup.issue(2, "OWNER", ", \"changed\": 1"));
+            setup.look();
+            assertThat(setup.view().newest()).hasSize(2);
+
+            // A person can start it for one that did not start by itself.
+            assertThat(store.find(setup.triggers.start("t", 3L).id()).orElseThrow().cause()).endsWith("issue 3");
+            assertThat(setup.items()).contains("3 STARTED");
+            assertThatThrownBy(() -> setup.triggers.start("t", 4L)).hasMessageContaining("is a pull request");
+            assertThatThrownBy(() -> setup.triggers.start("t", null)).hasMessageContaining("which number");
+        }
+    }
+
+    @Test
+    void aTriggerStartsForEachNewCommitOfAPullRequestButNotForDrafts() throws Exception {
+        String first = "1".repeat(40);
+        String second = "2".repeat(40);
+        try (var setup = new TriggerSetup()) {
+            setup.pulls.put("7", TriggerSetup.pull(7, first, ""));
+            setup.save(Trigger.Event.PULL_REQUEST, "fix", "{branch} into {base}", null, "Review");
+            String label = ", \"labels\": [{\"name\": \"review\"}]";
+            setup.pulls.put("7", TriggerSetup.pull(7, first, label));
+            setup.pulls.put("8", TriggerSetup.pull(8, first, label + ", \"draft\": true"));
+            setup.look();
+            assertThat(setup.items()).containsExactly("7@" + first + " STARTED"); // it got the label since
+            setup.pulls.put("7", TriggerSetup.pull(7, second, label));
+            setup.look();
+            assertThat(setup.items()).containsExactly("7@" + first + " STARTED", "7@" + second + " STARTED");
+            assertThat(setup.commits).endsWith(first, second); // the workflow is the pull request's own
+            Run run = waitUntilOver(store.find(setup.view().newest().getFirst().runId()).orElseThrow());
+            assertThat(logOf(run)).contains("got <work into main>");
+        }
+    }
+
+    @Test
+    void aTriggerStopsAtItsLimitAndSaysWhatIsWrongOnce() throws Exception {
+        try (var setup = new TriggerSetup()) {
+            setup.save(Trigger.Event.ISSUE, "fix", "x", null, null);
+            for (int number = 1; number <= 4; number++) {
+                setup.issues.put("" + number, TriggerSetup.issue(number, "OWNER", ""));
+            }
+            setup.look();
+            setup.look();
+            assertThat(setup.items()).containsExactly("1 STARTED", "2 STARTED", "3 STARTED");
+            assertThat(setup.view().problem()).contains("which is the limit");
+            assertThat(setup.alertsAbout("which is the limit")).isOne();
+            db.sql("update trigger_items set at = now() - interval '2 days'").update();
+
+            // A project that asks for more than was approved does not start, and a person can start it later.
+            setup.epiYaml = setup.epiYaml + "requests: { network: [new.test] }\n";
+            setup.look();
+            assertThat(setup.items()).contains("4 FAILED");
+            assertThat(setup.view().problem()).contains("Number 4: ", "need your approval");
+            assertThat(setup.alertsAbout("need your approval")).isOne();
+            setup.look();
+            assertThat(setup.view().problem()).isNull();
+            assertThatThrownBy(() -> setup.triggers.start("t", 4L)).isInstanceOf(Approvals.ApprovalNeededException.class);
+            assertThatThrownBy(() -> setup.save(Trigger.Event.ISSUE, "fix", "x", null, null))
+                    .isInstanceOf(Approvals.ApprovalNeededException.class);
+            approvals.approve("https://github.test/you/shop", List.of("reach new.test"));
+            setup.triggers.start("t", 4L);
+            assertThat(setup.items()).contains("4 STARTED");
+
+            // GitHub says when to come back. That is nothing to wake anybody for, but a wrong token is.
+            setup.refuse = 403;
+            setup.look();
+            assertThat(setup.view().nextAt()).isEqualTo("2100-01-01T00:00:00Z");
+            assertThat(setup.view().problem()).contains("no more requests").contains("GIT_TOKEN_GITHUB_TEST");
+            assertThat(setup.alertsAbout("no more requests")).isZero();
+            setup.refuse = 401;
+            setup.look();
+            setup.look();
+            assertThat(setup.alertsAbout("does not accept the token")).isOne();
+            setup.triggers.delete("t");
+            assertThat(setup.alertsAbout("trigger t")).isZero();
+        } finally {
+            approvals.withdraw("https://github.test/you/shop");
+        }
+    }
+
+    @Test
+    void aScheduleStartsOnceAlsoIfItWasMissedAndWaitsForTheRunBefore() throws Exception {
+        try (var setup = new TriggerSetup()) {
+            setup.save(Trigger.Event.SCHEDULE, "slow", null, "0 0 1 1 *", null);
+            assertThat(setup.view().nextAt()).isAfter(java.time.Instant.now());
+            setup.triggers.look();
+            assertThat(setup.items()).isEmpty();
+
+            setup.gitIsDown = true;
+            setup.look();
+            assertThat(setup.items()).isEmpty(); // tried again soon, which is no alert
+            assertThat(setup.view().nextAt()).isBefore(java.time.Instant.now().plusSeconds(61));
+            assertThat(setup.alertsAbout("git is down")).isZero();
+            setup.gitIsDown = false;
+            setup.look();
+            setup.triggers.look();
+            assertThat(setup.view().newest()).singleElement().extracting(TriggerStore.Item::state).isEqualTo("STARTED");
+            Thread.sleep(1000); // the next time has another second in its name
+            setup.look();
+            assertThat(setup.view().newest().getFirst().note()).contains("not over");
+            assertThat(setup.view().problem()).isNull();
+
+            setup.triggers.pause("t");
+            setup.look();
+            assertThat(setup.view().newest()).hasSize(2);
+            setup.triggers.resume("t");
+            assertThat(setup.view().nextAt()).isAfter(java.time.Instant.now());
+            setup.triggers.delete("t");
+            assertThat(setup.triggers.all()).isEmpty();
+        }
+    }
+
+    @Test
+    void refusesTriggersThatCouldNeverWork() throws Exception {
+        try (var setup = new TriggerSetup()) {
+            assertThatThrownBy(() -> setup.save(Trigger.Event.ISSUE, "gone", null, null, null)).hasMessageContaining("no workflow 'gone'");
+            assertThatThrownBy(() -> setup.save(Trigger.Event.ISSUE, "fix", null, null, null)).hasMessageContaining("Missing inputs");
+            assertThatThrownBy(() -> setup.save(Trigger.Event.ISSUE, "fix", "{commit}", null, null)).hasMessageContaining("{commit}, which is not one of");
+            assertThatThrownBy(() -> setup.save(Trigger.Event.SCHEDULE, "fix", "{number}", "@daily", null)).hasMessageContaining("does not have");
+            assertThatThrownBy(() -> setup.save(Trigger.Event.SCHEDULE, "slow", null, "@daily", "x")).hasMessageContaining("label");
+            assertThatThrownBy(() -> setup.save(Trigger.Event.ISSUE, "fix", "x", "@daily", null)).hasMessageContaining("schedule");
+            for (String wrong : List.of("", "0 9 * *", "0 0 9 * * *", "61 * * * *", "0 0 30 2 *")) {
+                assertThatThrownBy(() -> Triggers.next(wrong, "UTC")).as(wrong).isInstanceOf(BadRequestException.class);
+            }
+            assertThatThrownBy(() -> Triggers.next("@daily", "Mars/Base")).hasMessageContaining("no time zone");
+            var next = Triggers.next("30 9 * * 1-5", "Europe/Madrid").atZone(java.time.ZoneId.of("Europe/Madrid"));
+            assertThat(next.toLocalTime()).isEqualTo(java.time.LocalTime.of(9, 30));
+            assertThat(next.getDayOfWeek()).isLessThan(java.time.DayOfWeek.SATURDAY);
+            assertThat(setup.triggers.all()).isEmpty();
         }
     }
 }

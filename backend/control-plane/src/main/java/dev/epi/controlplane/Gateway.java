@@ -105,7 +105,7 @@ class Gateway {
         }
         List<String> missing = new ArrayList<>();
         for (EpiConfig.Secret secret : requests.secrets()) {
-            if (secret.name().startsWith(Secrets.GIT_TOKEN) || secret.name().equals(Budgets.WEBHOOK)) {
+            if (secret.name().startsWith(Secrets.GIT_TOKEN) || secret.name().equals(Alerts.WEBHOOK)) {
                 missing.add(secret.name() + " is for Epi itself and can't be requested");
             } else if (secret.name().equals(Secrets.AI_KEY)) {
                 missing.add(Secrets.AI_KEY + " can't be requested as a secret. Use 'ai: true'");
