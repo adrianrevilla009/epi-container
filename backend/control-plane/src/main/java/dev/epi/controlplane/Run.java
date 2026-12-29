@@ -5,6 +5,7 @@ import java.util.UUID;
 
 /**
  * {@code workspaceId} is null for a workflow. {@code branch} is what the workflow's changes should be called, or null if it keeps none.
+ * {@code cause} is what started the run if it was not a person, or null.
  * {@code outcome} is known once the work is over; {@code reason} explains anything but success.
  * {@code gitUrl} and {@code gitCommit} are null if the files came from the CLI.
  */
@@ -23,6 +24,7 @@ public record Run(
         String gitCommit,
         boolean pushed,
         UUID workspaceId,
+        String cause,
         Instant createdAt,
         Instant expiresAt,
         Instant finishedAt) {}

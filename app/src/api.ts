@@ -17,6 +17,8 @@ export interface Run {
   gitUrl: string | null;
   gitCommit: string | null;
   pushed: boolean;
+  /** What started it, if it was not a person. */
+  cause: string | null;
   createdAt: string;
   finishedAt: string | null;
 }
@@ -109,10 +111,46 @@ export interface Budget extends NewBudget {
 
 export interface Alert {
   id: number;
+  /** Nothing if it is not about a budget. */
+  percent: number | null;
   text: string;
   at: string;
   seen: boolean;
   problem: string | null;
+}
+
+export type TriggerEvent = "SCHEDULE" | "ISSUE" | "PULL_REQUEST";
+
+/** What starts a workflow without a person. */
+export interface TriggerSettings {
+  event: TriggerEvent;
+  url: string;
+  branch: string;
+  workflow: string;
+  runner: string;
+  inputs: Record<string, string>;
+  /** Empty for issues and pull requests, like the time zone. */
+  schedule: string;
+  zone: string;
+  label: string;
+}
+
+/** What a trigger started, or why it did not. */
+export interface TriggerItem extends Pick<Run, "outcome"> {
+  item: string;
+  state: "SKIPPED" | "STARTING" | "STARTED" | "FAILED";
+  note: string | null;
+  runId: string | null;
+  runState: State | null;
+  at: string;
+}
+
+export interface Trigger extends TriggerSettings {
+  name: string;
+  paused: boolean;
+  nextAt: string;
+  problem: string | null;
+  newest: TriggerItem[];
 }
 
 export interface Configuration extends MachineSettings {
@@ -214,6 +252,13 @@ export const api = {
   deleteConfiguration: (name: string) => call("DELETE", `/v1/configurations/${name}`),
   check: async (settings: MachineSettings): Promise<CheckResult> => (await call("POST", "/v1/configurations/check", settings)).json(),
   tryOut: async (settings: MachineSettings): Promise<Run> => (await call("POST", "/v1/configurations/try", settings)).json(),
+
+  triggers: () => get<Trigger[]>("/v1/triggers"),
+  saveTrigger: (name: string, settings: TriggerSettings) => call("PUT", `/v1/triggers/${name}`, settings),
+  deleteTrigger: (name: string) => call("DELETE", `/v1/triggers/${name}`),
+  actOnTrigger: (name: string, action: "pause" | "resume") => call("POST", `/v1/triggers/${name}/${action}`),
+  startTrigger: async (name: string, number: number | null): Promise<Run> =>
+    (await call("POST", `/v1/triggers/${name}/start`, { number })).json(),
 
   models: () => get<Model[]>("/v1/models"),
   claudeModels: () => get<string[]>("/v1/models/claude"),

@@ -292,8 +292,10 @@ class GitServer {
         String host = URI.create(url).getHost();
         // Servers don't say whether a private repository exists.
         boolean noAccess = String.valueOf(cause.getMessage()).matches("(?is).*(auth|not found|not permitted).*");
-        return new BadRequestException("Could not reach " + url + ": " + cause.getMessage() + (noAccess
-                ? ". If it is private, add a line " + tokenName(String.valueOf(host)) + "=... to ~/.epi/secrets" : ""));
+        String message = "Could not reach " + url + ": " + cause.getMessage();
+        return noAccess
+                ? new BadRequestException(message + ". If it is private, add a line " + tokenName(String.valueOf(host)) + "=... to ~/.epi/secrets")
+                : new UnreachableException(message);
     }
 
     /** Gives a git server its own token, and never to another server that it redirects to. */

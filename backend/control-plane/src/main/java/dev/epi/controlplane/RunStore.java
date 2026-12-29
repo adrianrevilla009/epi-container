@@ -50,6 +50,11 @@ public class RunStore {
         db.sql("update runs set workspace_id = ? where id = ?").params(workspace, id).update();
     }
 
+    /** @param cause what started it, if it was not a person */
+    public void setCause(UUID id, String cause) {
+        db.sql("update runs set cause = ? where id = ?").params(cause, id).update();
+    }
+
     /** @return the newest run of a workspace */
     public Optional<Run> newestOf(UUID workspace) {
         return db.sql("select * from runs where workspace_id = ? order by created_at desc limit 1")

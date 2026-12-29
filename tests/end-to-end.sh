@@ -254,6 +254,36 @@ branch=$(docker compose exec -T git git -C /tmp/git/demo.git branch --list 'epi/
 [ "$(docker compose exec -T git git -C /tmp/git/demo.git show "$branch:greeting.txt")" = $'Hello, Ada\nChecked' ] ||
   fail "the pushed branch is wrong"
 
+step "an issue and a pull request start their workflow, and only for whoever belongs to the repository"
+on_github() { docker compose exec -T git sh -c "cat >/tmp/$1"; }
+echo '[{"number": 1, "title": "Old", "author_association": "OWNER"}]' | on_github issues
+epi trigger save greet-issues https://git.test/you/demo.git greet --issues --input 'name={title}' --on "$where" --approve |
+  grep -q "new from now on" || fail "the trigger was not saved"
+cat <<'JSON' | on_github issues
+[{"number": 3, "title": "$(id)", "author_association": "MEMBER"},
+ {"number": 2, "title": "From a stranger", "author_association": "NONE", "user": {"login": "stranger"}},
+ {"number": 1, "title": "Old", "author_association": "OWNER"}]
+JSON
+started() { epi trigger list 2>/dev/null | sed -n "s/^  .*  $1  run //p" | grep .; }
+retry 100 started 3 || { epi trigger list; fail "nothing started"; }
+epi trigger list | grep "  2  skipped: stranger does not belong" || fail "it does not say why"
+if started 1; then fail "it started for an old issue"; fi
+run=$(started 3)
+retry 60 sh -c "'$root/bin/epi' logs $run | grep -qF 'Hello, \$(id)'" || fail "the title did not arrive"
+epi destroy "$run"
+commit=$(git -C "$TEST_DIR/demo" rev-parse asks-more)
+epi trigger save check-pulls https://git.test/you/demo.git long --pull-requests --on "$where" >/dev/null
+echo '[{"number": 4, "author_association": "OWNER", "head": {"sha": "'"$commit"'", "ref": "asks-more"}, "base": {"ref": "main"}}]' | on_github pulls
+# Its commit asks for another host than what was approved.
+refused() { epi trigger list 2>/dev/null | grep "4@${commit:0:10}  failed: .*need your approval"; }
+retry 100 refused || { epi trigger list; fail "what the pull request asks for was not refused"; }
+run=$(epi trigger start check-pulls --number 4 --approve 2>/dev/null) || fail "a person could not start it"
+epi trigger list | grep -q "4@${commit:0:10}  run $run" || fail "the new run is not listed"
+epi destroy "$run"
+epi trigger pause check-pulls && epi trigger list | grep -q "check-pulls .*paused" || fail "it is not paused"
+epi trigger delete check-pulls
+epi trigger delete greet-issues
+
 step "a configuration can be checked, and its machine tried out"
 epi config check https://git.test/config.git >"$work/check.log" || { cat "$work/check.log"; fail "a good one"; }
 grep -q "reach archive.ubuntu.com" "$work/check.log" || fail "it does not say what is asked for"

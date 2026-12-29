@@ -11,6 +11,7 @@ import { RunList } from "./RunList";
 import { RunPage } from "./RunPage";
 import { SharedSecrets } from "./Secrets";
 import { TerminalPage } from "./TerminalPage";
+import { Triggers } from "./Triggers";
 import { Workspaces } from "./Workspaces";
 import { OnLoggedOut } from "./shared";
 
@@ -18,6 +19,7 @@ const PAGES = [
   ["#/workspaces", "Workspaces"],
   ["#/configurations", "Configurations"],
   ["#/", "Runs"],
+  ["#/triggers", "Triggers"],
   ["#/models", "Models"],
   ["#/secrets", "Secrets"],
   ["#/approvals", "Approvals"],
@@ -70,6 +72,7 @@ function page(address: string) {
   if (workspace) return <TerminalPage key={workspace[1]} name={workspace[1]} />;
   switch (address) {
     case "#/configurations": return <Configurations />;
+    case "#/triggers": return <Triggers />;
     case "#/models": return <Models />;
     case "#/secrets": return <SharedSecrets />;
     case "#/new": return <NewRun />;

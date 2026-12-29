@@ -136,6 +136,40 @@ test("own models and budgets", async ({ page }) => {
   await expect(small).toHaveCount(0);
 });
 
+test("a trigger", async ({ page }) => {
+  await whenNetworkIsStill(() => page.goto("/"));
+  await page.getByLabel("Token").fill(process.env.EPI_TOKEN!);
+  await page.getByRole("button", { name: "Log in" }).click();
+  await page.getByRole("link", { name: "Triggers" }).click();
+  await page.getByRole("button", { name: "New trigger" }).click();
+  await page.getByLabel("Name").fill("nightly");
+  await page.getByLabel(/^Schedule/).fill("0 3 * *");
+  await page.getByLabel("Time zone").fill("Europe/Madrid");
+  await page.getByLabel("Git address").fill("https://git.test/you/demo");
+  await page.getByRole("button", { name: "Load the project" }).click();
+  await page.getByLabel("Workflow").selectOption("long");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("alert")).toContainText("five parts");
+  await page.getByLabel(/^Schedule/).fill("0 3 * * *");
+  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByRole("button", { name: "Approve and save" }).click();
+  const trigger = page.locator(".card", { has: page.getByRole("heading", { name: "nightly" }) });
+  await expect(trigger).toContainText("0 3 * * * (Europe/Madrid)");
+  await trigger.getByRole("button", { name: "Pause" }).click();
+  await expect(trigger).toContainText("Paused");
+
+  await trigger.getByRole("button", { name: "Start now" }).click();
+  await expect(page.locator(".facts")).toContainText("By the trigger nightly");
+  await page.getByRole("button", { name: "Destroy" }).click();
+  await page.getByRole("button", { name: "Destroy it and lose its work" }).click();
+  await expect(page.locator(".facts")).toContainText("Cancelled");
+  await page.getByRole("link", { name: "Triggers" }).click();
+  await expect(trigger.getByRole("listitem")).toContainText("Cancelled");
+  await trigger.getByRole("button", { name: "Delete" }).click();
+  await trigger.getByRole("button", { name: "Delete it" }).click();
+  await expect(trigger).toHaveCount(0);
+});
+
 test("a workspace with a terminal", async ({ page }) => {
   const problems: string[] = [];
   page.on("pageerror", (error) => problems.push(error.message));
