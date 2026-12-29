@@ -1,0 +1,44 @@
+package dev.epi.controlplane;
+
+import java.time.Duration;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+/**
+ * What a person decides about a machine. The rest is in its repository.
+ *
+ * @param branch empty for the default branch
+ * @param root whether it has root and Docker. Only a person says so, never the repository
+ * @param idleSeconds how long it may be idle before it is stopped
+ */
+record MachineSettings(String url, String branch, String runner, Long idleSeconds, Boolean root) {
+
+    private static final Pattern NAME = Pattern.compile("[a-z0-9][a-z0-9-]{0,39}");
+    private static final Duration SHORTEST_IDLE = Duration.ofSeconds(10);
+    private static final Duration LONGEST_IDLE = Duration.ofDays(7);
+
+    /** @return the same with defaults for what is null */
+    MachineSettings checked(Set<String> runners) {
+        if (url == null || url.isBlank()) {
+            throw new BadRequestException("url is required");
+        }
+        String where = runner == null ? "local" : runner;
+        if (!runners.contains(where)) {
+            throw new BadRequestException("There is no runner '" + where + "'. Available: " + String.join(", ", runners));
+        }
+        long idle = idleSeconds == null ? 30 * 60 : idleSeconds;
+        if (idle < SHORTEST_IDLE.toSeconds() || idle > LONGEST_IDLE.toSeconds()) {
+            throw new BadRequestException("The idle time must be between " + SHORTEST_IDLE.toSeconds() + " seconds and "
+                    + LONGEST_IDLE.toDays() + " days");
+        }
+        return new MachineSettings(GitServer.checked(url), branch == null ? "" : branch.strip(), where, idle,
+                Boolean.TRUE.equals(root));
+    }
+
+    static String checkedName(String name) {
+        if (name == null || !NAME.matcher(name).matches()) {
+            throw new BadRequestException("A name has up to 40 small letters, digits and '-', and starts with no '-'");
+        }
+        return name;
+    }
+}

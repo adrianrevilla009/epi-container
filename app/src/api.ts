@@ -65,25 +65,23 @@ export interface ProjectCost {
   aiCost: number;
 }
 
-export interface Workspace {
-  name: string;
+/** What a person decides about a machine. */
+export interface MachineSettings {
   url: string;
   branch: string;
   runner: string;
   idleSeconds: number;
   root: boolean;
+}
+
+export interface Configuration extends MachineSettings {
+  name: string;
+}
+
+export interface Workspace extends Configuration {
   state: "STOPPED" | "STARTING" | "RUNNING" | "STOPPING";
   run: string | null;
   problem: string | null;
-}
-
-export interface NewWorkspace {
-  name: string;
-  url: string;
-  branch: string;
-  runner: string;
-  idleSeconds: number;
-  root: boolean;
 }
 
 /** The project asks for something that nobody approved yet. */
@@ -165,13 +163,19 @@ export const api = {
 
   workspaces: () => get<Workspace[]>("/v1/workspaces"),
   workspace: (name: string) => get<Workspace>(`/v1/workspaces/${name}`),
-  createWorkspace: (workspace: NewWorkspace) => call("POST", "/v1/workspaces", workspace),
+  createWorkspace: (workspace: Configuration) => call("POST", "/v1/workspaces", workspace),
+  changeWorkspace: (name: string, change: Omit<MachineSettings, "url">) => call("PATCH", `/v1/workspaces/${name}`, change),
   startWorkspace: (name: string) => call("POST", `/v1/workspaces/${name}/start`),
   stopWorkspace: (name: string) => call("POST", `/v1/workspaces/${name}/stop`),
   deleteWorkspace: (name: string) => call("DELETE", `/v1/workspaces/${name}`),
-  secrets: (workspace: string) => get<{ name: string }[]>(`/v1/secrets?workspace=${workspace}`),
-  putSecret: (workspace: string, name: string, value: string) => call("PUT", "/v1/secrets", { workspace, name, value }),
-  deleteSecret: (workspace: string, name: string) => call("DELETE", `/v1/secrets?workspace=${workspace}&name=${name}`),
+  configurations: () => get<Configuration[]>("/v1/configurations"),
+  saveConfiguration: (name: string, settings: MachineSettings) => call("PUT", `/v1/configurations/${name}`, settings),
+  deleteConfiguration: (name: string) => call("DELETE", `/v1/configurations/${name}`),
+  /** Without a workspace, these are the secrets for all. */
+  secrets: (workspace?: string) => get<{ name: string }[]>(`/v1/secrets${workspace ? `?workspace=${workspace}` : ""}`),
+  putSecret: (workspace: string | undefined, name: string, value: string) => call("PUT", "/v1/secrets", { workspace, name, value }),
+  deleteSecret: (workspace: string | undefined, name: string) =>
+    call("DELETE", `/v1/secrets?name=${name}${workspace ? `&workspace=${workspace}` : ""}`),
   runners: () => get<string[]>("/v1/runners"),
   /** A browser can't add a header to a WebSocket, so the session goes as a protocol. */
   terminal(name: string, terminal: string): WebSocket {

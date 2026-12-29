@@ -6,14 +6,13 @@ import java.io.IOException;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.regex.Pattern;
+import java.util.function.Function;
 import org.springframework.stereotype.Service;
 
 /**
@@ -22,10 +21,6 @@ import org.springframework.stereotype.Service;
  */
 @Service
 class Workspaces {
-
-    private static final Pattern NAME = Pattern.compile("[a-z0-9][a-z0-9-]{0,39}");
-    static final Duration SHORTEST_IDLE = Duration.ofSeconds(10);
-    static final Duration LONGEST_IDLE = Duration.ofDays(7);
 
     enum State { STOPPED, STARTING, RUNNING, STOPPING }
 
@@ -52,28 +47,32 @@ class Workspaces {
         this.gateway = properties.gateway();
     }
 
-    View create(String name, String url, String branch, String runner, long idleSeconds, boolean root) {
-        if (name == null || !NAME.matcher(name).matches()) {
-            throw new BadRequestException("A name has up to 40 small letters, digits and '-', and starts with no '-'");
-        }
-        if (url == null || url.isBlank()) {
-            throw new BadRequestException("url is required");
-        }
-        if (!runs.runners().containsKey(runner)) {
-            throw new BadRequestException("There is no runner '" + runner + "'. Available: "
-                    + String.join(", ", runs.runners().keySet()));
-        }
-        if (idleSeconds < SHORTEST_IDLE.toSeconds() || idleSeconds > LONGEST_IDLE.toSeconds()) {
-            throw new BadRequestException("The idle time must be between " + SHORTEST_IDLE.toSeconds() + " seconds and "
-                    + LONGEST_IDLE.toDays() + " days");
-        }
+    View create(String name, MachineSettings request) {
+        MachineSettings.checkedName(name);
+        MachineSettings settings = request.checked(runs.runners().keySet());
         if (store.find(name).isPresent()) {
             throw new BadRequestException("There is a workspace '" + name + "' already");
         }
-        var workspace = new Workspace(UUID.randomUUID(), name, GitServer.checked(url),
-                branch == null ? "" : branch.strip(), runner, idleSeconds, root, null);
+        var workspace = new Workspace(UUID.randomUUID(), name, settings.url(), settings.branch(), settings.runner(),
+                settings.idleSeconds(), settings.root(), null);
         store.create(workspace);
         return view(workspace);
+    }
+
+    /** Changes what is not null, for the next start. The address stays, because the saved project folder came from it. */
+    View change(String name, MachineSettings change) {
+        if (change.url() != null) {
+            throw new BadRequestException("The address of a workspace can't be changed. Create another one");
+        }
+        return whileStopped(name, before -> {
+            var settings = new MachineSettings(before.url(),
+                    change.branch() == null ? before.branch() : change.branch(),
+                    change.runner() == null ? before.runner() : change.runner(),
+                    change.idleSeconds() == null ? before.idleSeconds() : change.idleSeconds(),
+                    change.root() == null ? before.root() : change.root()).checked(runs.runners().keySet());
+            store.change(before.id(), settings);
+            return view(name);
+        });
     }
 
     List<View> all() {
@@ -168,15 +167,24 @@ class Workspaces {
 
     /** Removes the workspace and what was saved of it. */
     void delete(String name) {
-        Workspace workspace = required(name);
+        whileStopped(name, workspace -> {
+            store.delete(workspace.id());
+            return null;
+        });
+    }
+
+    /** Does something that a start must not meet halfway. */
+    private <T> T whileStopped(String name, Function<Workspace, T> action) {
+        required(name);
         if (!busy.add(name)) {
             throw new BadRequestException(name + " is starting. Stop it first");
         }
         try {
+            Workspace workspace = required(name);
             if (view(workspace).state() != State.STOPPED) {
                 throw new BadRequestException(name + " is running. Stop it first");
             }
-            store.delete(workspace.id());
+            return action.apply(workspace);
         } finally {
             busy.remove(name);
         }

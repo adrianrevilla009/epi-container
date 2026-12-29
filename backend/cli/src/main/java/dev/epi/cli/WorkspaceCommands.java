@@ -3,11 +3,14 @@ package dev.epi.cli;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Callable;
+import picocli.CommandLine.ArgGroup;
 import picocli.CommandLine.Command;
+import picocli.CommandLine.Mixin;
 import picocli.CommandLine.Option;
 import picocli.CommandLine.Parameters;
 import tools.jackson.databind.JsonNode;
@@ -18,39 +21,110 @@ final class WorkspaceCommands {
     private WorkspaceCommands() {}
 
     @Command(name = "workspace", description = "Machines that you work in.", mixinStandardHelpOptions = true,
-            subcommands = {Create.class, ListAll.class, Start.class, Stop.class, Delete.class})
+            subcommands = {Create.class, Edit.class, ListAll.class, Start.class, Stop.class, Delete.class})
     static final class Workspace {}
 
-    @Command(name = "create", description = "Save a configuration for a machine.", mixinStandardHelpOptions = true)
+    /** The settings of a machine. What is not given stays out, so that the backend or a configuration decides it. */
+    static final class Settings {
+
+        @Option(names = "--branch", description = "A branch or tag. Empty: the repository's default branch")
+        String branch;
+
+        @Option(names = "--on", description = "Where to run, such as local or aws.")
+        String runner;
+
+        @Option(names = "--idle", description = "Stop the machine after this long without use, such as 45m or 2h.")
+        String idle;
+
+        @Option(names = "--root", negatable = true, description = "Give the machine root (sudo) and Docker. What runs"
+                + " in it can then take control of the computer, so only for repositories that you trust.")
+        Boolean root;
+
+        Map<String, Object> given() {
+            var given = new HashMap<String, Object>();
+            if (branch != null) {
+                given.put("branch", branch);
+            }
+            if (runner != null) {
+                given.put("runner", runner);
+            }
+            if (idle != null) {
+                given.put("idleSeconds", seconds(idle));
+            }
+            if (root != null) {
+                given.put("root", root);
+            }
+            return given;
+        }
+    }
+
+    @Command(name = "create", description = "Save a workspace, from an address or a saved configuration.",
+            mixinStandardHelpOptions = true)
     static final class Create implements Callable<Integer> {
 
         @Parameters(index = "0", description = "A short name, such as my-shop.")
         String name;
 
-        @Parameters(index = "1", description = "The repository's https address.")
-        String url;
+        @ArgGroup(multiplicity = "1")
+        From from;
 
-        @Option(names = "--branch", description = "A branch or tag. Default: the repository's default branch")
-        String branch = "";
+        @Mixin
+        Settings settings;
 
-        @Option(names = "--on", defaultValue = "local", description = "Where to run. Default: ${DEFAULT-VALUE}")
-        String runner;
+        static final class From {
 
-        @Option(names = "--idle", defaultValue = "30m",
-                description = "Stop the machine after this long without use, such as 45m or 2h. Default: ${DEFAULT-VALUE}")
-        String idle;
+            @Parameters(index = "1", description = "The repository's https address.")
+            String url;
 
-        @Option(names = "--root", description = "Give the machine root (sudo) and Docker. What runs in it can then"
-                + " take control of the computer, so only for repositories that you trust.")
-        boolean root;
+            @Option(names = "--config", description = "A configuration from: epi config list. Other options win over it.")
+            String configuration;
+        }
 
         @Override
         public Integer call() throws Exception {
-            Backend.connect().createWorkspace(Map.of("name", name, "url", url, "branch", branch, "runner", runner,
-                    "idleSeconds", seconds(idle), "root", root));
+            Backend backend = Backend.connect();
+            var workspace = new HashMap<String, Object>();
+            if (from.configuration == null) {
+                workspace.put("url", from.url);
+            } else {
+                JsonNode saved = ConfigurationCommands.find(backend, from.configuration);
+                workspace.put("url", saved.path("url").asString());
+                workspace.put("branch", saved.path("branch").asString());
+                workspace.put("runner", saved.path("runner").asString());
+                workspace.put("idleSeconds", saved.path("idleSeconds").asLong());
+                workspace.put("root", saved.path("root").asBoolean());
+            }
+            workspace.putAll(settings.given());
+            workspace.put("name", name);
+            backend.createWorkspace(workspace);
             System.out.println("Created. Start it with: epi workspace start " + name);
             return 0;
         }
+    }
+
+    @Command(name = "edit", description = "Change the settings of a stopped workspace. It keeps its project folder.",
+            mixinStandardHelpOptions = true)
+    static final class Edit implements Callable<Integer> {
+
+        @Parameters
+        String name;
+
+        @Mixin
+        Settings settings;
+
+        @Override
+        public Integer call() throws Exception {
+            if (settings.given().isEmpty()) {
+                throw new IllegalArgumentException("Say what to change: --branch, --on, --idle, --root or --no-root");
+            }
+            Backend.connect().changeWorkspace(name, settings.given());
+            System.out.println("Changed. It applies when you start it.");
+            return 0;
+        }
+    }
+
+    static String idle(JsonNode settings) {
+        return Duration.ofSeconds(settings.path("idleSeconds").asLong()).toString().substring(2).toLowerCase();
     }
 
     static long seconds(String text) {
@@ -74,8 +148,7 @@ final class WorkspaceCommands {
             System.out.printf("%-20s  %-8s  %-6s  %-6s  %s%n", "NAME", "STATE", "ON", "IDLE", "REPOSITORY");
             for (JsonNode each : Backend.connect().workspaces()) {
                 System.out.printf("%-20s  %-8s  %-6s  %-6s  %s%n", each.path("name").asString(),
-                        each.path("state").asString(), each.path("runner").asString(),
-                        Duration.ofSeconds(each.path("idleSeconds").asLong()).toString().substring(2).toLowerCase(),
+                        each.path("state").asString(), each.path("runner").asString(), idle(each),
                         LogPrinter.withoutControlCharacters(each.path("url").asString()));
             }
             return 0;

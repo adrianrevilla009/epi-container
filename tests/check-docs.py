@@ -20,10 +20,11 @@ def read(path):
 
 
 for file in (root / "backend/cli/src/main/java").rglob("*.java"):
-    group = {"SecretCommands.java": "secret ", "WorkspaceCommands.java": "workspace "}.get(file.name, "")
+    group = {"SecretCommands.java": "secret ", "WorkspaceCommands.java": "workspace ",
+             "ConfigurationCommands.java": "config "}.get(file.name, "")
     for annotation in re.findall(r'@Command\((.*?)\)\n', file.read_text(), re.S):
         name = re.search(r'name = "([^"]+)"', annotation)
-        if not name or "hidden = true" in annotation or name[1] in ("epi", "secret", "workspace"):
+        if not name or "hidden = true" in annotation or name[1] in ("epi", "secret", "workspace", "config"):
             continue
         command = name[1] if name[1] in ("shell", "ssh", "ssh-config") else group + name[1]
         need("command", f"epi {command}", re.search(rf"`epi {command}[` ]", guide) is not None)
@@ -57,7 +58,7 @@ for file in (root / "backend/control-plane/src/main/java").rglob("*.java"):
     if "@RestController" not in text or file.name == "InternalController.java":
         continue
     base = re.search(r'@RequestMapping\("([^"]+)"\)', text)
-    for path in re.findall(r'@(?:Get|Post|Put|Delete)Mapping(?:\((?:path = )?(?:"([^"]*)"|ApiToken\.LOGIN)?[^)]*\))?', text):
+    for path in re.findall(r'@(?:Get|Post|Put|Patch|Delete)Mapping(?:\((?:path = )?(?:"([^"]*)"|ApiToken\.LOGIN)?[^)]*\))?', text):
         address = (base[1] if base else "") + path
         if not address:
             continue

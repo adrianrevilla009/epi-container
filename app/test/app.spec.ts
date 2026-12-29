@@ -107,11 +107,26 @@ test("a workspace with a terminal", async ({ page }) => {
   await whenNetworkIsStill(() => page.goto("/"));
   await page.getByLabel("Token").fill(process.env.EPI_TOKEN!);
   await page.getByRole("button", { name: "Log in" }).click();
-  await page.getByRole("link", { name: "Workspaces" }).click();
-  await page.getByRole("button", { name: "New workspace" }).click();
-  await page.getByLabel("Name").fill("in-browser");
+  await page.getByRole("link", { name: "Configurations" }).click();
+  await page.getByRole("button", { name: "New configuration" }).click();
+  await page.getByLabel("Name").fill("demo-machine");
   await page.getByLabel("Git address").fill("https://git.test/demo.git");
+  await page.getByLabel(/^Stop after/).fill("45");
   await page.getByRole("button", { name: "Save" }).click();
+  await page.getByRole("link", { name: "New workspace" }).click();
+  await expect(page.getByLabel("Configuration")).toHaveValue("demo-machine");
+  await expect(page.getByLabel("Git address")).toHaveValue("https://git.test/demo.git");
+  await page.getByLabel("Name").fill("in-browser");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.locator(".facts")).toContainText("Stops after 45 min");
+
+  // Only what is changed changes, and the address can't.
+  await page.getByRole("button", { name: "Edit" }).click();
+  await expect(page.getByLabel("Git address")).toBeDisabled();
+  await page.getByLabel(/^Stop after/).fill("50");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.locator(".facts")).toContainText("https://git.test/demo.git");
+  await expect(page.locator(".facts")).toContainText("Stops after 50 min");
 
   await page.getByRole("button", { name: "Secrets" }).click();
   await page.getByLabel("Secret's name").fill("MCP_TOKEN");
@@ -143,5 +158,18 @@ test("a workspace with a terminal", async ({ page }) => {
   await page.getByRole("button", { name: "Delete" }).click({ timeout: 30_000 });
   await page.getByRole("button", { name: "Delete it and its files" }).click();
   await expect(page.getByRole("heading", { name: "in-browser" })).toHaveCount(0);
+
+  await page.getByRole("link", { name: "Configurations" }).click();
+  await page.getByRole("button", { name: "Delete" }).click();
+  await page.getByRole("button", { name: "Delete it" }).click();
+  await expect(page.getByRole("heading", { name: "demo-machine" })).toHaveCount(0);
+
+  await page.getByRole("link", { name: "Secrets" }).click();
+  await page.getByLabel("Secret's name").fill("SHARED_TOKEN");
+  await page.getByLabel("Value").fill("for-everything");
+  await page.getByRole("button", { name: "Save secret" }).click();
+  await expect(page.getByRole("list", { name: "Secrets of all" })).toHaveText(/SHARED_TOKEN/);
+  await page.getByRole("button", { name: "Remove" }).click();
+  await expect(page.getByRole("list", { name: "Secrets of all" })).not.toContainText("SHARED_TOKEN");
   expect(problems).toEqual([]);
 });

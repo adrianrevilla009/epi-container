@@ -2,8 +2,19 @@ import { useState, type FormEvent } from "react";
 import { api } from "./api";
 import { ErrorNote, useAction, usePolling } from "./shared";
 
-/** A workspace's own secrets. A value can be entered and removed, but is never shown again. */
-export function Secrets({ workspace }: { workspace: string }) {
+/** The page for the secrets that everything may ask for. */
+export function SharedSecrets() {
+  return (
+    <>
+      <h1>Secrets</h1>
+      <p>For all workspaces and runs. A workspace can have its own instead, under <a href="#/workspaces">Workspaces</a>.</p>
+      <div className="card"><Secrets /></div>
+    </>
+  );
+}
+
+/** A workspace's own secrets, or those for all. A value can be entered and removed, but is never shown again. */
+export function Secrets({ workspace }: { workspace?: string }) {
   const { value: secrets, error: loadError, reload } = usePolling(() => api.secrets(workspace), 60_000);
   const [name, setName] = useState("");
   const [value, setValue] = useState("");
@@ -22,11 +33,11 @@ export function Secrets({ workspace }: { workspace: string }) {
   return (
     <form className="secrets" onSubmit={save}>
       <p><small>
-        Kept encrypted. The machine gets one only if the repository asks for it in <code>.epi/epi.yaml</code> and
+        Kept encrypted. A machine gets one only if its repository asks for it in <code>.epi/epi.yaml</code> and
         you approve, and then as a placeholder. <code>ANTHROPIC_API_KEY</code> is for <code>ai: true</code>.
       </small></p>
       <ErrorNote text={loadError ?? error} />
-      <ul aria-label={`Secrets of ${workspace}`}>
+      <ul aria-label={`Secrets of ${workspace ?? "all"}`}>
         {secrets?.map((secret) => (
           <li key={secret.name}>
             <code>{secret.name}</code>{" "}

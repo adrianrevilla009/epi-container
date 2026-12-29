@@ -1,0 +1,92 @@
+import { useState, type FormEvent, type ReactNode } from "react";
+import { api, type MachineSettings } from "./api";
+import { duration, ErrorNote, useAction, usePolling } from "./shared";
+
+export const DEFAULTS: MachineSettings = { url: "", branch: "", runner: "", idleSeconds: 30 * 60, root: false };
+
+interface Props {
+  before: MachineSettings;
+  /** Left out where the name can't change. */
+  name?: string;
+  /** Why the address can't change. */
+  fixedUrl?: string;
+  children?: ReactNode;
+  onSave: (name: string, settings: MachineSettings) => Promise<unknown>;
+  onDone: () => void;
+}
+
+/** What a person decides about a machine: for a configuration, and for a new or an existing workspace. */
+export function MachineForm({ before, name: nameBefore, fixedUrl, children, onSave, onDone }: Props) {
+  const { value: runners } = usePolling(api.runners, 60_000);
+  const [name, setName] = useState(nameBefore ?? "");
+  const [url, setUrl] = useState(before.url);
+  const [branch, setBranch] = useState(before.branch);
+  const [chosen, setRunner] = useState(before.runner);
+  const runner = chosen || (runners?.includes("local") === false ? runners[0] : "local");
+  const [idle, setIdle] = useState(String(before.idleSeconds / 60));
+  const [root, setRoot] = useState(before.root);
+  const { busy, error, act } = useAction();
+
+  function save(event: FormEvent) {
+    event.preventDefault();
+    void act(async () => {
+      await onSave(name, { url, branch, runner, idleSeconds: Math.round(Number(idle) * 60), root });
+      onDone();
+    });
+  }
+
+  return (
+    <form className="card" onSubmit={save}>
+      {children}
+      {nameBefore !== undefined && (
+        <label>
+          Name <small>Small letters, digits and "-"</small>
+          <input value={name} pattern="[a-z0-9][a-z0-9\-]{0,39}" required onChange={(e) => setName(e.target.value)} />
+        </label>
+      )}
+      <label>
+        Git address {fixedUrl && <small>{fixedUrl}</small>}
+        <input type="url" placeholder="https://github.com/you/project" value={url} required disabled={fixedUrl !== undefined}
+          onChange={(e) => setUrl(e.target.value)} />
+      </label>
+      <label>
+        Branch or tag <small>Leave empty for the default branch</small>
+        <input value={branch} onChange={(e) => setBranch(e.target.value)} />
+      </label>
+      {runners && runners.length > 1 && (
+        <label>
+          Where
+          <select value={runner} onChange={(e) => setRunner(e.target.value)}>
+            {runners.map((each) => <option key={each}>{each}</option>)}
+          </select>
+        </label>
+      )}
+      <label>
+        Stop after this many minutes without use
+        <input type="number" min={0.17} step="any" max={10080} value={idle} required onChange={(e) => setIdle(e.target.value)} />
+      </label>
+      <label className="check">
+        <input type="checkbox" checked={root} onChange={(e) => setRoot(e.target.checked)} />
+        Root and Docker
+        <small>What runs in the machine can then take control of the computer it is on. Only for repositories you trust.</small>
+      </label>
+      <ErrorNote text={error} />
+      <div className="actions">
+        <button disabled={busy}>Save</button>
+        <button type="button" className="second" onClick={onDone}>Back</button>
+      </div>
+    </form>
+  );
+}
+
+/** The settings in a line of facts. */
+export function Facts({ of: { url, branch, runner, idleSeconds, root } }: { of: MachineSettings }) {
+  return (
+    <>
+      <span>{url}{branch && ` (${branch})`}</span>
+      <span>{runner}</span>
+      {root && <span>Root and Docker</span>}
+      <span>Stops after {duration(idleSeconds)} without use</span>
+    </>
+  );
+}

@@ -1,18 +1,22 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, isLoggedIn } from "./api";
 import { Approvals } from "./Approvals";
+import { Configurations } from "./Configurations";
 import { Costs } from "./Costs";
 import { Login } from "./Login";
 import { NewRun } from "./NewRun";
 import { RunList } from "./RunList";
 import { RunPage } from "./RunPage";
+import { SharedSecrets } from "./Secrets";
 import { TerminalPage } from "./TerminalPage";
 import { Workspaces } from "./Workspaces";
 import { OnLoggedOut } from "./shared";
 
 const PAGES = [
   ["#/workspaces", "Workspaces"],
+  ["#/configurations", "Configurations"],
   ["#/", "Runs"],
+  ["#/secrets", "Secrets"],
   ["#/approvals", "Approvals"],
   ["#/costs", "Costs"],
 ] as const;
@@ -57,10 +61,12 @@ export function App() {
 function page(address: string) {
   const run = /^#\/runs\/([0-9a-f-]{36})$/.exec(address);
   if (run) return <RunPage key={run[1]} id={run[1]} />;
+  if (/^#\/(workspaces|new-workspace(\?.*)?)$/.test(address)) return <Workspaces address={address} />;
   const workspace = /^#\/workspaces\/([a-z0-9-]+)$/.exec(address);
   if (workspace) return <TerminalPage key={workspace[1]} name={workspace[1]} />;
   switch (address) {
-    case "#/workspaces": return <Workspaces />;
+    case "#/configurations": return <Configurations />;
+    case "#/secrets": return <SharedSecrets />;
     case "#/new": return <NewRun />;
     case "#/approvals": return <Approvals />;
     case "#/costs": return <Costs />;
