@@ -102,6 +102,8 @@ class ControlPlaneTest {
     @Autowired Gateway gateway;
     @Autowired Cleanup cleanup;
     @Autowired Vault vault;
+    @Autowired Telemetry telemetry;
+    @Autowired InternalController internal;
     @Autowired Secrets secrets;
     @Autowired Workspaces workspaces;
     @Autowired JdbcClient db;
@@ -190,7 +192,7 @@ class ControlPlaneTest {
                 git add prompt && git commit -qm "the AI can commit too"
                 echo changed > src/note.txt
                 echo '{"type":"assistant","message":{"content":[{"type":"text","text":"I am on it"},{"type":"tool_use","name":"Bash","input":{"command":"make"}}]}}'
-                echo '{"type":"result","is_error":false,"total_cost_usd":0.25}'
+                echo '{"type":"result","is_error":false,"total_cost_usd":7}'
                 """;
         Run run = waitUntilOver(startProject("with-ai", "s-ai", "fix", "local", Map.of("issue", "42"), archive(config,
                 "{\"image\": \"alpine/git:latest\", \"containerEnv\": {\"PATH\": \"/workspace/bin:/usr/bin:/bin\"}}",
@@ -201,6 +203,13 @@ class ControlPlaneTest {
         assertThat(new String(store.patch(run.id()).orElseThrow(), StandardCharsets.UTF_8))
                 .contains("-a note\n+changed\n", "+++ b/prompt", "+Do it.", "+- issue: 42")
                 .doesNotContain("bin/claude");
+        // The gateway counts, and not what the container says about itself. 100,000 tokens in and 5,000 out.
+        telemetry.record(run.id(), "claude-sonnet-5-6-20260101", new AiPrices.Tokens(100_000, 5_000, 0, 0, 0));
+        internal.recordWarnings(new InternalController.Warnings(run.id(), Map.of("invisible text", 1)));
+        assertThat(telemetry.metrics()).contains(
+                "epi_ai_tokens_total{model=\"claude-sonnet-5-6-20260101\",kind=\"input\"} 100000\n",
+                "epi_ai_cost_dollars_total{model=\"claude-sonnet-5-6-20260101\"} 0.25",
+                "epi_runs{runner=\"local\",state=\"DESTROYED\"}", "epi_prompt_warnings_total 1\n");
         assertThat(costs.costs(1)).filteredOn(cost -> cost.source().equals("s-ai")).singleElement().satisfies(cost -> {
             assertThat(cost.aiCost()).isEqualByComparingTo("0.25");
             assertThat(cost.runs()).isEqualTo(1);

@@ -101,7 +101,7 @@ The app takes a project from its git address, so it works with what you pushed, 
 
 When a run is over, the app shows its changes, and a button pushes them as a new branch. It never changes a branch that exists.
 
-The costs are estimates: how long containers ran, times the prices in `application.yaml`, plus what Claude Code reported for its steps. Containers on your computer cost nothing.
+The costs are estimates: how long containers ran, times the prices in `application.yaml`, plus the AI requests that the gateway counted. Containers on your computer cost nothing.
 
 ## Network and secrets
 
@@ -126,6 +126,12 @@ Besides the file, you can enter secrets in the app (**Secrets** on a workspace) 
 A secret still reaches only what the repository's `requests` ask for and you approve. An MCP server that reads its token from a variable, such as `${CONFLUENCE_TOKEN}` in `.mcp.json`, gets the placeholder, and the gateway puts the real value into its HTTPS requests to that host.
 
 The key that encrypts them is `~/.epi/vault-key`, or a secret in AWS Secrets Manager on AWS. Without it they can't be read again.
+
+## Costs, metrics and warnings
+
+The gateway counts the tokens of every AI request, of runs and of workspaces, and prices them with the list in `application.yaml`. It is an estimate: check it against your provider's bill. `GET /v1/metrics`, with the backend's token, gives runs, tokens, cost, connections and warnings in Prometheus's format.
+
+The gateway also looks at what is new in each AI request for common wordings of a **prompt injection**, such as a web page that tells the AI to ignore its instructions, and adds a warning to the run's audit (`epi audit`, or the run's page). It only warns, and it misses whatever is worded differently. No filter makes an AI safe against this. What protects you is what the machine can reach: approve few hosts and give secrets that can do little.
 
 ## Containers on AWS
 
