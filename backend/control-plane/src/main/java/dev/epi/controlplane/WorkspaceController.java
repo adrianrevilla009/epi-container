@@ -1,5 +1,6 @@
 package dev.epi.controlplane;
 
+import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.util.List;
 import org.springframework.http.HttpStatus;
@@ -9,6 +10,7 @@ import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -17,13 +19,19 @@ class WorkspaceController {
 
     private final Workspaces workspaces;
     private final RunService runs;
+    private final Previews previews;
 
-    WorkspaceController(Workspaces workspaces, RunService runs) {
+    WorkspaceController(Workspaces workspaces, RunService runs, Previews previews) {
         this.workspaces = workspaces;
         this.runs = runs;
+        this.previews = previews;
     }
 
     record NewWorkspace(String name, String url, String branch, String runner, Long idleSeconds, Boolean root, String model) {}
+
+    record NewPreview(int port) {}
+
+    record Preview(String url) {}
 
     /** Where a workspace or a run can be. */
     @GetMapping("/v1/runners")
@@ -61,6 +69,21 @@ class WorkspaceController {
     @PostMapping("/v1/workspaces/{name}/stop")
     Workspaces.View stop(@PathVariable String name) {
         return workspaces.stop(name);
+    }
+
+    /** The ports on which something listens in the machine. */
+    @GetMapping("/v1/workspaces/{name}/ports")
+    List<Integer> ports(@PathVariable String name) {
+        RunService.Machine machine = workspaces.machine(name);
+        return machine.runner().ports(machine.container());
+    }
+
+    /** @return a link that opens the web app on a port once, within the next minutes */
+    @PostMapping("/v1/workspaces/{name}/previews")
+    Preview preview(@PathVariable String name, @RequestBody NewPreview request,
+            @RequestHeader("Authorization") String authorization, HttpServletRequest http) {
+        String code = previews.createCode(name, request.port(), authorization.substring(ApiToken.SCHEME.length()));
+        return new Preview(PreviewFilter.link(http, name, request.port(), code));
     }
 
     @DeleteMapping("/v1/workspaces/{name}")

@@ -170,7 +170,7 @@ test("a trigger", async ({ page }) => {
   await expect(trigger).toHaveCount(0);
 });
 
-test("a workspace with a terminal", async ({ page }) => {
+test("a workspace with a terminal and the preview of an app", async ({ page, browser }) => {
   const problems: string[] = [];
   page.on("pageerror", (error) => problems.push(error.message));
   await whenNetworkIsStill(() => page.goto("/"));
@@ -231,6 +231,38 @@ test("a workspace with a terminal", async ({ page }) => {
   await expect(screen).toContainText("shown-42");
   await page.getByRole("button", { name: "New terminal" }).click();
   await expect(screen).not.toContainText("shown-42");
+
+  // A small web app, whose page asks for a second answer.
+  await expect(page.getByText("Nothing listens on a port yet")).toBeVisible();
+  await page.locator(".xterm").click();
+  await page.keyboard.type(`cat >/tmp/app <<'END'
+read -r method path version
+while read -r line && [ \${#line} -gt 1 ]; do :; done
+printf 'HTTP/1.1 200 OK\\r\\nContent-Type: text/html\\r\\nConnection: close\\r\\n\\r\\n'
+case $path in
+  /data) echo "and its data" ;;
+  *) echo '<h1>From the app</h1><p></p><script>fetch("/data").then(a => a.text()).then(t => document.querySelector("p").append(t))</script>' ;;
+esac
+END
+nc -lk -p 3000 -e sh /tmp/app
+`);
+  const opened = page.waitForEvent("popup");
+  await page.getByRole("button", { name: "Open port 3000" }).click();
+  const app = await opened;
+  await expect(app.getByRole("heading", { name: "From the app" })).toBeVisible();
+  await expect(app.getByText("and its data")).toBeVisible();
+  const address = app.url();
+  expect(new URL(address).hostname).toBe("3000-in-browser.localhost");
+  expect(new URL(address).search).toBe("");
+  // It is a site of its own, which knows nothing of Epi.
+  expect(await app.evaluate(() => [localStorage.length, document.cookie, window.opener])).toEqual([0, "", null]);
+  await whenNetworkIsStill(() => app.reload());
+  await expect(app.getByRole("heading", { name: "From the app" })).toBeVisible();
+  const stranger = await (await browser.newContext()).newPage();
+  await whenNetworkIsStill(() => stranger.goto(address));
+  await expect(stranger.getByText("This preview is private")).toBeVisible();
+  await stranger.context().close();
+  await app.close();
 
   await page.getByRole("link", { name: "All workspaces" }).click();
   await page.getByRole("button", { name: "Stop" }).click();

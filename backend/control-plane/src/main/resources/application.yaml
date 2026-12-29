@@ -2,6 +2,10 @@ server:
   # Local mode: nothing outside this computer can connect.
   address: 127.0.0.1
   port: 7600
+  tomcat:
+    # Browsers send these as they are, and an app in a preview may use them.
+    relaxed-path-chars: "[,],|"
+    relaxed-query-chars: "[,],{,},|,^,\\,`"
 spring:
   application:
     name: epi

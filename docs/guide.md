@@ -4,7 +4,7 @@ Everything about using, configuring and changing Epi. Change this guide in the s
 
 - [What Epi is](#what-epi-is)
 - [Install and start](#install-and-start)
-- [Your first workspace](#workspaces), and [prebuilt ones](#prebuilt-workspaces) that start sooner
+- [Your first workspace](#workspaces), the [preview of a web app](#preview-of-a-web-app) in it, and [prebuilt ones](#prebuilt-workspaces) that start sooner
 - [A project's files](#a-projects-files) and [features](#features)
 - [Runs](#runs), and [triggers](#triggers) that start them
 - [Secrets](#network-and-secrets)
@@ -82,13 +82,30 @@ A configuration can also keep [prebuilt workspaces](#prebuilt-workspaces) ready.
 
 **Change a workspace** with **Edit** while it is stopped, or with `bin/epi workspace edit demo --idle 2h`. It keeps its project folder and secrets, and the change applies at the next start. A new branch only decides which configuration files the machine is made from: the project folder stays on the branch that it was on. The address can't be changed, because the project folder came from it.
 
-- **Idle** means that no SSH connection is open and nothing was typed or printed in a terminal for the time you set. A page that only shows a quiet terminal does not count.
+- **Idle** means that no SSH connection is open, no [preview](#preview-of-a-web-app) asked for anything, and nothing was typed or printed in a terminal for the time you set. A page that only shows a quiet terminal does not count.
 - **What is kept** between starts is the project folder, `/workspace`, with its git history. Everything else is lost, also the home folder, so a login or shell history there is gone after a stop.
 - **Changes to the configuration** in the repository apply at the next start, also those to the Dockerfile and its files. The project folder keeps your version of the files, so `git pull` there brings them up to date.
 - **Git push** works from inside if you added a `GIT_TOKEN_…` secret (below). The container only sees a placeholder.
 - A workspace stops by itself, and keeps its project folder, after 7 days at the latest, or after somewhat less than 8 hours on AWS, which ends every MicroVM then. Start it again to go on.
 
 A workspace needs only `.devcontainer/devcontainer.json`. Add `.epi/epi.yaml` for `resources`, `requests` and `hooks`. Claude Code finds its own files (`CLAUDE.md`, `.claude/`, `.mcp.json`) in the project folder.
+
+### Preview of a web app
+
+Start your web app in a workspace's terminal, as you do on your own computer. The workspace's page then lists the ports that something listens on, and **Open port 8080** shows the app in a new tab. From a terminal:
+
+```sh
+bin/epi preview demo         # prints a link. Add the port if the workspace has more than one
+```
+
+Pages, forms, uploads, WebSockets and the live reload of development servers work. Nothing has to be configured, and it makes no difference whether the app listens on `localhost` or on all addresses.
+
+- **Only you can open it.** The link works once, within 2 minutes. The browser that opened it can then use the preview for 12 hours, also after the workspace was stopped and started again. It ends sooner if you log out of the app, or if Epi restarts. Then open it from Epi again.
+- **Its address**, such as `http://8080-demo.localhost:7600`, leads to your own computer and works nowhere else. Each app has an address of its own, so its pages can't read Epi's pages or your login.
+- **Safari** may not find such addresses. Use Chrome, Edge or Firefox, or `bin/epi ssh demo -L 8080:localhost:8080` and then `http://localhost:8080`. Without Epi in between, that address is open to every program on your computer.
+- **What the page does happens in your browser, with your internet connection.** The [approved hosts](#network-and-secrets) limit the container, not the page. A page written by an AI, or by a package that the project uses, could send what the container knows to any address while you look at it. Secrets are only placeholders there. For a project that you don't trust, don't open the preview.
+- Each request counts as use of the workspace, so it does not stop for being idle. A page that asks for something again and again, left open, keeps the machine running. A silent WebSocket does not.
+- Ports 7070 and 7071 belong to Epi and can't be opened. Only HTTP works, so reach a database with `-L`.
 
 ### A configuration repository
 
@@ -377,6 +394,7 @@ It misses what is new or worded differently: when it knew the fingerprints of on
 | `epi config check <name or git address>` | Says what is wrong with its files. `--build` also tries to make the machine, `--approve` approves without asking. Options of `config save` win over the saved ones |
 | `epi config prebuild <name>` | Makes a new prebuilt project folder now. `--approve` approves without asking |
 | `epi config delete <name>` | Removes one. Workspaces made from it stay |
+| `epi preview <workspace> [port]` | Prints a link that opens a [web app](#preview-of-a-web-app) of a running workspace |
 | `epi workspace create <name> <git address>` | Saves a workspace. `--branch`, `--on`, `--idle 30m`, `--model`, `--root`. `--config <name>` instead of the address takes a configuration, and the other options win over it |
 | `epi workspace edit <name>` | Changes a stopped workspace. `--branch`, `--on`, `--idle`, `--model`, `--root` or `--no-root` |
 | `epi workspace list` | Shows your workspaces |
@@ -505,12 +523,14 @@ The app and CLI use this API on `http://127.0.0.1:7600`. Send `Authorization: Be
 | `GET`, `PUT`, `DELETE /v1/budgets` | Monthly budgets: `workspace` (none for everything), `dollars` and `stops` |
 | `GET /v1/alerts`, `POST /v1/alerts/seen`, `POST /v1/alerts/test` | The newest alerts, mark them as seen up to `newest`, and send a test |
 | `POST /v1/workspaces/{name}/start`, `/stop` | Start and stop it |
+| `GET /v1/workspaces/{name}/ports` | The ports on which something listens in it, while it runs |
+| `POST /v1/workspaces/{name}/previews` | A link that opens the web app on a `port` once |
 | `GET`, `PUT`, `DELETE /v1/secrets` | Names of secrets, set and remove. Values are never returned |
 | `GET /v1/costs` | Estimated costs by project |
 | `GET /v1/metrics` | Metrics in Prometheus's format |
 | `POST /login`, `POST /v1/login-codes`, `POST`, `DELETE /v1/session` | Logging in the app |
 
-Terminals and SSH go over a WebSocket at `/v1/workspaces/{name}/connect`. Addresses under `/internal/` are only for the proxy, AI route and obfuscator, on a port that is not published.
+Terminals and SSH go over a WebSocket at `/v1/workspaces/{name}/connect`. Every address under `<port>-<workspace>.localhost` belongs to the [app in that workspace](#preview-of-a-web-app), and the API does not exist there. Addresses under `/internal/` are only for the proxy, AI route and obfuscator, on a port that is not published.
 
 ## Containers on AWS
 
@@ -561,13 +581,15 @@ Runs then go on while your computer is off. `connect` needs [AWS's plugin for tu
 | `does not show this` for a trigger | The address is wrong, or the token can't read issues and pull requests. See [triggers](#triggers) |
 | A trigger does not start | `bin/epi trigger list` says why. Epi must be running |
 | `No prebuilt project folder is ready` in a workspace's log | The newest commit is not prebuilt yet, or that failed: see the configuration's card or `bin/epi config list`. The workspace started the normal way |
+| `No web app answers on port` in a preview | The app has stopped, or is still starting. Look at its terminal, then reload |
+| `This preview is private` | Open it from the workspace's page again: the 12 hours are over, you logged out, or Epi restarted |
 | The app does not open | `bin/epi-server logs`, and use a fresh link from `bin/epi app` |
 
 ## Working on Epi
 
 | Folder | What it is |
 | --- | --- |
-| `agent/` | The small Go program inside each container that runs the steps, keeps the terminals and serves SSH |
+| `agent/` | The small Go program inside each container that runs the steps, keeps the terminals, serves SSH and passes previews on |
 | `backend/schema/` | Reads and checks the project's files |
 | `backend/runner/` | The runner interface and its Docker and AWS versions, with tests that both must pass |
 | `backend/control-plane/` | The backend: API, run states, logs and cleanup |

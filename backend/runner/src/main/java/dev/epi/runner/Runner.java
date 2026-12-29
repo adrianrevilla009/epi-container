@@ -52,8 +52,9 @@ public interface Runner {
     void saveWorkspace(String containerId, long maxBytes, Path target);
 
     /**
-     * Connects to the Epi agent's program for a person: {@code ssh}, which speaks SSH, or
-     * {@code attach NAME}, which shows the terminal of that name and takes its frames.
+     * Connects to the Epi agent's program for a person: {@code ssh}, which speaks SSH,
+     * {@code attach NAME}, which shows the terminal of that name and takes its frames, or
+     * {@code preview PORT}, which takes HTTP requests for a web app in the container.
      */
     default Connection connect(String containerId, List<String> agentArguments, Connection.Listener listener) {
         throw new RunnerException("Connecting to a container is not supported on " + name() + " yet");
@@ -66,6 +67,9 @@ public interface Runner {
 
     /** How long nothing has been typed or printed in any terminal of the container. */
     Duration idleTerminals(String containerId);
+
+    /** The ports of the container on which something listens that {@code preview} can reach. */
+    List<Integer> ports(String containerId);
 
     void pause(String containerId);
 

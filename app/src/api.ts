@@ -266,6 +266,11 @@ export const api = {
   startWorkspace: (name: string) => call("POST", `/v1/workspaces/${name}/start`),
   stopWorkspace: (name: string) => call("POST", `/v1/workspaces/${name}/stop`),
   deleteWorkspace: (name: string) => call("DELETE", `/v1/workspaces/${name}`),
+  /** The ports on which something listens in a running workspace. */
+  ports: (name: string) => get<number[]>(`/v1/workspaces/${name}/ports`),
+  /** @returns an address that opens the web app on a port once */
+  preview: async (name: string, port: number): Promise<string> =>
+    (await (await call("POST", `/v1/workspaces/${name}/previews`, { port })).json()).url,
   configurations: () => get<Configuration[]>("/v1/configurations"),
   saveConfiguration: (name: string, settings: SavedSettings) => call("PUT", `/v1/configurations/${name}`, settings),
   prebuild: async (name: string): Promise<Run> => (await call("POST", `/v1/configurations/${name}/prebuild`)).json(),

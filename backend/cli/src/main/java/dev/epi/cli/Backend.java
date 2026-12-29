@@ -253,6 +253,17 @@ final class Backend {
         send(request("/v1/workspaces/" + name).DELETE());
     }
 
+    /** @return the ports on which something listens in a running workspace */
+    List<Integer> ports(String name) throws IOException, InterruptedException {
+        return json(send(request("/v1/workspaces/" + name + "/ports"))).valueStream().map(JsonNode::asInt).toList();
+    }
+
+    /** @return an address that opens the web app on a port of a running workspace, once */
+    String previewLink(String name, int port) throws IOException, InterruptedException {
+        return json(send(request("/v1/workspaces/" + name + "/previews").header("Content-Type", "application/json")
+                .POST(BodyPublishers.ofString(JSON.writeValueAsString(Map.of("port", port)))))).path("url").asString();
+    }
+
     JsonNode secrets(String workspace) throws IOException, InterruptedException {
         return json(send(request("/v1/secrets" + (workspace == null ? "" : "?workspace=" + workspace))));
     }

@@ -22,6 +22,9 @@ public abstract class AgentRunner implements Runner {
     /** Extra time for the agent to end a command that timed out and to report it. */
     private static final Duration EXEC_MARGIN = Duration.ofSeconds(30);
 
+    /** Project code can interfere with the agent, so what it says has limits. */
+    private static final int MOST_PORTS = 50;
+
     private final JsonMapper json = new JsonMapper();
 
     /**
@@ -58,6 +61,15 @@ public abstract class AgentRunner implements Runner {
                 new LimitedOutputStream(answer, 1 << 16), Duration.ofSeconds(20));
         // Project code can interfere with the agent, so this is only a hint.
         return Duration.ofSeconds(Math.max(0, json.readTree(answer.toByteArray()).path("idle_seconds").asLong()));
+    }
+
+    @Override
+    public List<Integer> ports(String containerId) {
+        var answer = new java.io.ByteArrayOutputStream();
+        call(containerId, new AgentRequest("GET", "/v1/ports", InputStream.nullInputStream(), 0),
+                new LimitedOutputStream(answer, 1 << 16), Duration.ofSeconds(20));
+        return json.readTree(answer.toByteArray()).path("ports").valueStream()
+                .map(port -> port.asInt(0)).filter(port -> port > 0 && port <= 65535).limit(MOST_PORTS).toList();
     }
 
     protected final ExecAnswer newExecAnswer(OutputListener output) {

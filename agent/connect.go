@@ -10,7 +10,7 @@ import (
 )
 
 // Where the backend can't start a program in the container, but can reach the agent, such as in a
-// MicroVM, the "ssh" and "attach" commands are WebSockets. AWS's address of a MicroVM passes on
+// MicroVM, the "ssh", "attach" and "preview" commands are WebSockets. AWS's address of a MicroVM passes on
 // WebSockets and no other upgraded connection.
 
 // accept makes a stream of bytes out of the request.

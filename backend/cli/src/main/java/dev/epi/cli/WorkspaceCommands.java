@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Callable;
+import java.util.stream.Collectors;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Mixin;
 import picocli.CommandLine.Option;
@@ -258,6 +259,35 @@ final class WorkspaceCommands {
             }
             start(Backend.connect(), name, false);
             return Ssh.run(name, List.of("-t"), List.of("/epi/agent", "attach", "-tty", terminal));
+        }
+    }
+
+    @Command(name = "preview", description = "Print a link that opens a web app of a running workspace in your browser.",
+            mixinStandardHelpOptions = true)
+    static final class Preview implements Callable<Integer> {
+
+        @Parameters(index = "0")
+        String name;
+
+        @Parameters(index = "1", arity = "0..1", description = "The app's port. Not needed if there is only one.")
+        Integer port;
+
+        @Override
+        public Integer call() throws Exception {
+            Backend backend = Backend.connect();
+            if (port == null) {
+                List<Integer> ports = backend.ports(name);
+                if (ports.isEmpty()) {
+                    throw new IOException("Nothing listens on a port in " + name + " yet. Start your app there first");
+                }
+                if (ports.size() > 1) {
+                    throw new IOException("Say which port: " + ports.stream().map(String::valueOf).collect(Collectors.joining(", ")));
+                }
+                port = ports.getFirst();
+            }
+            System.out.println(backend.previewLink(name, port));
+            System.err.println("The link works once, within 2 minutes. The page it opens then works for 12 hours.");
+            return 0;
         }
     }
 

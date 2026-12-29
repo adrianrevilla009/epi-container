@@ -6,10 +6,13 @@ import dev.epi.runner.docker.DockerRunner;
 import dev.epi.schema.EpiConfigParser;
 import java.time.Duration;
 import java.util.Map;
+import org.apache.tomcat.util.buf.EncodedSolidusHandling;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.ConfigurationPropertiesScan;
+import org.springframework.boot.tomcat.servlet.TomcatServletWebServerFactory;
+import org.springframework.boot.web.server.WebServerFactoryCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.core.annotation.Order;
 import org.springframework.scheduling.annotation.EnableScheduling;
@@ -32,6 +35,13 @@ public class ControlPlaneApplication {
     @Bean
     EpiConfigParser epiConfigParser() {
         return new EpiConfigParser();
+    }
+
+    /** An app in a preview may have an encoded "/" in its addresses. Epi's own API treats it like any other letter. */
+    @Bean
+    WebServerFactoryCustomizer<TomcatServletWebServerFactory> encodedSlashes() {
+        return server -> server.addConnectorCustomizers(connector ->
+                connector.setEncodedSolidusHandling(EncodedSolidusHandling.PASS_THROUGH.getValue()));
     }
 
     /** Not on AWS, where there is no Docker. */
