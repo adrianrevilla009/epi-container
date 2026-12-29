@@ -8,7 +8,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Callable;
-import picocli.CommandLine.ArgGroup;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Mixin;
 import picocli.CommandLine.Option;
@@ -65,29 +64,26 @@ final class WorkspaceCommands {
         @Parameters(index = "0", description = "A short name, such as my-shop.")
         String name;
 
-        @ArgGroup(multiplicity = "1")
-        From from;
+        @Parameters(index = "1", arity = "0..1", description = "The repository's https address, if there is no --config.")
+        String url;
+
+        @Option(names = "--config", description = "A configuration from: epi config list. Other options win over it.")
+        String configuration;
 
         @Mixin
         Settings settings;
 
-        static final class From {
-
-            @Parameters(index = "1", description = "The repository's https address.")
-            String url;
-
-            @Option(names = "--config", description = "A configuration from: epi config list. Other options win over it.")
-            String configuration;
-        }
-
         @Override
         public Integer call() throws Exception {
+            if ((url == null) == (configuration == null)) {
+                throw new IllegalArgumentException("Give either the repository's address or --config");
+            }
             Backend backend = Backend.connect();
             var workspace = new HashMap<String, Object>();
-            if (from.configuration == null) {
-                workspace.put("url", from.url);
+            if (configuration == null) {
+                workspace.put("url", url);
             } else {
-                JsonNode saved = ConfigurationCommands.find(backend, from.configuration);
+                JsonNode saved = ConfigurationCommands.find(backend, configuration);
                 workspace.put("url", saved.path("url").asString());
                 workspace.put("branch", saved.path("branch").asString());
                 workspace.put("runner", saved.path("runner").asString());
