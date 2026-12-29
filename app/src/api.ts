@@ -71,6 +71,7 @@ export interface Workspace {
   branch: string;
   runner: string;
   idleSeconds: number;
+  root: boolean;
   state: "STOPPED" | "STARTING" | "RUNNING" | "STOPPING";
   run: string | null;
   problem: string | null;
@@ -82,6 +83,7 @@ export interface NewWorkspace {
   branch: string;
   runner: string;
   idleSeconds: number;
+  root: boolean;
 }
 
 /** The project asks for something that nobody approved yet. */

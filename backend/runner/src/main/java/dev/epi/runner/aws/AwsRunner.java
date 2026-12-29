@@ -147,7 +147,7 @@ public final class AwsRunner extends AgentRunner {
     public String build(ImageBuild build, OutputListener output) {
         String connector = build.proxy() == null ? settings.closedConnector() : gatewayConnector();
         return image(build.key(), sizeFor(build.cpu(), build.memoryBytes()), connector, build.timeout(), output,
-                target -> ImageSource.write(build, agent(), target));
+                build.root(), target -> ImageSource.write(build, agent(), target));
     }
 
     private interface Source {
@@ -155,7 +155,8 @@ public final class AwsRunner extends AgentRunner {
     }
 
     /** @return the ARN of an image that is ready to use */
-    private String image(String key, int size, String connector, Duration timeout, OutputListener output, Source source) {
+    private String image(String key, int size, String connector, Duration timeout, OutputListener output, boolean root,
+            Source source) {
         // The agent is part of the image, so a new version of it needs new images.
         String name = prefix + sha256((key + "\0" + size + "\0" + sha256(agent())).getBytes(StandardCharsets.UTF_8)).substring(0, 40);
         Optional<GetMicrovmImageResponse> existing = findImage(name);
@@ -165,7 +166,7 @@ public final class AwsRunner extends AgentRunner {
         Instant start = Instant.now();
         if (existing.isEmpty() || !isInProgress(existing.get())) {
             existing.ifPresent(failed -> deleteImage(name));
-            createImage(name, size, connector, source);
+            createImage(name, size, connector, root, source);
         }
         GetMicrovmImageResponse image = null;
         while (image == null || isInProgress(image)) {
@@ -182,7 +183,7 @@ public final class AwsRunner extends AgentRunner {
         return image.imageArn();
     }
 
-    private void createImage(String name, int size, String connector, Source source) {
+    private void createImage(String name, int size, String connector, boolean root, Source source) {
         String object = "images/" + name + ".zip";
         Path archive = null;
         try {
@@ -196,6 +197,8 @@ public final class AwsRunner extends AgentRunner {
             delete(archive);
         }
         attempt("build the image", () -> aws.createMicrovmImage(image -> image
+                // Without this, AWS keeps capabilities that Docker inside the machine needs.
+                .additionalOsCapabilitiesWithStrings(root ? List.of("ALL") : List.of())
                 .name(name)
                 .codeArtifact(artifact -> artifact.uri("s3://" + settings.bucket() + "/" + object))
                 .baseImageArn(managed("microvm-image:al2023-1"))
@@ -257,7 +260,7 @@ public final class AwsRunner extends AgentRunner {
     public String create(ContainerSpec spec) {
         String connector = spec.usesGateway() ? gatewayConnector() : settings.closedConnector();
         String image = spec.image().startsWith("arn:") ? spec.image()
-                : image(spec.image(), sizeFor(spec.cpu(), spec.memoryBytes()), connector, IMAGE_TIMEOUT, (stream, data) -> { },
+                : image(spec.image(), sizeFor(spec.cpu(), spec.memoryBytes()), connector, IMAGE_TIMEOUT, (stream, data) -> { }, spec.root(),
                         target -> ImageSource.write(spec.image(), agent(), target));
         int seconds = (int) Math.clamp(spec.maxLifetime().toSeconds(), 1, MAX_SECONDS);
         // First, so that the run is on the list whatever happens next.

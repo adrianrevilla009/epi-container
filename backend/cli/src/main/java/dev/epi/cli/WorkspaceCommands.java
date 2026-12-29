@@ -40,10 +40,14 @@ final class WorkspaceCommands {
                 description = "Stop the machine after this long without use, such as 45m or 2h. Default: ${DEFAULT-VALUE}")
         String idle;
 
+        @Option(names = "--root", description = "Give the machine root (sudo) and Docker. What runs in it can then"
+                + " take control of the computer, so only for repositories that you trust.")
+        boolean root;
+
         @Override
         public Integer call() throws Exception {
             Backend.connect().createWorkspace(Map.of("name", name, "url", url, "branch", branch, "runner", runner,
-                    "idleSeconds", seconds(idle)));
+                    "idleSeconds", seconds(idle), "root", root));
             System.out.println("Created. Start it with: epi workspace start " + name);
             return 0;
         }
@@ -199,7 +203,14 @@ final class WorkspaceCommands {
 
         @Override
         public Integer call() throws Exception {
-            start(Backend.connect(), name, false);
+            // What a start prints must not mix with what the command prints.
+            var screen = System.out;
+            System.setOut(System.err);
+            try {
+                start(Backend.connect(), name, false);
+            } finally {
+                System.setOut(screen);
+            }
             var extra = new ArrayList<String>();
             forward.forEach(port -> extra.addAll(List.of("-L", port)));
             return Ssh.run(name, extra, command);

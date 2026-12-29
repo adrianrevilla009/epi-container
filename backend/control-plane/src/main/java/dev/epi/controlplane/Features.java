@@ -48,6 +48,23 @@ class Features {
     /** Where the files of a build's features go, inside its context. */
     static final String FOLDER = ".epi-features/";
 
+    /**
+     * For a machine whose owner gave it root: sudo and Docker, and an entry for the machine's user, without
+     * which sudo does not know it.
+     */
+    private static final String ROOT_AND_DOCKER = """
+            RUN command -v apt-get >/dev/null || { echo "Root and Docker need a Debian or Ubuntu image" >&2; exit 1; }
+            RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \\
+                sudo docker.io iptables \\
+                && { apt-get install -y --no-install-recommends docker-compose-v2 docker-buildx \\
+                    || apt-get install -y --no-install-recommends docker-compose; } && rm -rf /var/lib/apt/lists/*
+            RUN { getent passwd 10001 >/dev/null || echo "epi:x:10001:10001::/home/epi:/bin/bash" >>/etc/passwd; } \\
+                && { getent group 10001 >/dev/null || echo "epi:x:10001:" >>/etc/group; } \\
+                && echo "$(getent passwd 10001 | cut -d: -f1):*:19000:0:99999:7:::" >>/etc/shadow \\
+                && printf '#10001 ALL=(ALL:ALL) NOPASSWD: ALL\\nDefaults !env_reset\\n' >/etc/sudoers.d/epi \\
+                && chmod 440 /etc/sudoers.d/epi
+            """;
+
     private static final int LARGEST = 20 * 1024 * 1024;
     private static final int MOST = 30;
     private static final Pattern REFERENCE = Pattern.compile(
@@ -84,7 +101,7 @@ class Features {
      * @return the name of the new Dockerfile in the context, and a hash of everything that was added
      */
     Added add(List<DevContainer.Feature> features, Path context, Path project, String image, String dockerfile,
-            String target) {
+            String target, boolean root) {
         var all = new LinkedHashMap<String, Fetched>();
         features.forEach(feature -> fetch(feature, project, all, new ArrayList<>()));
         List<Fetched> ordered = inOrder(all);
@@ -105,6 +122,9 @@ class Features {
                 }
             }
             text.append("USER root\n");
+            if (root) {
+                text.append(ROOT_AND_DOCKER);
+            }
             for (int i = 0; i < ordered.size(); i++) {
                 Fetched feature = ordered.get(i);
                 for (var variable : feature.metadata().path("containerEnv").properties()) {

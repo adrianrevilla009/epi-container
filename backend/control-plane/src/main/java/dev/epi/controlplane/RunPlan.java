@@ -19,7 +19,8 @@ import java.util.regex.Pattern;
  * Everything needed to carry out a run, checked against the limits of this installation.
  *
  * @param setup prepares the container; the steps only start if all of it succeeds
- * @param beforeCollect runs even if a step failed; can be null
+ * @param beforeCollect runs even if a step failed; can be null. A workspace's runs before its machine stops
+ * @param root whether the machine has root and Docker
  * @param branch what the run's changes should be called, where {@code *} stands for the run; or null
  */
 record RunPlan(
@@ -31,7 +32,23 @@ record RunPlan(
         Map<String, String> environment,
         List<String> keepFiles,
         String branch,
-        EpiConfig.Requests requests) {
+        EpiConfig.Requests requests,
+        boolean root) {
+
+    /**
+     * Starts Docker in a machine that has it. The first part is what Docker's own image does, so that
+     * containers can be limited on newer kernels. The socket belongs to the machine's user.
+     */
+    private static final String START_DOCKER = """
+            sudo sh -c 'if [ -f /sys/fs/cgroup/cgroup.controllers ]; then
+              mkdir -p /sys/fs/cgroup/init
+              xargs -rn1 </sys/fs/cgroup/cgroup.procs >/sys/fs/cgroup/init/cgroup.procs 2>/dev/null
+              sed -e "s/ / +/g" -e "s/^/+/" </sys/fs/cgroup/cgroup.controllers >/sys/fs/cgroup/cgroup.subtree_control
+            fi
+            nohup dockerd --group 10001 >/var/log/dockerd.log 2>&1 &'
+            for i in $(seq 60); do docker info >/dev/null 2>&1 && exit 0; sleep 1; done
+            sudo tail -n 20 /var/log/dockerd.log
+            exit 1""";
 
     private static final Pattern BRANCH = Pattern.compile("[A-Za-z0-9][A-Za-z0-9_-]*([./][A-Za-z0-9*_-]+)*");
     /**
@@ -41,7 +58,7 @@ record RunPlan(
     private static final Pattern ADD = Pattern.compile("(?im)^\\s*(ONBUILD\\s+)?ADD\\s");
 
     /** The plan for a machine that a person works in: the image and its setup, without steps. */
-    static RunPlan workspace(Path archive, EpiConfigParser parser, EpiProperties.Limits limits) {
+    static RunPlan workspace(Path archive, EpiConfigParser parser, EpiProperties.Limits limits, boolean root) {
         Map<String, String> files = ProjectArchive.read(archive, Set.of(EpiConfigParser.FILE, DevContainer.FILE));
         if (!files.containsKey(DevContainer.FILE)) {
             throw new BadRequestException("The project has no " + DevContainer.FILE);
@@ -53,23 +70,37 @@ record RunPlan(
             checkBuild(container.build(), archive);
         }
         checkLimits(config.resources(), limits);
-        return new RunPlan(container, config.resources(), setup(config, container, limits), List.of(), null,
-                new TreeMap<>(container.environment()), List.of(), null, config.requests());
+        List<Task> setup = setup(config, container, limits);
+        if (root) {
+            setup.addFirst(Task.shell("docker", START_DOCKER, limits.maxHookDuration()));
+        }
+        Task preDestroy = config.hooks().preDestroy() == null ? null
+                : Task.shell("pre_destroy", config.hooks().preDestroy(), limits.maxHookDuration());
+        return new RunPlan(container, config.resources(), setup, List.of(), preDestroy,
+                new TreeMap<>(container.environment()), List.of(), null, config.requests(), root);
     }
 
     RunPlan withRequests(EpiConfig.Requests changed) {
-        return new RunPlan(container, resources, setup, steps, beforeCollect, environment, keepFiles, branch, changed);
+        return new RunPlan(container, resources, setup, steps, beforeCollect, environment, keepFiles, branch, changed, root);
     }
 
     RunPlan withEnvironment(Map<String, String> added) {
         var all = new TreeMap<>(environment);
         all.putAll(added);
-        return new RunPlan(container, resources, setup, steps, beforeCollect, all, keepFiles, branch, requests);
+        return new RunPlan(container, resources, setup, steps, beforeCollect, all, keepFiles, branch, requests, root);
     }
 
     private static List<Task> setup(EpiConfig config, DevContainer container, EpiProperties.Limits limits) {
         Duration hookTimeout = limits.maxHookDuration();
         List<Task> setup = new ArrayList<>();
+        if (config.hooks().preInit() != null) {
+            // Once for each project folder. What it made there, such as clones, is kept with the folder.
+            setup.add(Task.shell("pre_init", "[ -e .git/epi-initialized ] && exit 0\n(\n" + config.hooks().preInit()
+                    + "\n) && { [ ! -d .git ] || touch .git/epi-initialized; }", hookTimeout));
+        }
+        if (config.hooks().preConfigure() != null) {
+            setup.add(Task.shell("pre_configure", config.hooks().preConfigure(), hookTimeout));
+        }
         container.setup().forEach(part -> setup.add(new Task(part.name(), part.command(), hookTimeout, null, false)));
         if (config.hooks().afterStart() != null) {
             setup.add(Task.shell("after_start", config.hooks().afterStart(), hookTimeout));
@@ -117,7 +148,7 @@ record RunPlan(
                 : Task.shell("before_collect", config.hooks().beforeCollect(), hookTimeout);
         return new RunPlan(container, config.resources(), setup,
                 workflow.steps().stream().map(step -> Task.of(step, inputs)).toList(), beforeCollect,
-                environment(container, workflow, inputs), workflow.keep().files(), branch, config.requests());
+                environment(container, workflow, inputs), workflow.keep().files(), branch, config.requests(), false);
     }
 
     private static void checkBuild(DevContainer.Build build, Path archive) {

@@ -10,8 +10,9 @@ public record EpiConfig(Resources resources, Hooks hooks, Map<String, Workflow> 
 
     public record Resources(double cpu, long memoryBytes, Duration maxDuration) {}
 
-    /** Either command can be null. */
-    public record Hooks(String afterStart, String beforeCollect) {}
+    /** Any command can be null. */
+    public record Hooks(
+            String preInit, String preConfigure, String afterStart, String beforeCollect, String preDestroy) {}
 
     public record Workflow(List<String> inputs, List<Step> steps, Keep keep) {}
 

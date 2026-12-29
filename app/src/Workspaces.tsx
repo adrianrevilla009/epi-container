@@ -30,12 +30,13 @@ function New({ onDone }: { onDone: () => void }) {
   const [chosen, setRunner] = useState("");
   const runner = chosen || (runners?.includes("local") === false ? runners[0] : "local");
   const [idle, setIdle] = useState("30");
+  const [root, setRoot] = useState(false);
   const { busy, error, act } = useAction();
 
   function save(event: FormEvent) {
     event.preventDefault();
     void act(async () => {
-      await api.createWorkspace({ name, url, branch, runner, idleSeconds: Number(idle) * 60 });
+      await api.createWorkspace({ name, url, branch, runner, idleSeconds: Number(idle) * 60, root });
       onDone();
     });
   }
@@ -66,6 +67,11 @@ function New({ onDone }: { onDone: () => void }) {
       <label>
         Stop after this many minutes without use
         <input type="number" min={1} max={10080} value={idle} required onChange={(e) => setIdle(e.target.value)} />
+      </label>
+      <label className="check">
+        <input type="checkbox" checked={root} onChange={(e) => setRoot(e.target.checked)} />
+        Root and Docker
+        <small>What runs in the machine can then take control of the computer it is on. Only for repositories you trust.</small>
       </label>
       <ErrorNote text={error} />
       <div className="actions">
@@ -105,6 +111,7 @@ function Card({ workspace, onChange }: { workspace: Workspace; onChange: () => v
       <p className="facts">
         <span>{workspace.url}{workspace.branch && ` (${workspace.branch})`}</span>
         <span>{workspace.runner}</span>
+        {workspace.root && <span>Root and Docker</span>}
         <span>Stops after {duration(workspace.idleSeconds)} without use</span>
         <span className={`status ${state === "RUNNING" ? "good" : state === "STOPPED" ? "quiet" : "active"}`}>
           {state.charAt(0) + state.slice(1).toLowerCase()}

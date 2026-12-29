@@ -1,0 +1,2 @@
+# One project a line: its https address, then optionally a branch. They are cloned into projects/.
+# https://github.com/you/your-project

@@ -55,6 +55,16 @@ class ConfigTest {
     }
 
     @Test
+    void readsTheHooksOfAWorkspace() {
+        EpiConfig config = parser.parse("""
+                version: 1
+                hooks: { pre_init: a, pre_configure: b, after_start: c, before_collect: d, pre_destroy: e }
+                workflows: { t: { steps: [ { run: make } ] } }
+                """);
+        assertThat(config.hooks()).isEqualTo(new EpiConfig.Hooks("a", "b", "c", "d", "e"));
+    }
+
+    @Test
     void fillsInDefaults() {
         EpiConfig config = parser.parse("{version: 1, workflows: {test: {steps: [{run: make}]}}}");
         assertThat(config.resources()).isEqualTo(new EpiConfig.Resources(1, 2L << 30, Duration.ofHours(1)));

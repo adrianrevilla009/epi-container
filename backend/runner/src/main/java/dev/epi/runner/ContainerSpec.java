@@ -9,10 +9,17 @@ import java.util.UUID;
  * @param usesGateway whether the container may reach the gateway. It can never reach anything else
  * @param environment variables for everything that runs in the container
  * @param files read-only files for {@link #FILES}, by name
+ * @param root whether the user in the container may become root, and run containers in it
  */
 public record ContainerSpec(
         UUID runId, String image, double cpu, long memoryBytes, Duration maxLifetime,
-        boolean usesGateway, Map<String, String> environment, Map<String, byte[]> files) {
+        boolean usesGateway, Map<String, String> environment, Map<String, byte[]> files, boolean root) {
+
+    public ContainerSpec(UUID runId, String image, double cpu, long memoryBytes, Duration maxLifetime,
+            boolean usesGateway, Map<String, String> environment, Map<String, byte[]> files) {
+        this(runId, image, cpu, memoryBytes, maxLifetime, usesGateway, environment, files, false);
+    }
+
 
     public static final String FILES = "/epi/files/";
 }

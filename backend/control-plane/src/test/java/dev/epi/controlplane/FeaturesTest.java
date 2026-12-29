@@ -100,7 +100,7 @@ class FeaturesTest {
     private Map<String, String> add(List<DevContainer.Feature> features) throws IOException {
         Path context = temp.resolve("context.tar");
         Files.write(context, new byte[0]);
-        new Features(Set.of(host)).add(features, context, temp.resolve("no-project"), "node:22", null, null);
+        new Features(Set.of(host)).add(features, context, temp.resolve("no-project"), "node:22", null, null, false);
         var files = new LinkedHashMap<String, String>();
         try (var tar = new TarArchiveInputStream(Files.newInputStream(context))) {
             for (var entry = tar.getNextEntry(); entry != null; entry = tar.getNextEntry()) {
@@ -112,6 +112,26 @@ class FeaturesTest {
 
     private DevContainer.Feature feature(String name, Map<String, String> options) {
         return new DevContainer.Feature(host + "/all/" + name + ":1", options);
+    }
+
+    @Test
+    void aMachineWithRootGetsSudoAndDockerBeforeAnyFeature() throws IOException {
+        publish("tool", "{}");
+        Path context = temp.resolve("context.tar");
+        Files.write(context, new byte[0]);
+        new Features(Set.of(host)).add(List.of(feature("tool", Map.of())), context, temp.resolve("no-project"),
+                "ubuntu:24.04", null, null, true);
+        try (var tar = new TarArchiveInputStream(Files.newInputStream(context))) {
+            for (var entry = tar.getNextEntry(); entry != null; entry = tar.getNextEntry()) {
+                if (entry.getName().equals(".epi-features/Dockerfile")) {
+                    String text = new String(tar.readAllBytes(), StandardCharsets.UTF_8);
+                    assertThat(text).contains("sudo docker.io iptables", "/etc/sudoers.d/epi");
+                    assertThat(text.indexOf("sudo docker.io")).isLessThan(text.indexOf("COPY .epi-features/0/"));
+                    return;
+                }
+            }
+        }
+        throw new AssertionError("There is no Dockerfile");
     }
 
     @Test

@@ -48,6 +48,9 @@ label { display: grid; gap: 0.3rem; width: 100%; font-weight: 600; }
 label.inline { display: flex; align-items: center; gap: 0.5rem; width: auto; font-weight: 400; }
 label:has(small) { grid-template-columns: auto 1fr; align-items: baseline; }
 label:has(small) input { grid-column: 1 / -1; }
+label.check { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 0.2rem 0.5rem; }
+label.check input { grid-column: auto; width: auto; }
+label.check small { grid-column: 1 / -1; }
 input, select {
   font: inherit; font-weight: 400; color: inherit; background: var(--page); width: 100%;
   border: 1px solid var(--line); border-radius: 6px; padding: 0.45rem 0.6rem;

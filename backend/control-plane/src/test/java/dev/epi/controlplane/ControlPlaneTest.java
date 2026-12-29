@@ -564,7 +564,7 @@ class ControlPlaneTest {
 
     @Test
     void theVaultKeepsSecretsEncryptedAndTheWorkspacesOwnComesFirst() {
-        workspaces.create("vaulted", "https://git.test/vaulted.git", "", "local", 60);
+        workspaces.create("vaulted", "https://git.test/vaulted.git", "", "local", 60, false);
         UUID own = workspaces.id("vaulted");
         vault.put(null, "TOKEN", "for-all-of-them");
         vault.put(own, "TOKEN", " only-for-this-one ");

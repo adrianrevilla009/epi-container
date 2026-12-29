@@ -1,4 +1,4 @@
-"""A git server with one private project, for the test of the app."""
+"""A git server with private projects, for the tests."""
 
 import base64
 import os
@@ -48,7 +48,9 @@ class Git(BaseHTTPRequestHandler):
 
 # The project belongs to whoever runs the test, which git accepts only if it is told to.
 subprocess.run(["git", "config", "--global", "safe.directory", "*"], check=True)
-subprocess.run(["git", "clone", "-q", "--bare", "/test/demo", "/tmp/git/demo.git"], check=True)
+for project in ("demo", "config"):
+    if os.path.isdir(f"/test/{project}"):
+        subprocess.run(["git", "clone", "-q", "--bare", f"/test/{project}", f"/tmp/git/{project}.git"], check=True)
 server = ThreadingHTTPServer(("", 443), Git)
 context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 context.load_cert_chain("/test/cert.pem", "/test/key.pem")

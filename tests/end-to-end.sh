@@ -83,7 +83,34 @@ git -C "$TEST_DIR/demo" checkout -qb asks-more
 sed -i 's/service.test/second.test/' "$TEST_DIR/demo/.epi/epi.yaml"
 git -C "$TEST_DIR/demo" -c user.name=Test -c user.email=test@localhost commit -qam "Ask for another host"
 git -C "$TEST_DIR/demo" checkout -q -
-chmod -R a+rX "$TEST_DIR/demo"
+# The configuration repository of examples/, with an image that is quicker to build and one project to download.
+cp -r "$root/examples/config-repo" "$TEST_DIR/config"
+rm "$TEST_DIR/config/.devcontainer/devcontainer.json"
+cat >"$TEST_DIR/config/.devcontainer/devcontainer.json" <<'JSON'
+{ "build": { "dockerfile": "Dockerfile" } }
+JSON
+# Only https: what a test computer's own proxy may not let through otherwise.
+cat >"$TEST_DIR/config/.devcontainer/Dockerfile" <<'DOCKERFILE'
+FROM mcr.microsoft.com/devcontainers/base:noble
+COPY extra-ca.pem /usr/local/share/ca-certificates/extra.crt
+RUN update-ca-certificates && sed -i 's|http://|https://|g' /etc/apt/sources.list.d/*.sources
+DOCKERFILE
+cp "${EXTRA_CA:-/dev/null}" "$TEST_DIR/config/.devcontainer/extra-ca.pem"
+cat >"$TEST_DIR/config/.epi/epi.yaml" <<'YAML'
+version: 1
+resources: { cpu: 2, memory: 2gb, max_duration: 20m }
+hooks:
+  pre_init: sh scripts/pre-init.sh && echo once >>init.log
+  pre_configure: sh scripts/pre-configure.sh && echo again >>configure.log
+  pre_destroy: sh scripts/pre-destroy.sh >destroy.log
+requests:
+  network: [archive.ubuntu.com, security.ubuntu.com]
+YAML
+echo https://git.test/demo.git >>"$TEST_DIR/config/projects.txt"
+git -C "$TEST_DIR/config" init -q
+git -C "$TEST_DIR/config" add -A
+git -C "$TEST_DIR/config" -c user.name=Test -c user.email=test@localhost commit -qm "A configuration repository"
+chmod -R a+rX "$TEST_DIR/demo" "$TEST_DIR/config"
 cd "$work"
 
 step "one command starts everything"
@@ -241,6 +268,27 @@ start >/dev/null 2>&1
 retry 30 is_gone "$run" || fail "the container is still there"
 epi workspace start dev >/dev/null 2>&1 || fail "it did not start again"
 [ "$(inside 'cat more.txt')" = more ] || fail "what was not saved yet got lost"
+epi workspace stop dev 2>/dev/null || fail "it did not stop"
+epi workspace delete dev
+
+step "a configuration repository downloads its projects, with root and Docker where they were asked for"
+# The stand-in for AWS can't run Docker inside.
+rootful=$([ "$where" = local ] && echo --root || true)
+epi workspace create dev https://git.test/config.git --on "$where" $rootful >/dev/null
+epi workspace start dev --approve >"$work/start.log" 2>&1 || { cat "$work/start.log"; fail "it did not start"; }
+[ "$(inside 'git -C projects/demo log --format=%s | tail -1')" = "A demo project" ] || fail "the project was not cloned"
+if [ -n "$rootful" ]; then
+  [ "$(inside 'sudo id -u')" = 0 ] || fail "no root"
+  # An image made of the machine's own files, so that nothing has to be pulled.
+  inside 'tar -ch /bin/true $(ldd /bin/true | grep -o "/[^ )]*") 2>/dev/null | docker import - own >/dev/null &&
+    docker run --rm --network host own /bin/true && docker compose version >/dev/null && docker buildx version >/dev/null'
+else
+  inside '! sudo -n true 2>/dev/null' || fail "root without asking"
+fi
+epi workspace stop dev 2>/dev/null || fail "it did not stop"
+retry 90 is_state STOPPED || fail "it did not stop"
+hooks=$(inside 'cat init.log configure.log; test -f destroy.log && echo destroyed')
+[ "$hooks" = $'once\nagain\nagain\ndestroyed' ] || fail "the hooks did not run as they should: $hooks"
 epi workspace stop dev 2>/dev/null || fail "it did not stop"
 epi workspace delete dev
 

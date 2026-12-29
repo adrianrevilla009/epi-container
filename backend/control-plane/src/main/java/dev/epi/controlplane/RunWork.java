@@ -165,6 +165,9 @@ final class RunWork {
     private void holdWorkspace() throws InterruptedException {
         advance(RunState.PROVISIONING);
         plan.container().warnings().forEach(warning -> output.note("Warning: " + warning));
+        if (plan.root()) {
+            output.note("This machine has root and Docker: what runs in it can take control of the computer it is on");
+        }
         Duration lifetime = runner.longestLifetime().filter(limit -> limit.compareTo(WORKSPACE_LIFETIME) < 0)
                 .orElse(WORKSPACE_LIFETIME);
         // Early enough to save the project folder before the place takes the machine away.
@@ -204,6 +207,13 @@ final class RunWork {
             boolean old = Instant.now().isAfter(end);
             if (asked || idle || old) {
                 output.note(asked ? "Stopping" : idle ? "Stopping, because it is not in use" : "Stopping, because it is too old");
+                // Before saving, so that what it writes to the project folder is kept.
+                if (plan.beforeCollect() != null) {
+                    String problem = carryOut(plan.beforeCollect(), plan.beforeCollect().title());
+                    if (problem != null) {
+                        output.note("Before the machine stops: " + problem);
+                    }
+                }
                 if (save()) {
                     break;
                 }
@@ -236,7 +246,7 @@ final class RunWork {
     private void createContainer(Duration time) {
         Gateway.Access access = gateway.open(id, plan.requests());
         String image = plan.container().image();
-        if (image == null || !plan.container().features().isEmpty()) {
+        if (image == null || !plan.container().features().isEmpty() || plan.root()) {
             image = buildImage(access);
         }
         output.note("Creating a container from " + image);
@@ -244,7 +254,7 @@ final class RunWork {
         environment.putAll(access.environment());
         container = runner.create(new ContainerSpec(id, image, plan.resources().cpu(), plan.resources().memoryBytes(),
                 time.plus(limits.keepPaused()).plus(SELF_DESTRUCT_MARGIN),
-                access.proxy() != null, environment, access.files()));
+                access.proxy() != null, environment, access.files(), plan.root()));
     }
 
     /**
@@ -326,10 +336,12 @@ final class RunWork {
             String dockerfile = build == null ? null : build.dockerfile();
             String target = build == null ? null : build.target();
             String added = "";
-            if (!plan.container().features().isEmpty()) {
-                output.note("Fetching the features");
+            if (!plan.container().features().isEmpty() || plan.root()) {
+                if (!plan.container().features().isEmpty()) {
+                    output.note("Fetching the features");
+                }
                 Features.Added features = this.features.add(plan.container().features(), context, project,
-                        plan.container().image(), dockerfile, target);
+                        plan.container().image(), dockerfile, target, plan.root());
                 dockerfile = features.dockerfile();
                 target = null;
                 added = features.hash();
@@ -340,7 +352,9 @@ final class RunWork {
             output.note("Preparing the image from " + (build == null ? plan.container().image() : build.dockerfile()));
             return runner.build(new ImageBuild(id, key, context, dockerfile, target,
                     build == null ? Map.of() : build.arguments(), access.proxy(), plan.resources().cpu(),
-                    plan.resources().memoryBytes(), run.remaining()), output::output);
+                    plan.resources().memoryBytes(),
+                    // A workspace's time starts when its machine does, so until then it has no end.
+                    session == null ? run.remaining() : limits.maxDuration(), plan.root()), output::output);
         } catch (IOException e) {
             throw new RunnerException("Could not prepare the image", e);
         } finally {

@@ -17,6 +17,7 @@ import com.github.dockerjava.api.model.HostConfig;
 import com.github.dockerjava.api.model.LogConfig;
 import com.github.dockerjava.api.model.Network;
 import com.github.dockerjava.api.model.StreamType;
+import com.github.dockerjava.api.model.Volume;
 import com.github.dockerjava.core.DefaultDockerClientConfig;
 import com.github.dockerjava.core.DockerClientImpl;
 import com.github.dockerjava.httpclient5.ApacheDockerHttpClient;
@@ -169,10 +170,7 @@ public final class DockerRunner extends AgentRunner implements Closeable {
         String architecture = architectureOf(spec.image());
         HostConfig host = HostConfig.newHostConfig()
                 .withNetworkMode(spec.usesGateway() ? network(spec.runId()) : "none")
-                .withCapDrop(Capability.ALL)
-                .withSecurityOpts(List.of("no-new-privileges"))
-                .withPrivileged(false)
-                .withPidsLimit(MAX_PROCESSES)
+                .withPidsLimit(spec.root() ? MAX_PROCESSES * 8 : MAX_PROCESSES)
                 .withNanoCPUs((long) (spec.cpu() * 1_000_000_000L))
                 .withMemory(spec.memoryBytes())
                 .withMemorySwap(spec.memoryBytes())
@@ -180,9 +178,19 @@ public final class DockerRunner extends AgentRunner implements Closeable {
                 .withAutoRemove(true)
                 .withLogConfig(new LogConfig(LogConfig.LoggingType.JSON_FILE, Map.of("max-size", "1m", "max-file", "1")));
 
+        if (spec.root()) {
+            // Docker inside needs this. It takes away the wall between the container and this computer.
+            host.withPrivileged(true);
+        } else {
+            host.withPrivileged(false).withCapDrop(Capability.ALL).withSecurityOpts(List.of("no-new-privileges"));
+        }
+
         List<String> environment = new ArrayList<>(List.of("HOME=/home/epi"));
         spec.environment().forEach((name, value) -> environment.add(name + "=" + value));
         String id = attempt("create the container", () -> docker.createContainerCmd(spec.image())
+                // For the inner Docker's images, which it can't store well in the container's own files.
+                // The volume has no name, so it goes when the container does.
+                .withVolumes(spec.root() ? new Volume[] {new Volume("/var/lib/docker")} : new Volume[0])
                 .withName(nameOf(spec.runId()))
                 .withLabels(labels(spec.runId()))
                 .withHostConfig(host)

@@ -30,7 +30,7 @@ class Workspaces {
     enum State { STOPPED, STARTING, RUNNING, STOPPING }
 
     /** @param run the newest start, or null; {@code problem} says why that one failed */
-    record View(String name, String url, String branch, String runner, long idleSeconds, State state, UUID run,
+    record View(String name, String url, String branch, String runner, long idleSeconds, boolean root, State state, UUID run,
             String problem) {}
 
     private final WorkspaceStore store;
@@ -52,7 +52,7 @@ class Workspaces {
         this.gateway = properties.gateway();
     }
 
-    View create(String name, String url, String branch, String runner, long idleSeconds) {
+    View create(String name, String url, String branch, String runner, long idleSeconds, boolean root) {
         if (name == null || !NAME.matcher(name).matches()) {
             throw new BadRequestException("A name has up to 40 small letters, digits and '-', and starts with no '-'");
         }
@@ -71,7 +71,7 @@ class Workspaces {
             throw new BadRequestException("There is a workspace '" + name + "' already");
         }
         var workspace = new Workspace(UUID.randomUUID(), name, GitServer.checked(url),
-                branch == null ? "" : branch.strip(), runner, idleSeconds, null);
+                branch == null ? "" : branch.strip(), runner, idleSeconds, root, null);
         store.create(workspace);
         return view(workspace);
     }
@@ -93,7 +93,7 @@ class Workspaces {
             case DESTROYED -> State.STOPPED;
         };
         return new View(workspace.name(), workspace.url(), workspace.branch(), workspace.runner(), workspace.idleSeconds(),
-                state, run == null ? null : run.id(),
+                workspace.root(), state, run == null ? null : run.id(),
                 run != null && run.outcome() != null && run.outcome() != Outcome.SUCCEEDED ? run.reason() : null);
     }
 
@@ -128,7 +128,7 @@ class Workspaces {
             String token = GitServer.tokenName(host);
             // With a token for its server, the machine can fetch and push, through the proxy.
             boolean withToken = gateway.enabled() && secrets.find(token, workspace.id()).isPresent();
-            RunPlan plan = runs.planWorkspace(workspace.id(), source, project, requests -> withToken ? allow(requests, token, host) : requests);
+            RunPlan plan = runs.planWorkspace(workspace.id(), source, project, workspace.root(), requests -> withToken ? allow(requests, token, host) : requests);
             if (withToken) {
                 plan = plan.withEnvironment(Map.of(
                         "GIT_CONFIG_COUNT", "1",
