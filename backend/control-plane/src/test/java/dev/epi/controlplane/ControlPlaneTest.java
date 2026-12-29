@@ -205,7 +205,7 @@ class ControlPlaneTest {
                 .doesNotContain("bin/claude");
         // The gateway counts, and not what the container says about itself. 100,000 tokens in and 5,000 out.
         telemetry.record(run.id(), "claude-sonnet-5-6-20260101", new AiPrices.Tokens(100_000, 5_000, 0, 0, 0));
-        internal.recordWarnings(new InternalController.Warnings(run.id(), Map.of("invisible text", 1)));
+        internal.recordWarnings(new InternalController.Warnings(run.id(), Map.of("invisible text", 1), false));
         assertThat(telemetry.metrics()).contains(
                 "epi_ai_tokens_total{model=\"claude-sonnet-5-6-20260101\",kind=\"input\"} 100000\n",
                 "epi_ai_cost_dollars_total{model=\"claude-sonnet-5-6-20260101\"} 0.25",

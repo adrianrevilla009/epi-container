@@ -95,6 +95,7 @@ services:
       EPI_AI_URL: ${EPI_AI_URL:-https://api.anthropic.com}
       EPI_REPORT_URL: http://backend:7700/internal/ai/hidden
       EPI_SECRETS_FILE: /epi-home/secrets
+      EPI_GUARD: ${EPI_GUARD:-warn} # or block
     volumes:
       - ${EPI_HOME:-~/.epi}:/epi-home:ro
     networks: [gateway, outside]

@@ -54,6 +54,9 @@ public final class Obfuscator {
      * @param secretsFile {@code NAME=value} lines; need not exist
      * @param secretsVariable the same lines, instead of a file; or null
      */
+    /** Whether a request that looks like a prompt injection is refused, instead of only reported. */
+    boolean blocking;
+
     Obfuscator(String provider, URI report, Path secretsFile, String secretsVariable) {
         this.provider = provider;
         this.report = report;
@@ -65,6 +68,7 @@ public final class Obfuscator {
     public static void main(String[] args) throws IOException {
         var obfuscator = new Obfuscator(System.getenv("EPI_AI_URL"), URI.create(System.getenv("EPI_REPORT_URL")),
                 Path.of(System.getenv().getOrDefault("EPI_SECRETS_FILE", "/none")), System.getenv("EPI_SECRETS"));
+        obfuscator.blocking = "block".equals(System.getenv("EPI_GUARD"));
         obfuscator.start(new InetSocketAddress(System.getenv().getOrDefault("EPI_LISTEN_ADDRESS", "0.0.0.0"), 7800));
     }
 
@@ -106,9 +110,14 @@ public final class Obfuscator {
             try {
                 ObjectNode request = (ObjectNode) Messages.JSON.readTree(body);
                 model = request.path("model").asString(model);
-                Map<String, Integer> signs = Guard.signs(request);
+                Map<String, Integer> signs = blocking ? Guard.signsAnywhere(request) : Guard.signs(request);
                 if (!signs.isEmpty()) {
-                    tell("warnings", Map.of("run", run, "signs", signs));
+                    tell("warnings", Map.of("run", run, "signs", signs, "blocked", blocking));
+                    if (blocking) {
+                        refuse(exchange, 400, "Epi blocked this AI request, because it looks like a prompt injection: "
+                                + String.join(", ", signs.keySet()) + ". Start a new conversation to go on.");
+                        return;
+                    }
                 }
                 messages.hide(request);
                 body = Messages.JSON.writeValueAsBytes(request);
