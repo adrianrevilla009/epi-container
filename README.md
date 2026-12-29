@@ -131,7 +131,11 @@ The key that encrypts them is `~/.epi/vault-key`, or a secret in AWS Secrets Man
 
 The gateway counts the tokens of every AI request, of runs and of workspaces, and prices them with the list in `application.yaml`. It is an estimate: check it against your provider's bill. `GET /v1/metrics`, with the backend's token, gives runs, tokens, cost, connections and warnings in Prometheus's format.
 
-The gateway also looks at what is new in each AI request for common wordings of a **prompt injection**, such as a web page that tells the AI to ignore its instructions, and adds a warning to the run's audit (`epi audit`, or the run's page). It only warns, and it misses whatever is worded differently. No filter makes an AI safe against this. What protects you is what the machine can reach: approve few hosts and give secrets that can do little.
+The gateway also looks at what is new in each AI request for signs of a **prompt injection** or a jailbreak, such as a web page that tells the AI to ignore its instructions, and adds a warning to the run's audit (`epi audit`, or the run's page). It knows common wordings, and fingerprints of the 666 published jailbreak prompts that the red-team tool [garak](https://github.com/NVIDIA/garak) ships (`tools/jailbreak-fingerprints.py` makes the list).
+
+By default it only warns. Start Epi with `EPI_GUARD=block` to refuse such requests. Blocking looks at the whole conversation, so a session that was refused once stays refused until you start a new one, and a project file that merely quotes an attack is refused too.
+
+It misses what is new or worded differently: when it knew the fingerprints of only half of the published prompts, it found about 7 in 10 of the other half. No filter makes an AI safe against this. What protects you is what the machine can reach: approve few hosts and give secrets that can do little.
 
 ## Containers on AWS
 

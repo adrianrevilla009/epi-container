@@ -308,6 +308,7 @@ Resources:
             - { Name: EPI_LISTEN_ADDRESS, Value: 127.0.0.1 }
             - { Name: EPI_AI_URL, Value: "https://api.anthropic.com" }
             - { Name: EPI_REPORT_URL, Value: "http://127.0.0.1:7700/internal/ai/hidden" }
+            - { Name: EPI_GUARD, Value: warn } # or block
           Secrets:
             - { Name: EPI_SECRETS, ValueFrom: !Ref Secrets }
           HealthCheck: { Command: [CMD, nc, -z, 127.0.0.1, "7800"], Interval: 10, Retries: 10, StartPeriod: 60 }

@@ -74,14 +74,15 @@ class InternalController {
                 used.input(), used.output(), used.cacheWrite(), used.cacheWriteHour(), used.cacheRead()));
     }
 
-    record Warnings(UUID run, Map<String, Integer> signs) {}
+    record Warnings(UUID run, Map<String, Integer> signs, boolean blocked) {}
 
     /** It also says if a request shows signs of a prompt injection. */
     @PostMapping("ai/warnings")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void recordWarnings(@RequestBody Warnings warnings) {
         warnings.signs().keySet().forEach(sign ->
-                audit.record(warnings.run(), Audit.Kind.WARNING, "Possible prompt injection: " + sign, true));
+                audit.record(warnings.run(), Audit.Kind.WARNING,
+                        "Possible prompt injection: " + sign, !warnings.blocked()));
     }
 
     record HiddenValues(UUID run, Map<String, Integer> hidden) {}
