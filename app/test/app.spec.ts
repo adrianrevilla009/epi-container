@@ -182,9 +182,17 @@ test("a workspace with a terminal", async ({ page }) => {
   await page.getByLabel("Git address").fill("https://git.test/demo.git");
   await page.getByLabel(/^Stop after/).fill("45");
   await page.getByRole("button", { name: "Save" }).click();
+
+  await page.getByRole("button", { name: "Edit" }).click();
+  await page.getByLabel("Prebuilt workspaces").check();
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("listitem").filter({ hasText: "GIT_TOKEN_GIT_TEST" })).toBeVisible();
+  await page.getByRole("button", { name: "Approve and save" }).click();
+  await expect(page.getByRole("list", { name: "Prebuilt workspaces" })).toContainText("Ready", { timeout: 60_000 });
+  await expect(page.getByRole("button", { name: "Prebuild now" })).toBeVisible();
   await page.getByRole("button", { name: "Check" }).click();
   await expect(page.getByText("The files are valid")).toBeVisible();
-  await expect(page.getByRole("listitem")).toContainText(["reach service.test"]);
+  await expect(page.getByRole("status").getByRole("listitem")).toContainText(["reach service.test"]);
   await expect(page.getByRole("button", { name: "Test the build too" })).toBeVisible();
   await page.getByRole("link", { name: "New workspace" }).click();
   await expect(page.getByLabel("Configuration")).toHaveValue("demo-machine");
@@ -208,9 +216,7 @@ test("a workspace with a terminal", async ({ page }) => {
   await expect(page.getByRole("list", { name: "Secrets of in-browser" })).toContainText("MCP_TOKEN");
   await expect(page.getByLabel("Value")).toHaveValue("");
 
-  await page.getByRole("button", { name: "Start" }).click();
-  await expect(page.getByRole("listitem").filter({ hasText: "GIT_TOKEN_GIT_TEST" })).toBeVisible();
-  await page.getByRole("button", { name: "Approve and start" }).click();
+  await page.getByRole("button", { name: "Start" }).click(); // approved with the configuration
   await page.getByRole("link", { name: "Open" }).click();
 
   const screen = page.locator(".xterm-rows");

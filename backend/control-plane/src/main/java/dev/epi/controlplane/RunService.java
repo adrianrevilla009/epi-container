@@ -15,6 +15,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Semaphore;
+import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -82,16 +83,34 @@ public class RunService {
             delete(archive);
             throw e;
         }
-        return launch(project, source, workflow, runnerName, inputs, archive, plan, origin);
+        return launch(project, source, workflow, runnerName, inputs, archive, plan, origin, List.of(archive), work -> {});
+    }
+
+    /**
+     * What a machine is made from, read from one commit and checked.
+     *
+     * @param files the files of the commit; the method that starts the machine takes over the file and deletes it
+     */
+    record Prepared(String source, RunPlan plan, Origin origin, Path files) {
+
+        String name() {
+            return source.substring(source.lastIndexOf('/') + 1);
+        }
     }
 
     /**
      * Prepares the machine of a workspace, and destroys it once that worked or failed.
      *
+     * @param workflow what the run is called
      * @param content the project folder; this method takes over the file and deletes it
+     * @param keeper gets the project folder if it worked; or null
      */
-    Run startTrial(String project, String source, String runnerName, Path content, RunPlan plan, Origin origin) {
-        return launch(project, source, "check", runnerName, Map.of(), content, plan, origin);
+    Run startTrial(String workflow, String runnerName, Path content, Prepared ready, RunWork.FolderKeeper keeper) {
+        return launch(ready.name(), ready.source(), workflow, runnerName, Map.of(), content, ready.plan(), ready.origin(),
+                List.of(content, ready.files()), work -> {
+                    work.buildImageFrom(ready.files());
+                    work.keepFolder(keeper);
+                });
     }
 
     /** Says why a run could not start now, by throwing it. */
@@ -101,7 +120,7 @@ public class RunService {
     }
 
     private Run launch(String project, String source, String workflow, String runnerName, Map<String, String> inputs,
-            Path archive, RunPlan plan, Origin origin) {
+            Path archive, RunPlan plan, Origin origin, List<Path> temporary, Consumer<RunWork> more) {
         boolean started = false;
         try {
             Runner runner = runner(runnerName);
@@ -117,13 +136,15 @@ public class RunService {
                 active.remove(id);
                 throw e;
             }
-            launch(id, activeRun, runner, archive, new RunWork(id, activeRun, plan, inputs, runner, archive, null,
-                    store, gateway, savedRuns, limits, features));
+            var work = new RunWork(id, activeRun, plan, inputs, runner, archive, null, store, gateway, savedRuns, limits,
+                    features);
+            more.accept(work);
+            launch(id, activeRun, runner, temporary, work);
             started = true;
             return run;
         } finally {
             if (!started) {
-                delete(archive);
+                temporary.forEach(RunService::delete);
             }
         }
     }
@@ -133,31 +154,36 @@ public class RunService {
      *
      * @param content what the project folder starts with; this method takes over the file
      * @param temporary whether {@code content} is deleted when the run is over
+     * @param note the first line of its log; or null
      */
-    Run startWorkspace(Workspace workspace, String source, Path content, boolean temporary, RunPlan plan, Origin origin) {
-        Runner runner = runner(workspace.runner());
+    Run startWorkspace(Workspace workspace, Path content, boolean temporary, Prepared ready, String note) {
+        RunPlan plan = ready.plan();
+        List<Path> files = temporary ? List.of(content, ready.files()) : List.of(ready.files());
         UUID id = UUID.randomUUID();
         var activeRun = new ActiveRun();
         active.put(id, activeRun);
         boolean started = false;
         try {
-            Run run = store.create(id, workspace.name(), source, "workspace", workspace.runner(), null,
-                    plan.resources(), origin);
+            Runner runner = runner(workspace.runner());
+            Run run = store.create(id, workspace.name(), ready.source(), "workspace", workspace.runner(), null,
+                    plan.resources(), ready.origin());
             store.setWorkspace(id, workspace.id());
             var work = new RunWork(id, activeRun, plan, Map.of(), runner, content, null, store, gateway, savedRuns, limits,
                     features);
             var session = new WorkspaceSession(workspace.id(), Duration.ofSeconds(workspace.idleSeconds()));
             work.workIn(session, workspaces);
+            work.buildImageFrom(ready.files());
+            if (note != null) {
+                work.note(note);
+            }
             sessions.put(id, session);
-            launch(id, activeRun, runner, temporary ? content : null, work);
+            launch(id, activeRun, runner, files, work);
             started = true;
             return store.find(run.id()).orElseThrow();
         } finally {
             if (!started) {
                 active.remove(id);
-                if (temporary) {
-                    delete(content);
-                }
+                files.forEach(RunService::delete);
             }
         }
     }
@@ -218,8 +244,8 @@ public class RunService {
         return plan.withAi(new Gateway.Ai("", localOnly));
     }
 
-    /** @param temporary deleted at the end; null if there is nothing to delete */
-    private void launch(UUID id, ActiveRun run, Runner runner, Path temporary, RunWork work) {
+    /** @param temporary deleted at the end */
+    private void launch(UUID id, ActiveRun run, Runner runner, List<Path> temporary, RunWork work) {
         works.put(id, work);
         run.start(Thread.ofVirtual().name("run-" + id).unstarted(() -> {
             try {
@@ -227,9 +253,7 @@ public class RunService {
             } finally {
                 works.remove(id);
                 sessions.remove(id);
-                if (temporary != null) {
-                    delete(temporary);
-                }
+                temporary.forEach(RunService::delete);
                 active.remove(id);
             }
         }));
@@ -269,7 +293,7 @@ public class RunService {
             Runner runner = runner(run.runner());
             SavedRuns.SavedRun saved = savedRuns.load(id);
             RunPlan plan = plan(run.source(), run.workflow(), saved.inputs(), saved.project());
-            launch(id, activeRun, runner, null, new RunWork(id, activeRun, plan, saved.inputs(), runner, saved.project(),
+            launch(id, activeRun, runner, List.of(), new RunWork(id, activeRun, plan, saved.inputs(), runner, saved.project(),
                     saved, store, gateway, savedRuns, limits, features));
             started = true;
         } finally {

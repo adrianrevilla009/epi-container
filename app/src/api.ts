@@ -153,11 +153,30 @@ export interface Trigger extends TriggerSettings {
   newest: TriggerItem[];
 }
 
-export interface Configuration extends MachineSettings {
-  name: string;
+export interface SavedSettings extends MachineSettings {
+  /** Whether a project folder is kept ready for new workspaces. */
+  prebuild: boolean;
 }
 
-export interface Workspace extends Configuration {
+/** A project folder that is ready before somebody needs it. */
+export interface Prebuild {
+  id: string;
+  /** Nothing if the repository could not be read. */
+  gitCommit: string | null;
+  at: string;
+  runId: string | null;
+  state: "BUILDING" | "READY" | "FAILED" | "EXPIRED";
+  problem: string | null;
+}
+
+export interface Configuration extends SavedSettings {
+  name: string;
+  /** The newest first. */
+  prebuilds: Prebuild[];
+}
+
+export interface Workspace extends MachineSettings {
+  name: string;
   state: "STOPPED" | "STARTING" | "RUNNING" | "STOPPING";
   run: string | null;
   problem: string | null;
@@ -242,13 +261,14 @@ export const api = {
 
   workspaces: () => get<Workspace[]>("/v1/workspaces"),
   workspace: (name: string) => get<Workspace>(`/v1/workspaces/${name}`),
-  createWorkspace: (workspace: Configuration) => call("POST", "/v1/workspaces", workspace),
+  createWorkspace: (workspace: MachineSettings & { name: string }) => call("POST", "/v1/workspaces", workspace),
   changeWorkspace: (name: string, change: Omit<MachineSettings, "url">) => call("PATCH", `/v1/workspaces/${name}`, change),
   startWorkspace: (name: string) => call("POST", `/v1/workspaces/${name}/start`),
   stopWorkspace: (name: string) => call("POST", `/v1/workspaces/${name}/stop`),
   deleteWorkspace: (name: string) => call("DELETE", `/v1/workspaces/${name}`),
   configurations: () => get<Configuration[]>("/v1/configurations"),
-  saveConfiguration: (name: string, settings: MachineSettings) => call("PUT", `/v1/configurations/${name}`, settings),
+  saveConfiguration: (name: string, settings: SavedSettings) => call("PUT", `/v1/configurations/${name}`, settings),
+  prebuild: async (name: string): Promise<Run> => (await call("POST", `/v1/configurations/${name}/prebuild`)).json(),
   deleteConfiguration: (name: string) => call("DELETE", `/v1/configurations/${name}`),
   check: async (settings: MachineSettings): Promise<CheckResult> => (await call("POST", "/v1/configurations/check", settings)).json(),
   tryOut: async (settings: MachineSettings): Promise<Run> => (await call("POST", "/v1/configurations/try", settings)).json(),

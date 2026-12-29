@@ -4,7 +4,7 @@ Everything about using, configuring and changing Epi. Change this guide in the s
 
 - [What Epi is](#what-epi-is)
 - [Install and start](#install-and-start)
-- [Your first workspace](#workspaces)
+- [Your first workspace](#workspaces), and [prebuilt ones](#prebuilt-workspaces) that start sooner
 - [A project's files](#a-projects-files) and [features](#features)
 - [Runs](#runs), and [triggers](#triggers) that start them
 - [Secrets](#network-and-secrets)
@@ -78,11 +78,13 @@ bin/epi workspace stop demo
 
 **Test the build too** (`--build`) then builds the image, carries out the hooks and setup commands in a machine like a new workspace's, and destroys it. That is a run called `check`, with a log to read. It needs your approval like a workspace, uses only the secrets for all, and costs the machine's time on AWS.
 
+A configuration can also keep [prebuilt workspaces](#prebuilt-workspaces) ready.
+
 **Change a workspace** with **Edit** while it is stopped, or with `bin/epi workspace edit demo --idle 2h`. It keeps its project folder and secrets, and the change applies at the next start. A new branch only decides which configuration files the machine is made from: the project folder stays on the branch that it was on. The address can't be changed, because the project folder came from it.
 
 - **Idle** means that no SSH connection is open and nothing was typed or printed in a terminal for the time you set. A page that only shows a quiet terminal does not count.
 - **What is kept** between starts is the project folder, `/workspace`, with its git history. Everything else is lost, also the home folder, so a login or shell history there is gone after a stop.
-- **Changes to the configuration** in the repository apply at the next start. The project folder keeps your version of the files, so `git pull` there brings them up to date.
+- **Changes to the configuration** in the repository apply at the next start, also those to the Dockerfile and its files. The project folder keeps your version of the files, so `git pull` there brings them up to date.
 - **Git push** works from inside if you added a `GIT_TOKEN_…` secret (below). The container only sees a placeholder.
 - A workspace stops by itself, and keeps its project folder, after 7 days at the latest, or after somewhat less than 8 hours on AWS, which ends every MicroVM then. Start it again to go on.
 
@@ -116,6 +118,34 @@ A workspace's repository doesn't have to be a project. It can be one that only d
 | `pre_destroy` | Before a workspace's machine stops, and before its folder is saved |
 
 A hook that fails at the start stops the start. A failing `pre_destroy` is written to the log and the machine stops all the same. Each can take up to `epi.limits.max-hook-duration`. They run as the machine's user, with `sudo` in a machine that has root.
+
+### Prebuilt workspaces
+
+The first start of a workspace can take minutes: the image is built, the repository is cloned, and the hooks download projects and dependencies. Tick **Prebuilt workspaces** on a configuration, and Epi does this ahead of time:
+
+```sh
+bin/epi config save shop https://github.com/you/shop-machine --prebuild
+bin/epi config list                     # "ready" once it is done
+bin/epi workspace create demo --config shop
+bin/epi workspace start demo            # its log says whether it used the prebuilt folder
+```
+
+Epi starts a machine like a new workspace's, carries out all hooks and setup commands, keeps its project folder and destroys the machine. The first start of a new workspace then takes that folder and goes on like any later start: `pre_init` is not repeated, all other hooks run again and find their work done.
+
+**What it is made from.** Each folder remembers its commit, address, branch, place and whether it has root. A workspace starts from it only if all of these are the same as its own. So the folder also serves workspaces with these settings that were not made from the configuration.
+
+| When | What happens |
+| --- | --- |
+| The repository gets a new commit, whatever it changes | Within a minute Epi begins a new folder. Until that is ready, workspaces start the normal way |
+| The folder is 18 hours old | Epi makes a new one, because hooks may download what the repository doesn't show, such as the projects in `projects.txt`. It is never used after 24 hours |
+| The new commit asks for more than you approved | Nothing is built until you approve it, with **Prebuild now** or `bin/epi config prebuild shop` |
+| The setup fails | The configuration shows why. Epi tries again after an hour, or at once with **Prebuild now** or a new commit |
+
+- **Only the project folder** (`/workspace`) is kept, as between the starts of any workspace, and the image. What hooks put into the home folder is made again at each start. Let tools keep their downloads in the project folder, such as Maven with `"MAVEN_OPTS": "-Dmaven.repo.local=/workspace/.cache/m2"` in `containerEnv`.
+- **Secrets.** It is built with those for all workspaces, not with a workspace's own. Containers only see placeholders, which are new for each start. So a hook that writes one into a file must do that at every start, not in `pre_init`.
+- **Workspaces that exist** are not affected. They keep their own project folder.
+- **Costs.** On your computer it takes time and disk space, up to `epi.limits.max-saved-size` for each configuration, and one of the places in `epi.limits.max-running` while it is built. On AWS each build is paid like a run. Budgets that stop runs stop it too.
+- It only works while Epi is running. After a longer break, the first start can be a normal one.
 
 ### Root and Docker
 
@@ -342,9 +372,10 @@ It misses what is new or worded differently: when it knew the fingerprints of on
 | `epi pause <run>` | Pauses a run after its current step |
 | `epi resume <run>` | Continues a paused run |
 | `epi destroy <run>` | Stops a run and destroys its container |
-| `epi config save <name> <git address>` | Adds or replaces a configuration. `--branch`, `--on`, `--idle 30m`, `--model`, `--root` |
+| `epi config save <name> <git address>` | Adds or replaces a configuration. `--branch`, `--on`, `--idle 30m`, `--model`, `--root`. `--prebuild` keeps [prebuilt workspaces](#prebuilt-workspaces) ready, `--approve` approves for it without asking |
 | `epi config list` | Shows your configurations |
 | `epi config check <name or git address>` | Says what is wrong with its files. `--build` also tries to make the machine, `--approve` approves without asking. Options of `config save` win over the saved ones |
+| `epi config prebuild <name>` | Makes a new prebuilt project folder now. `--approve` approves without asking |
 | `epi config delete <name>` | Removes one. Workspaces made from it stay |
 | `epi workspace create <name> <git address>` | Saves a workspace. `--branch`, `--on`, `--idle 30m`, `--model`, `--root`. `--config <name>` instead of the address takes a configuration, and the other options win over it |
 | `epi workspace edit <name>` | Changes a stopped workspace. `--branch`, `--on`, `--idle`, `--model`, `--root` or `--no-root` |
@@ -442,6 +473,8 @@ More settings are in [application.yaml](../backend/control-plane/src/main/resour
 | `epi.alert-interval` | 30s, how often budgets are looked at |
 | `epi.triggers.interval`, `github-interval` | 10s and 60s: how often schedules are looked at, and GitHub is asked |
 | `epi.triggers.max-per-day` | 50 runs of one trigger within 24 hours |
+| `epi.prebuilds.interval` | 60s, how often repositories are asked for a new commit |
+| `epi.prebuilds.max-age` | 1d. No workspace starts from an older prebuilt folder, and a new one is made after three quarters of it |
 | `epi.feature-registries` | `ghcr.io` |
 
 ## HTTP API
@@ -459,8 +492,9 @@ The app and CLI use this API on `http://127.0.0.1:7600`. Send `Authorization: Be
 | `GET /v1/runners` | Where containers can run |
 | `GET`, `POST /v1/workspaces` | List and save workspaces |
 | `GET`, `PATCH`, `DELETE /v1/workspaces/{name}` | One workspace. `PATCH` changes `branch`, `runner`, `idleSeconds`, `model` and `root` while it is stopped |
-| `GET /v1/configurations` | Saved configurations |
-| `PUT`, `DELETE /v1/configurations/{name}` | Add or replace one, and remove it |
+| `GET /v1/configurations` | Saved configurations, with their `prebuilds` |
+| `PUT`, `DELETE /v1/configurations/{name}` | Add or replace one, and remove it. `prebuild` keeps prebuilt workspaces ready |
+| `POST /v1/configurations/{name}/prebuild` | Make a new prebuilt project folder now, as a run |
 | `POST /v1/configurations/check` | What is wrong with a repository's files. It takes the settings of a configuration |
 | `POST /v1/configurations/try` | Make its machine and destroy it, as a run |
 | `GET /v1/models`, `PUT`, `DELETE /v1/models/{name}` | Your own models: `url`, `model` and `context` |
@@ -526,6 +560,7 @@ Runs then go on while your computer is off. `connect` needs [AWS's plugin for tu
 | An AI request is refused as a prompt injection | You run with `EPI_GUARD=block`. Start a new conversation |
 | `does not show this` for a trigger | The address is wrong, or the token can't read issues and pull requests. See [triggers](#triggers) |
 | A trigger does not start | `bin/epi trigger list` says why. Epi must be running |
+| `No prebuilt project folder is ready` in a workspace's log | The newest commit is not prebuilt yet, or that failed: see the configuration's card or `bin/epi config list`. The workspace started the normal way |
 | The app does not open | `bin/epi-server logs`, and use a fresh link from `bin/epi app` |
 
 ## Working on Epi

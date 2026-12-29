@@ -53,6 +53,11 @@ final class RunWork {
     private WorkspaceSession session;
     private WorkspaceStore workspaces;
 
+    /** Where the files for the image are read from. */
+    private Path imageFiles;
+    /** Takes the project folder once the setup has succeeded; or null. */
+    private FolderKeeper keeper;
+
     /** @param saved where to continue, or null for a new run */
     RunWork(UUID id, ActiveRun run, RunPlan plan, Map<String, String> inputs, Runner runner, Path project, SavedRun saved,
             RunStore store, Gateway gateway, SavedRuns savedRuns, EpiProperties.Limits limits,
@@ -70,6 +75,23 @@ final class RunWork {
         this.limits = limits;
         this.features = features;
         this.output = new RunLog(store, id, limits.maxLogSize().toBytes());
+        this.imageFiles = project;
+    }
+
+    interface FolderKeeper {
+        void keep(WorkspaceStore.Save folder) throws IOException;
+    }
+
+    /**
+     * Takes the image from the files of the commit that was checked, and not from the project folder. What is in there
+     * can have been changed since, by the machine too, and it has a git history that is never the same twice.
+     */
+    void buildImageFrom(Path files) {
+        this.imageFiles = files;
+    }
+
+    void keepFolder(FolderKeeper keeper) {
+        this.keeper = keeper;
     }
 
     void workIn(WorkspaceSession session, WorkspaceStore workspaces) {
@@ -156,6 +178,14 @@ final class RunWork {
         byte[] files = plan.keepFiles().isEmpty() ? null : collect();
         if (patch != null || files != null) {
             store.saveResults(id, files, patch);
+        }
+        if (keeper != null && problem == null) {
+            try {
+                keeper.keep(file -> runner.saveWorkspace(container, limits.maxSavedSize().toBytes(), file));
+            } catch (IOException e) {
+                throw new RunnerException("Could not store the project folder", e);
+            }
+            output.note("The project folder is ready for new workspaces");
         }
         store.setOutcome(id, problem == null ? Outcome.SUCCEEDED : Outcome.FAILED, problem);
         return true;
@@ -332,7 +362,7 @@ final class RunWork {
         try {
             context = Files.createTempFile("epi-image-", ".tar");
             // With an image and features, the build gets nothing of the project but the features.
-            String files = build == null ? "" : ProjectArchive.copyFolder(project, build.context(), context);
+            String files = build == null ? "" : ProjectArchive.copyFolder(imageFiles, build.context(), context);
             String dockerfile = build == null ? null : build.dockerfile();
             String target = build == null ? null : build.target();
             String added = "";
@@ -340,7 +370,7 @@ final class RunWork {
                 if (!plan.container().features().isEmpty()) {
                     output.note("Fetching the features");
                 }
-                Features.Added features = this.features.add(plan.container().features(), context, project,
+                Features.Added features = this.features.add(plan.container().features(), context, imageFiles,
                         plan.container().image(), dockerfile, target, plan.root());
                 dockerfile = features.dockerfile();
                 target = null;

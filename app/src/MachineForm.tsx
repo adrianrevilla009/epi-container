@@ -11,12 +11,14 @@ interface Props {
   /** Why the address can't change. */
   fixedUrl?: string;
   children?: ReactNode;
+  /** Shown after the other settings. */
+  more?: ReactNode;
   onSave: (name: string, settings: MachineSettings) => Promise<unknown>;
   onDone: () => void;
 }
 
 /** What a person decides about a machine: for a configuration, and for a new or an existing workspace. */
-export function MachineForm({ before, name: nameBefore, fixedUrl, children, onSave, onDone }: Props) {
+export function MachineForm({ before, name: nameBefore, fixedUrl, children, more, onSave, onDone }: Props) {
   const { value: runners } = usePolling(api.runners, 60_000);
   const [name, setName] = useState(nameBefore ?? "");
   const [url, setUrl] = useState(before.url);
@@ -82,6 +84,7 @@ export function MachineForm({ before, name: nameBefore, fixedUrl, children, onSa
         Root and Docker
         <small>What runs in the machine can then take control of the computer it is on. Only for repositories you trust.</small>
       </label>
+      {more}
       <ErrorNote text={error} />
       <div className="actions">
         <button disabled={busy}>Save</button>
