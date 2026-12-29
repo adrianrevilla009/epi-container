@@ -131,7 +131,10 @@ class Workspaces {
 
     /** Reads the newest commit of a repository and says all that is wrong with its files. Starts nothing. */
     ConfigurationCheck.Result check(MachineSettings request) throws IOException {
-        MachineSettings settings = request.checked(runs.runners().keySet(), models);
+        // Where a machine would run matters only for the build.
+        String runner = request.runner() == null ? runs.runners().keySet().iterator().next() : request.runner();
+        MachineSettings settings = new MachineSettings(request.url(), request.branch(), runner, request.idleSeconds(),
+                request.root(), request.model()).checked(runs.runners().keySet(), models);
         String commit = git.newestCommit(settings.url(), settings.branch(), null);
         Path project = Files.createTempFile("epi-project-", ".tar.gz");
         try {
