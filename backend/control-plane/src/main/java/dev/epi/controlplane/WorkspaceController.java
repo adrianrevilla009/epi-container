@@ -5,6 +5,7 @@ import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -43,9 +44,13 @@ class WorkspaceController {
     @PostMapping("/v1/workspaces")
     @ResponseStatus(HttpStatus.CREATED)
     Workspaces.View create(@RequestBody NewWorkspace request) {
-        return workspaces.create(request.name(), request.url(), request.branch(),
-                request.runner() == null ? "local" : request.runner(),
-                request.idleSeconds() == null ? 30 * 60 : request.idleSeconds(), Boolean.TRUE.equals(request.root()));
+        return workspaces.create(request.name(), new MachineSettings(request.url(), request.branch(), request.runner(),
+                request.idleSeconds(), request.root()));
+    }
+
+    @PatchMapping("/v1/workspaces/{name}")
+    Workspaces.View change(@PathVariable String name, @RequestBody MachineSettings change) {
+        return workspaces.change(name, change);
     }
 
     @PostMapping("/v1/workspaces/{name}/start")

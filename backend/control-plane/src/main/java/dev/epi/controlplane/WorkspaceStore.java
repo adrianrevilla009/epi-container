@@ -30,6 +30,12 @@ class WorkspaceStore {
                 .update();
     }
 
+    void change(UUID id, MachineSettings settings) {
+        db.sql("update workspaces set branch = ?, runner = ?, idle_seconds = ?, root = ? where id = ?")
+                .params(settings.branch(), settings.runner(), settings.idleSeconds(), settings.root(), id)
+                .update();
+    }
+
     List<Workspace> all() {
         return db.sql("select * from workspaces order by name").query(Workspace.class).list();
     }

@@ -106,6 +106,7 @@ class ControlPlaneTest {
     @Autowired InternalController internal;
     @Autowired Secrets secrets;
     @Autowired Workspaces workspaces;
+    @Autowired ConfigurationController configurations;
     @Autowired JdbcClient db;
     @Autowired DockerRunner docker;
     @LocalServerPort int port;
@@ -563,8 +564,37 @@ class ControlPlaneTest {
     }
 
     @Test
+    void savedConfigurationsAndChangedWorkspaces() {
+        var saved = new MachineSettings("https://git.test/shop.git", null, null, null, null);
+        configurations.put("shop", saved);
+        assertThat(configurations.all()).containsExactly(new ConfigurationController.Configuration(
+                "shop", "https://git.test/shop.git", "", "local", 1800, false));
+        configurations.put("shop", new MachineSettings("https://git.test/shop.git", "next", "local", 60L, true));
+        assertThat(configurations.all()).containsExactly(new ConfigurationController.Configuration(
+                "shop", "https://git.test/shop.git", "next", "local", 60, true));
+        assertThatThrownBy(() -> configurations.put("Shop", saved)).isInstanceOf(BadRequestException.class);
+        assertThatThrownBy(() -> configurations.put("shop", new MachineSettings(saved.url(), null, "moon", null, null)))
+                .hasMessageContaining("no runner 'moon'");
+        configurations.delete("shop");
+        assertThat(configurations.all()).isEmpty();
+        assertThatThrownBy(() -> configurations.delete("shop")).hasMessageContaining("no configuration");
+
+        workspaces.create("changed", saved);
+        workspaces.change("changed", new MachineSettings(null, "next", null, null, true));
+        assertThat(workspaces.view("changed")).satisfies(now -> {
+            assertThat(now.branch()).isEqualTo("next");
+            assertThat(now.root()).isTrue();
+            assertThat(now.idleSeconds()).isEqualTo(1800);
+        });
+        assertThatThrownBy(() -> workspaces.change("changed", new MachineSettings(null, null, null, 1L, null)))
+                .hasMessageContaining("idle time");
+        assertThatThrownBy(() -> workspaces.change("changed", saved)).hasMessageContaining("can't be changed");
+        workspaces.delete("changed");
+    }
+
+    @Test
     void theVaultKeepsSecretsEncryptedAndTheWorkspacesOwnComesFirst() {
-        workspaces.create("vaulted", "https://git.test/vaulted.git", "", "local", 60, false);
+        workspaces.create("vaulted", new MachineSettings("https://git.test/vaulted.git", null, null, null, null));
         UUID own = workspaces.id("vaulted");
         vault.put(null, "TOKEN", "for-all-of-them");
         vault.put(own, "TOKEN", " only-for-this-one ");

@@ -1,19 +1,27 @@
-import { useState, type FormEvent } from "react";
+import { useState } from "react";
 import { api, ApprovalNeeded, type Workspace } from "./api";
+import { DEFAULTS, Facts, MachineForm } from "./MachineForm";
 import { Secrets } from "./Secrets";
-import { duration, ErrorNote, useAction, usePolling } from "./shared";
+import { ErrorNote, useAction, usePolling } from "./shared";
 
-export function Workspaces() {
+const NEW = "#/new-workspace";
+/** Where to make a workspace from a configuration. */
+export const newFrom = (configuration: string) => `${NEW}?from=${configuration}`;
+
+export function Workspaces({ address }: { address: string }) {
   const { value: workspaces, error, reload } = usePolling(api.workspaces, 2000);
-  const [adding, setAdding] = useState(false);
+  const adding = address.startsWith(NEW);
   return (
     <>
       <div className="title">
         <h1>Workspaces</h1>
-        {!adding && <button onClick={() => setAdding(true)}>New workspace</button>}
+        {!adding && <a className="button" href={NEW}>New workspace</a>}
       </div>
       <ErrorNote text={error} />
-      {adding && <New onDone={() => { setAdding(false); reload(); }} />}
+      {adding && (
+        <New from={new URLSearchParams(address.split("?")[1]).get("from") ?? ""}
+          onDone={() => { location.hash = "#/workspaces"; reload(); }} />
+      )}
       {workspaces?.length === 0 && !adding && (
         <p>A workspace is a machine for one repository, with its tools and AI configuration, that you work in.</p>
       )}
@@ -22,63 +30,24 @@ export function Workspaces() {
   );
 }
 
-function New({ onDone }: { onDone: () => void }) {
-  const { value: runners } = usePolling(api.runners, 60_000);
-  const [name, setName] = useState("");
-  const [url, setUrl] = useState("");
-  const [branch, setBranch] = useState("");
-  const [chosen, setRunner] = useState("");
-  const runner = chosen || (runners?.includes("local") === false ? runners[0] : "local");
-  const [idle, setIdle] = useState("30");
-  const [root, setRoot] = useState(false);
-  const { busy, error, act } = useAction();
-
-  function save(event: FormEvent) {
-    event.preventDefault();
-    void act(async () => {
-      await api.createWorkspace({ name, url, branch, runner, idleSeconds: Number(idle) * 60, root });
-      onDone();
-    });
-  }
-
+function New({ from, onDone }: { from: string; onDone: () => void }) {
+  const { value: configurations, error } = usePolling(api.configurations, 60_000);
+  const [chosen, setChosen] = useState(from);
+  if (configurations === null) return <ErrorNote text={error} />;
+  const configuration = configurations.find((each) => each.name === chosen);
   return (
-    <form className="card" onSubmit={save}>
-      <label>
-        Name <small>Small letters, digits and "-"</small>
-        <input value={name} pattern="[a-z0-9][a-z0-9\-]{0,39}" required onChange={(e) => setName(e.target.value)} />
-      </label>
-      <label>
-        Git address
-        <input type="url" placeholder="https://github.com/you/project" value={url} required
-          onChange={(e) => setUrl(e.target.value)} />
-      </label>
-      <label>
-        Branch or tag <small>Leave empty for the default branch</small>
-        <input value={branch} onChange={(e) => setBranch(e.target.value)} />
-      </label>
-      {runners && runners.length > 1 && (
+    <MachineForm key={chosen} name={chosen} before={configuration ?? DEFAULTS} onDone={onDone}
+      onSave={(name, settings) => api.createWorkspace({ name, ...settings })}>
+      {configurations.length > 0 && (
         <label>
-          Where
-          <select value={runner} onChange={(e) => setRunner(e.target.value)}>
-            {runners.map((each) => <option key={each}>{each}</option>)}
+          Configuration
+          <select value={configuration ? chosen : ""} onChange={(e) => setChosen(e.target.value)}>
+            <option value="">None, I type an address</option>
+            {configurations.map(({ name }) => <option key={name}>{name}</option>)}
           </select>
         </label>
       )}
-      <label>
-        Stop after this many minutes without use
-        <input type="number" min={1} max={10080} value={idle} required onChange={(e) => setIdle(e.target.value)} />
-      </label>
-      <label className="check">
-        <input type="checkbox" checked={root} onChange={(e) => setRoot(e.target.checked)} />
-        Root and Docker
-        <small>What runs in the machine can then take control of the computer it is on. Only for repositories you trust.</small>
-      </label>
-      <ErrorNote text={error} />
-      <div className="actions">
-        <button disabled={busy}>Save</button>
-        <button type="button" className="second" onClick={onDone}>Back</button>
-      </div>
-    </form>
+    </MachineForm>
   );
 }
 
@@ -86,6 +55,7 @@ function Card({ workspace, onChange }: { workspace: Workspace; onChange: () => v
   const [approval, setApproval] = useState<ApprovalNeeded | null>(null);
   const [removing, setRemoving] = useState(false);
   const [secrets, setSecrets] = useState(false);
+  const [editing, setEditing] = useState(false);
   const { busy, error, act } = useAction();
   const { name, state } = workspace;
 
@@ -105,14 +75,21 @@ function Card({ workspace, onChange }: { workspace: Workspace; onChange: () => v
     await start();
   }
 
+  if (editing) {
+    return (
+      <section aria-label={`Settings of ${name}`}>
+        <h2>{name}</h2>
+        <MachineForm before={workspace} fixedUrl="Stays, because the project folder came from it"
+          onDone={() => { setEditing(false); onChange(); }}
+          onSave={(_, { url: _url, ...change }) => api.changeWorkspace(name, change)} />
+      </section>
+    );
+  }
   return (
     <section className="card">
       <h2>{name}</h2>
       <p className="facts">
-        <span>{workspace.url}{workspace.branch && ` (${workspace.branch})`}</span>
-        <span>{workspace.runner}</span>
-        {workspace.root && <span>Root and Docker</span>}
-        <span>Stops after {duration(workspace.idleSeconds)} without use</span>
+        <Facts of={workspace} />
         <span className={`status ${state === "RUNNING" ? "good" : state === "STOPPED" ? "quiet" : "active"}`}>
           {state.charAt(0) + state.slice(1).toLowerCase()}
         </span>
@@ -142,6 +119,7 @@ function Card({ workspace, onChange }: { workspace: Workspace; onChange: () => v
             )}
             {workspace.run && <a href={`#/runs/${workspace.run}`}>Log</a>}
             <button type="button" className="plain" aria-expanded={secrets} onClick={() => setSecrets(!secrets)}>Secrets</button>
+            {state === "STOPPED" && <button className="plain" onClick={() => setEditing(true)}>Edit</button>}
             {state === "STOPPED" && (removing
               ? <button className="danger" disabled={busy} onClick={() => void act(() => api.deleteWorkspace(name).then(onChange))}>
                   Delete it and its files

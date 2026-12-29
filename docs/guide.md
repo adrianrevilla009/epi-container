@@ -51,7 +51,7 @@ The first start creates `~/.epi/` with the login token (`token`), the key that e
 
 To use the AI, add `ANTHROPIC_API_KEY=...` to `~/.epi/secrets`, or enter it as a secret in the app. It must be an API key; a Claude subscription login is not supported.
 
-The app has these pages: **Workspaces**, **Runs** (where you also start a new run), **Approvals** and **Costs**. A run's page shows its log, changes and audit.
+The app has these pages: **Workspaces**, **Configurations** (repositories to choose from), **Runs** (where you also start a new run), **Secrets** (those for all), **Approvals** and **Costs**. A run's page shows its log, changes and audit.
 
 ## Workspaces
 
@@ -66,6 +66,10 @@ bin/epi workspace stop demo
 ```
 
 **VS Code** (or another editor that connects over SSH): add the output of `bin/epi ssh-config demo` to `~/.ssh/config`, then connect to the host it names with the *Remote - SSH* extension. Connecting starts a stopped workspace. Set `remote.SSH.localServerDownload` to `always`, so VS Code's server is copied from your computer and not downloaded from inside. The image needs glibc and git, so not an Alpine image.
+
+**Saved configurations.** Under **Configurations** you save a repository once, with its branch, its idle time and whether it gets root and Docker. Then choose it for each new workspace. In a terminal: `bin/epi config save shop https://github.com/you/shop-machine --idle 1h`, and then `bin/epi workspace create demo --config shop`. A workspace copies the settings when you create it, so changing or deleting a configuration does not change workspaces that exist.
+
+**Change a workspace** with **Edit** while it is stopped, or with `bin/epi workspace edit demo --idle 2h`. It keeps its project folder and secrets, and the change applies at the next start. A new branch only decides which configuration files the machine is made from: the project folder stays on the branch that it was on. The address can't be changed, because the project folder came from it.
 
 - **Idle** means that no SSH connection is open and nothing was typed or printed in a terminal for the time you set. A page that only shows a quiet terminal does not count.
 - **What is kept** between starts is the project folder, `/workspace`, with its git history. Everything else is lost, also the home folder, so a login or shell history there is gone after a stop.
@@ -201,7 +205,7 @@ Programs must follow the usual `HTTPS_PROXY` variable; Java, Maven and Node.js a
 
 ## Secrets in the app
 
-Besides the file, you can enter secrets in the app (**Secrets** on a workspace) or with `bin/epi secret set NAME --workspace demo`. Leave out `--workspace` for one that everything may ask for. They are stored encrypted, and their values are never shown again. A workspace's own secret wins over one for all, and that over the file. So each workspace can have its own `ANTHROPIC_API_KEY`, git token or MCP token.
+Besides the file, you can enter secrets in the app: on the page **Secrets** for everything, and under **Secrets** on a workspace for that one. In a terminal use `bin/epi secret set NAME`, with `--workspace demo` for one workspace. They are stored encrypted, and their values are never shown again. A workspace's own secret wins over one for all, and that over the file. So each workspace can have its own `ANTHROPIC_API_KEY`, git token or MCP token.
 
 A secret still reaches only what the repository's `requests` ask for and you approve. An MCP server that reads its token from a variable, such as `${CONFLUENCE_TOKEN}` in `.mcp.json`, gets the placeholder, and the gateway puts the real value into its HTTPS requests to that host.
 
@@ -235,7 +239,11 @@ It misses what is new or worded differently: when it knew the fingerprints of on
 | `epi pause <run>` | Pauses a run after its current step |
 | `epi resume <run>` | Continues a paused run |
 | `epi destroy <run>` | Stops a run and destroys its container |
-| `epi workspace create <name> <git address>` | Saves a workspace. `--branch`, `--on`, `--idle 30m`, `--root` |
+| `epi config save <name> <git address>` | Adds or replaces a configuration. `--branch`, `--on`, `--idle 30m`, `--root` |
+| `epi config list` | Shows your configurations |
+| `epi config delete <name>` | Removes one. Workspaces made from it stay |
+| `epi workspace create <name> <git address>` | Saves a workspace. `--branch`, `--on`, `--idle 30m`, `--root`. `--config <name>` instead of the address takes a configuration, and the other options win over it |
+| `epi workspace edit <name>` | Changes a stopped workspace. `--branch`, `--on`, `--idle`, `--root` or `--no-root` |
 | `epi workspace list` | Shows your workspaces |
 | `epi workspace start <name>` | Starts its machine. `--approve` approves without asking |
 | `epi workspace stop <name>` | Saves the project folder and removes the machine |
@@ -326,7 +334,9 @@ The app and CLI use this API on `http://127.0.0.1:7600`. Send `Authorization: Be
 | `GET`, `PUT`, `DELETE /v1/approvals` | What projects may reach |
 | `GET /v1/runners` | Where containers can run |
 | `GET`, `POST /v1/workspaces` | List and save workspaces |
-| `GET`, `DELETE /v1/workspaces/{name}` | One workspace |
+| `GET`, `PATCH`, `DELETE /v1/workspaces/{name}` | One workspace. `PATCH` changes `branch`, `runner`, `idleSeconds` and `root` while it is stopped |
+| `GET /v1/configurations` | Saved configurations |
+| `PUT`, `DELETE /v1/configurations/{name}` | Add or replace one, and remove it |
 | `POST /v1/workspaces/{name}/start`, `/stop` | Start and stop it |
 | `GET`, `PUT`, `DELETE /v1/secrets` | Names of secrets, set and remove. Values are never returned |
 | `GET /v1/costs` | Estimated costs by project |

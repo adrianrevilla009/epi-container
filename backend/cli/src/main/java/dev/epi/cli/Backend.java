@@ -141,6 +141,24 @@ final class Backend {
                 .POST(BodyPublishers.ofString(JSON.writeValueAsString(workspace))));
     }
 
+    void changeWorkspace(String name, Map<String, Object> change) throws IOException, InterruptedException {
+        send(request("/v1/workspaces/" + name).header("Content-Type", "application/json")
+                .method("PATCH", BodyPublishers.ofString(JSON.writeValueAsString(change))));
+    }
+
+    JsonNode configurations() throws IOException, InterruptedException {
+        return json(send(request("/v1/configurations")));
+    }
+
+    void saveConfiguration(String name, Map<String, Object> settings) throws IOException, InterruptedException {
+        send(request("/v1/configurations/" + name).header("Content-Type", "application/json")
+                .PUT(BodyPublishers.ofString(JSON.writeValueAsString(settings))));
+    }
+
+    void deleteConfiguration(String name) throws IOException, InterruptedException {
+        send(request("/v1/configurations/" + name).DELETE());
+    }
+
     JsonNode startWorkspace(String name) throws IOException, InterruptedException {
         return json(send(request("/v1/workspaces/" + name + "/start").POST(BodyPublishers.noBody())));
     }

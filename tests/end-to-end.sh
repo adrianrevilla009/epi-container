@@ -229,7 +229,11 @@ is_state() { [ "$(state)" = "$1" ]; }
 inside() { epi ssh dev "$1" 2>"$work/ssh.log" || { cat "$work/ssh.log" >&2; fail "ssh: $1"; }; }
 
 step "a workspace is a machine to work in, over SSH"
-epi workspace create dev https://git.test/demo.git --on "$where" --idle 20s >/dev/null
+epi config save demo-machine https://git.test/demo.git --on "$where" --idle 20s --root >/dev/null
+epi workspace create dev --config demo-machine --no-root --idle 25m >/dev/null
+epi workspace edit dev --idle 20s >/dev/null
+[ "$(epi workspace list | awk '$1 == "dev" { print $3, $4 }')" = "$where 20s" ] || fail "the configuration was not used"
+epi config delete demo-machine
 epi workspace start dev --approve >"$work/start.log" 2>&1 || { cat "$work/start.log"; fail "it did not start"; }
 [ "$(inside 'pwd')" = /workspace ] || fail "not in the project"
 inside 'git log --oneline | grep -q "A demo project"' # a real clone, with its history
