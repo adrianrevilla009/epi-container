@@ -136,6 +136,76 @@ class ObfuscatorTest {
     }
 
     @Test
+    void sendsARequestWhereTheBackendSays() throws Exception {
+        var routes = Map.of(
+                "qwen", "{\"url\":\"$OWN\",\"model\":\"qwen3:4b\",\"name\":\"qwen\",\"refused\":null}",
+                "claude-x", "{\"url\":null,\"model\":null,\"name\":null,\"refused\":null}",
+                "too-much", "{\"url\":null,\"model\":null,\"name\":null,\"refused\":\"the budget is used up\"}");
+        var used = new java.util.concurrent.LinkedBlockingQueue<String>();
+        var local = new InetSocketAddress(InetAddress.getLoopbackAddress(), 0);
+        var ownReceived = new java.util.concurrent.LinkedBlockingQueue<String>();
+        HttpServer own = HttpServer.create(local, 0);
+        own.createContext("/", exchange -> {
+            ownReceived.add(exchange.getRequestHeaders().getFirst("X-Api-Key") + " "
+                    + new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            byte[] body = "{\"model\":\"qwen3:4b\",\"usage\":{\"input_tokens\":3,\"output_tokens\":4}}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        own.start();
+        HttpServer backend = HttpServer.create(local, 0);
+        backend.createContext("/", exchange -> {
+            String path = exchange.getRequestURI().getPath();
+            String query = String.valueOf(exchange.getRequestURI().getQuery());
+            String body = path.endsWith("/secrets") ? "[]" : path.endsWith("/route")
+                    ? routes.get(query.replaceFirst(".*model=", "")).replace("$OWN", "http://127.0.0.1:" + own.getAddress().getPort())
+                    : "";
+            if (path.endsWith("/usage")) {
+                used.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            }
+            exchange.sendResponseHeaders(200, body.isEmpty() ? -1 : body.length());
+            exchange.getResponseBody().write(body.getBytes(StandardCharsets.UTF_8));
+            exchange.close();
+        });
+        backend.start();
+        try {
+            obfuscator.stop(0);
+            obfuscator = new Obfuscator("http://127.0.0.1:" + provider.getAddress().getPort(),
+                    URI.create("http://127.0.0.1:" + backend.getAddress().getPort() + "/internal/ai/hidden"),
+                    temp.resolve("secrets"), null).start(local);
+
+            assertThat(send("{\"model\":\"qwen\",\"system\":\"" + EMAIL + "\"}", "run-1").statusCode()).isEqualTo(200);
+            assertThat(received).isNull();
+            // Under its own name there, without the provider's key, and with values hidden all the same.
+            assertThat(ownReceived.take()).startsWith("null ").contains("\"model\":\"qwen3:4b\"", "EPI_EMAIL_").doesNotContain("maria");
+            assertThat(used.poll(5, java.util.concurrent.TimeUnit.SECONDS)).contains("\"model\":\"qwen\"", "\"own\":true");
+
+            var refused = send("{\"model\":\"too-much\"}", "run-1");
+            assertThat(refused.statusCode()).isEqualTo(403);
+            assertThat(refused.body()).contains("the budget is used up");
+            assertThat(received).isNull();
+
+            assertThat(send("{\"model\":\"claude-x\"}", "run-1").statusCode()).isEqualTo(200);
+            assertThat(info.key()).isEqualTo("the-key");
+            assertThat(ownReceived).isEmpty();
+
+            own.stop(0);
+            var unreachable = send("{\"model\":\"qwen\"}", "run-1");
+            assertThat(unreachable.statusCode()).isEqualTo(502);
+            assertThat(unreachable.body()).contains("your model qwen can't be reached");
+
+            received = null;
+            backend.stop(0);
+            assertThat(send("{\"model\":\"claude-x\"}", "run-1").statusCode()).isEqualTo(502);
+            assertThat(received).isNull();
+        } finally {
+            own.stop(0);
+            backend.stop(0);
+        }
+    }
+
+    @Test
     void refusesWhatItCantRead() throws Exception {
         assertThat(send("not json " + EMAIL, "run-1").statusCode()).isEqualTo(400);
         assertThat(send("[]", "run-1").statusCode()).isEqualTo(400);
@@ -158,7 +228,7 @@ class ObfuscatorTest {
             append(stream, 1, "input_json_delta", "partial_json", json, size);
             var out = new ByteArrayOutputStream();
             Obfuscator.restoreStream(new ByteArrayInputStream(stream.toString().getBytes(StandardCharsets.UTF_8)), out,
-                    new Messages(placeholders), new Usage("m"));
+                    new Messages(placeholders), new Usage("m", null));
 
             assertThat(collect(out, 0, "text")).isEqualTo("To " + EMAIL + ", END EPI_");
             assertThat(Messages.JSON.readTree(collect(out, 1, "partial_json")).path("command").asString())

@@ -8,14 +8,19 @@ import tools.jackson.databind.JsonNode;
 final class Usage {
 
     private String model;
+    private final String own;
     private long input;
     private long output;
     private long cacheWrite;
     private long cacheWriteHour;
     private long cacheRead;
 
-    /** @param requested the model that was asked for, in case the answer names none */
-    Usage(String requested) {
+    /**
+     * @param requested the model that was asked for, in case the answer names none
+     * @param own the name of one of the person's own models, whatever the answer says; or null
+     */
+    Usage(String requested, String own) {
+        this.own = own;
         this.model = requested;
     }
 
@@ -39,7 +44,8 @@ final class Usage {
         }
         var report = new LinkedHashMap<String, Object>();
         report.put("run", run);
-        report.put("model", model);
+        report.put("model", own == null ? model : own);
+        report.put("own", own != null);
         report.put("input", input);
         report.put("output", output);
         report.put("cacheWrite", cacheWrite);

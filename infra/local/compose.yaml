@@ -16,6 +16,7 @@ services:
       EPI_SAVED_DIRECTORY: /saved
       EPI_KEEP_PAUSED: ${EPI_KEEP_PAUSED:-30m}
       EPI_GATEWAY: "true"
+      EPI_HOST_ADDRESS: host.docker.internal # for models that run on this computer
       # Passed on only if they are set. bin/epi-aws writes the ones for AWS.
       EPI_MONTHLY_SPEND:
       EPI_AWS_REGION:
@@ -38,6 +39,7 @@ services:
       - proxy-ca:/proxy-ca:ro
       - saved:/saved
     networks: [database, gateway, outside]
+    extra_hosts: ["host.docker.internal:host-gateway"]
     stop_grace_period: 60s # to save workspaces and destroy running containers
     healthcheck:
       test: ["CMD", "nc", "-z", "127.0.0.1", "7600"]
@@ -99,6 +101,7 @@ services:
     volumes:
       - ${EPI_HOME:-~/.epi}:/epi-home:ro
     networks: [gateway, outside]
+    extra_hosts: ["host.docker.internal:host-gateway"]
     healthcheck:
       test: ["CMD", "nc", "-z", "127.0.0.1", "7800"]
       interval: 1s

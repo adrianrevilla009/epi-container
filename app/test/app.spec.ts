@@ -101,6 +101,41 @@ test("a project that asks for something else needs approval again", async ({ pag
   await expect(page.getByRole("listitem")).toHaveText(["reach second.test New", "reach service.test No longer"]);
 });
 
+test("own models and budgets", async ({ page }) => {
+  await whenNetworkIsStill(() => page.goto("/"));
+  await page.getByLabel("Token").fill(process.env.EPI_TOKEN!);
+  await page.getByRole("button", { name: "Log in" }).click();
+  await page.getByRole("link", { name: "Models" }).click();
+  await page.getByRole("button", { name: "New model" }).click();
+  await page.getByLabel("Name").fill("second");
+  await page.getByLabel(/^Model/).fill("qwen-test:1b");
+  await page.getByLabel(/^Server/).fill("http://service:9001");
+  await page.getByRole("button", { name: "Save" }).click();
+  const model = page.locator(".card", { has: page.getByRole("heading", { name: "second" }) });
+  await model.getByRole("button", { name: "Test" }).click();
+  await expect(model.getByRole("status")).toContainText("hello from the AI");
+  await model.getByRole("button", { name: "Remove" }).click();
+  await expect(model).toHaveCount(0);
+
+  await page.getByRole("link", { name: "Costs" }).click();
+  await page.getByRole("button", { name: "Set a budget" }).click();
+  await page.getByLabel("US dollars a month").fill("900");
+  await page.getByRole("button", { name: "Save" }).click();
+  const budget = page.locator(".budget", { hasText: "of $900.00" });
+  await expect(budget).toContainText("Only alerts");
+  await expect(page.getByRole("alert")).toHaveCount(0); // the one of end-to-end.sh went away with its budget
+  // The tests before this one spent more than a cent.
+  await page.getByRole("button", { name: "Set a budget" }).click();
+  await page.getByLabel("US dollars a month").fill("0.01");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("alert")).toContainText("Epi: everything has used", { timeout: 60_000 });
+  await page.getByRole("button", { name: "OK" }).click();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  const small = page.locator(".budget", { hasText: "of $0.01" });
+  await small.getByRole("button", { name: "Remove" }).click();
+  await expect(small).toHaveCount(0);
+});
+
 test("a workspace with a terminal", async ({ page }) => {
   const problems: string[] = [];
   page.on("pageerror", (error) => problems.push(error.message));
@@ -113,6 +148,10 @@ test("a workspace with a terminal", async ({ page }) => {
   await page.getByLabel("Git address").fill("https://git.test/demo.git");
   await page.getByLabel(/^Stop after/).fill("45");
   await page.getByRole("button", { name: "Save" }).click();
+  await page.getByRole("button", { name: "Check" }).click();
+  await expect(page.getByText("The files are valid")).toBeVisible();
+  await expect(page.getByRole("listitem")).toContainText(["reach service.test"]);
+  await expect(page.getByRole("button", { name: "Test the build too" })).toBeVisible();
   await page.getByRole("link", { name: "New workspace" }).click();
   await expect(page.getByLabel("Configuration")).toHaveValue("demo-machine");
   await expect(page.getByLabel("Git address")).toHaveValue("https://git.test/demo.git");

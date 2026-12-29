@@ -91,7 +91,11 @@
           "type": "object",
           "required": ["spec"],
           "additionalProperties": false,
-          "properties": { "spec": { "$ref": "#/$defs/path" } }
+          "properties": {
+            "spec": { "$ref": "#/$defs/path" },
+            "program": { "enum": ["claude", "opencode"] },
+            "model": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,99}$" }
+          }
         },
         "timeout": { "$ref": "#/$defs/duration" }
       }

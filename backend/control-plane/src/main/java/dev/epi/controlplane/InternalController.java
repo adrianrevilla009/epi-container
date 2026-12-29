@@ -27,11 +27,13 @@ class InternalController {
     private final Gateway gateway;
     private final Audit audit;
     private final Telemetry telemetry;
+    private final Models models;
 
-    InternalController(Gateway gateway, Audit audit, Telemetry telemetry) {
+    InternalController(Gateway gateway, Audit audit, Telemetry telemetry, Models models) {
         this.gateway = gateway;
         this.audit = audit;
         this.telemetry = telemetry;
+        this.models = models;
     }
 
     record HostRequest(String token, String host, int port) {}
@@ -50,12 +52,21 @@ class InternalController {
             @RequestHeader("X-Forwarded-Uri") String path) {
         String token = authorization.startsWith("Bearer ") ? authorization.substring("Bearer ".length()) : apiKey;
         Optional<Gateway.AiAccess> access = gateway.authorizeAi(token, method, path);
-        return access.isPresent()
-                ? ResponseEntity.ok()
-                        .header("X-Api-Key", access.get().key())
-                        .header("X-Epi-Run", access.get().run().toString())
-                        .build()
-                : ResponseEntity.status(HttpStatus.FORBIDDEN).body("Epi: this run may not make this AI request\n");
+        if (access.isEmpty()) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body("Epi: this run may not make this AI request\n");
+        }
+        var answer = ResponseEntity.ok().header("X-Epi-Run", access.get().run().toString());
+        if (access.get().key() != null) {
+            // Without it, Traefik removes the header, which can hold the run's token.
+            answer.header("X-Api-Key", access.get().key());
+        }
+        return answer.build();
+    }
+
+    /** The obfuscation service asks where a request goes, once it has read which model it is for. */
+    @GetMapping("ai/route")
+    Models.Route route(@RequestParam UUID run, @RequestParam String model) {
+        return models.route(run, model);
     }
 
     /** Only the obfuscator asks: the internal port is not reachable from a run's container. */
@@ -64,13 +75,15 @@ class InternalController {
         return gateway.vaultValues(run);
     }
 
-    record Used(UUID run, String model, long input, long output, long cacheWrite, long cacheWriteHour, long cacheRead) {}
+    /** @param own whether it was one of the person's own models, which cost nothing */
+    record Used(UUID run, String model, long input, long output, long cacheWrite, long cacheWriteHour, long cacheRead,
+            boolean own) {}
 
     /** The obfuscation service says what an answer of the AI provider counted. */
     @PostMapping("ai/usage")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void recordUsage(@RequestBody Used used) {
-        telemetry.record(used.run(), used.model(), new AiPrices.Tokens(
+        telemetry.record(used.run(), used.model(), used.own(), new AiPrices.Tokens(
                 used.input(), used.output(), used.cacheWrite(), used.cacheWriteHour(), used.cacheRead()));
     }
 

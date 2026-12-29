@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { api, type Configuration } from "./api";
+import { Check } from "./Check";
 import { DEFAULTS, Facts, MachineForm } from "./MachineForm";
 import { ErrorNote, useAction, usePolling } from "./shared";
 import { newFrom } from "./Workspaces";
@@ -53,6 +54,7 @@ function Card({ configuration, onChange }: { configuration: Configuration; onCha
         {removing
           ? <button className="danger" disabled={busy} onClick={() => void act(() => api.deleteConfiguration(name).then(onChange))}>Delete it</button>
           : <button className="plain" onClick={() => setRemoving(true)}>Delete</button>}
+        <Check settings={configuration} />
       </div>
     </section>
   );

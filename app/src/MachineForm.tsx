@@ -2,7 +2,7 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { api, type MachineSettings } from "./api";
 import { duration, ErrorNote, useAction, usePolling } from "./shared";
 
-export const DEFAULTS: MachineSettings = { url: "", branch: "", runner: "", idleSeconds: 30 * 60, root: false };
+export const DEFAULTS: MachineSettings = { url: "", branch: "", runner: "", idleSeconds: 30 * 60, root: false, model: "" };
 
 interface Props {
   before: MachineSettings;
@@ -24,13 +24,16 @@ export function MachineForm({ before, name: nameBefore, fixedUrl, children, onSa
   const [chosen, setRunner] = useState(before.runner);
   const runner = chosen || (runners?.includes("local") === false ? runners[0] : "local");
   const [idle, setIdle] = useState(String(before.idleSeconds / 60));
+  const { value: models } = usePolling(api.models, 60_000);
+  const { value: claude } = usePolling(api.claudeModels, 60_000);
+  const [model, setModel] = useState(before.model);
   const [root, setRoot] = useState(before.root);
   const { busy, error, act } = useAction();
 
   function save(event: FormEvent) {
     event.preventDefault();
     void act(async () => {
-      await onSave(name, { url, branch, runner, idleSeconds: Math.round(Number(idle) * 60), root });
+      await onSave(name, { url, branch, runner, idleSeconds: Math.round(Number(idle) * 60), root, model });
       onDone();
     });
   }
@@ -65,6 +68,15 @@ export function MachineForm({ before, name: nameBefore, fixedUrl, children, onSa
         Stop after this many minutes without use
         <input type="number" min={0.17} step="any" max={10080} value={idle} required onChange={(e) => setIdle(e.target.value)} />
       </label>
+      <label>
+        AI model <small>Leave empty for the AI program's default</small>
+        <input value={model} list="models" onChange={(e) => setModel(e.target.value)} />
+        <datalist id="models">
+          {models?.map(({ name }) => <option key={name} value={name}>Your own</option>)}
+          {claude?.map((name) => <option key={name} value={name} />)}
+        </datalist>
+        {models?.some(({ name }) => name === model) && <small>Only your own models can be used in it then. Nothing goes to Anthropic.</small>}
+      </label>
       <label className="check">
         <input type="checkbox" checked={root} onChange={(e) => setRoot(e.target.checked)} />
         Root and Docker
@@ -80,12 +92,13 @@ export function MachineForm({ before, name: nameBefore, fixedUrl, children, onSa
 }
 
 /** The settings in a line of facts. */
-export function Facts({ of: { url, branch, runner, idleSeconds, root } }: { of: MachineSettings }) {
+export function Facts({ of: { url, branch, runner, idleSeconds, root, model } }: { of: MachineSettings }) {
   return (
     <>
       <span>{url}{branch && ` (${branch})`}</span>
       <span>{runner}</span>
       {root && <span>Root and Docker</span>}
+      {model && <span>{model}</span>}
       <span>Stops after {duration(idleSeconds)} without use</span>
     </>
   );

@@ -10,3 +10,11 @@ workflows:
         timeout: 2m
       - run: grep maria.lopez@acme-mail.com feature.txt
     keep: { branch: "epi/*" }
+  own-model:
+    steps:
+      - agent: { spec: .epi/specs/feature.md, program: opencode, model: qwen }
+        timeout: 2m
+      - run: grep maria.lopez@acme-mail.com feature.txt && rm feature.txt
+      - agent: { spec: .epi/specs/feature.md, model: qwen }
+        timeout: 2m
+      - run: grep maria.lopez@acme-mail.com feature.txt

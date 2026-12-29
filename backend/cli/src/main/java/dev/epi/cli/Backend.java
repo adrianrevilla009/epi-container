@@ -159,6 +159,56 @@ final class Backend {
         send(request("/v1/configurations/" + name).DELETE());
     }
 
+    /** Reads the files of a repository, and says what is wrong with them. */
+    JsonNode check(Map<String, Object> settings) throws IOException, InterruptedException {
+        return json(send(request("/v1/configurations/check").header("Content-Type", "application/json")
+                .POST(BodyPublishers.ofString(JSON.writeValueAsString(settings)))));
+    }
+
+    /** @return the run that makes the machine */
+    JsonNode tryOut(Map<String, Object> settings) throws IOException, InterruptedException {
+        return json(send(request("/v1/configurations/try").header("Content-Type", "application/json")
+                .POST(BodyPublishers.ofString(JSON.writeValueAsString(settings)))));
+    }
+
+    JsonNode budgets() throws IOException, InterruptedException {
+        return json(send(request("/v1/budgets")));
+    }
+
+    JsonNode alerts() throws IOException, InterruptedException {
+        return json(send(request("/v1/alerts")));
+    }
+
+    void putBudget(String workspace, java.math.BigDecimal dollars, boolean stops) throws IOException, InterruptedException {
+        var budget = JSON.createObjectNode().put("workspace", workspace).put("dollars", dollars).put("stops", stops);
+        send(request("/v1/budgets").header("Content-Type", "application/json").PUT(BodyPublishers.ofString(budget.toString())));
+    }
+
+    void deleteBudget(String workspace) throws IOException, InterruptedException {
+        send(request("/v1/budgets" + (workspace == null ? "" : "?workspace=" + workspace)).DELETE());
+    }
+
+    void testAlert() throws IOException, InterruptedException {
+        send(request("/v1/alerts/test").POST(BodyPublishers.noBody()));
+    }
+
+    JsonNode models() throws IOException, InterruptedException {
+        return json(send(request("/v1/models")));
+    }
+
+    void putModel(String name, String modelUrl, String model, int context) throws IOException, InterruptedException {
+        send(request("/v1/models/" + name).header("Content-Type", "application/json").PUT(BodyPublishers.ofString(
+                JSON.writeValueAsString(Map.of("url", modelUrl, "model", model, "context", context)))));
+    }
+
+    void deleteModel(String name) throws IOException, InterruptedException {
+        send(request("/v1/models/" + name).DELETE());
+    }
+
+    JsonNode testModel(String name) throws IOException, InterruptedException {
+        return json(send(request("/v1/models/" + name + "/test").POST(BodyPublishers.noBody())));
+    }
+
     JsonNode startWorkspace(String name) throws IOException, InterruptedException {
         return json(send(request("/v1/workspaces/" + name + "/start").POST(BodyPublishers.noBody())));
     }

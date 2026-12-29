@@ -46,7 +46,8 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {"epi.cleanup-interval=1h", "epi.limits.max-log-size=6KB", "epi.limits.keep-paused=4s",
             "epi.limits.monthly-spend=5000",
-            "epi.prices.local.cpu-hour=3600", "epi.prices.local.gb-hour=0", "epi.gateway.enabled=true",
+            "epi.prices.local.cpu-hour=3600", "epi.prices.local.gb-hour=0", "epi.gateway.enabled=true", "epi.alert-interval=1h",
+            "epi.gateway.host-address=127.0.0.1",
             "epi.gateway.internal-port=17700"})
 @Testcontainers
 class ControlPlaneTest {
@@ -107,6 +108,9 @@ class ControlPlaneTest {
     @Autowired Secrets secrets;
     @Autowired Workspaces workspaces;
     @Autowired ConfigurationController configurations;
+    @Autowired Budgets budgets;
+    @Autowired Models models;
+    @Autowired ConfigurationCheck check;
     @Autowired JdbcClient db;
     @Autowired DockerRunner docker;
     @LocalServerPort int port;
@@ -231,7 +235,7 @@ class ControlPlaneTest {
                 .contains("-a note\n+changed\n", "+++ b/prompt", "+Do it.", "+- issue: 42")
                 .doesNotContain("bin/claude");
         // The gateway counts, and not what the container says about itself. 100,000 tokens in and 5,000 out.
-        telemetry.record(run.id(), "claude-sonnet-5-6-20260101", new AiPrices.Tokens(100_000, 5_000, 0, 0, 0));
+        telemetry.record(run.id(), "claude-sonnet-5-6-20260101", false, new AiPrices.Tokens(100_000, 5_000, 0, 0, 0));
         internal.recordWarnings(new InternalController.Warnings(run.id(), Map.of("invisible text", 1), false));
         assertThat(telemetry.metrics()).contains(
                 "epi_ai_tokens_total{model=\"claude-sonnet-5-6-20260101\",kind=\"input\"} 100000\n",
@@ -249,12 +253,13 @@ class ControlPlaneTest {
     void refusesNewRunsOnceTheMonthIsTooExpensive() throws Exception {
         String config = workflow("true");
         Run run = waitUntilOver(start(config, "test", Map.of()));
-        store.addAiCost(run.id(), java.math.BigDecimal.valueOf(5_000));
+        // 500 million tokens at $10 for each million
+        telemetry.record(run.id(), "claude-sonnet-5-6", false, new AiPrices.Tokens(0, 500_000_000, 0, 0, 0));
         try {
             assertThatThrownBy(() -> start(config, "test", Map.of()))
                     .isInstanceOf(BadRequestException.class).hasMessageContaining("the limit is $5000");
         } finally {
-            store.addAiCost(run.id(), java.math.BigDecimal.valueOf(-5_000));
+            db.sql("delete from ai_usage where run_id = ?").param(run.id()).update();
         }
         assertThat(waitUntilOver(start(config, "test", Map.of())).outcome()).isEqualTo(Outcome.SUCCEEDED);
     }
@@ -565,28 +570,28 @@ class ControlPlaneTest {
 
     @Test
     void savedConfigurationsAndChangedWorkspaces() {
-        var saved = new MachineSettings("https://git.test/shop.git", null, null, null, null);
+        var saved = new MachineSettings("https://git.test/shop.git", null, null, null, null, null);
         configurations.put("shop", saved);
         assertThat(configurations.all()).containsExactly(new ConfigurationController.Configuration(
-                "shop", "https://git.test/shop.git", "", "local", 1800, false));
-        configurations.put("shop", new MachineSettings("https://git.test/shop.git", "next", "local", 60L, true));
+                "shop", "https://git.test/shop.git", "", "local", 1800, false, ""));
+        configurations.put("shop", new MachineSettings("https://git.test/shop.git", "next", "local", 60L, true, null));
         assertThat(configurations.all()).containsExactly(new ConfigurationController.Configuration(
-                "shop", "https://git.test/shop.git", "next", "local", 60, true));
+                "shop", "https://git.test/shop.git", "next", "local", 60, true, ""));
         assertThatThrownBy(() -> configurations.put("Shop", saved)).isInstanceOf(BadRequestException.class);
-        assertThatThrownBy(() -> configurations.put("shop", new MachineSettings(saved.url(), null, "moon", null, null)))
+        assertThatThrownBy(() -> configurations.put("shop", new MachineSettings(saved.url(), null, "moon", null, null, null)))
                 .hasMessageContaining("no runner 'moon'");
         configurations.delete("shop");
         assertThat(configurations.all()).isEmpty();
         assertThatThrownBy(() -> configurations.delete("shop")).hasMessageContaining("no configuration");
 
         workspaces.create("changed", saved);
-        workspaces.change("changed", new MachineSettings(null, "next", null, null, true));
+        workspaces.change("changed", new MachineSettings(null, "next", null, null, true, null));
         assertThat(workspaces.view("changed")).satisfies(now -> {
             assertThat(now.branch()).isEqualTo("next");
             assertThat(now.root()).isTrue();
             assertThat(now.idleSeconds()).isEqualTo(1800);
         });
-        assertThatThrownBy(() -> workspaces.change("changed", new MachineSettings(null, null, null, 1L, null)))
+        assertThatThrownBy(() -> workspaces.change("changed", new MachineSettings(null, null, null, 1L, null, null)))
                 .hasMessageContaining("idle time");
         assertThatThrownBy(() -> workspaces.change("changed", saved)).hasMessageContaining("can't be changed");
         workspaces.delete("changed");
@@ -594,7 +599,7 @@ class ControlPlaneTest {
 
     @Test
     void theVaultKeepsSecretsEncryptedAndTheWorkspacesOwnComesFirst() {
-        workspaces.create("vaulted", new MachineSettings("https://git.test/vaulted.git", null, null, null, null));
+        workspaces.create("vaulted", new MachineSettings("https://git.test/vaulted.git", null, null, null, null, null));
         UUID own = workspaces.id("vaulted");
         vault.put(null, "TOKEN", "for-all-of-them");
         vault.put(own, "TOKEN", " only-for-this-one ");
@@ -614,5 +619,240 @@ class ControlPlaneTest {
         assertThat(secrets.find("TOKEN", null)).contains("real-token"); // what the file has
         workspaces.delete("vaulted");
         assertThat(vault.list(own)).isEmpty();
+    }
+
+    @Test
+    void theCheckSaysEverythingAtOnce() throws Exception {
+        var result = check.check("c", archive("""
+                version: 1
+                resources: { cpu: 99 }
+                requests: { ai: true, network: [one.test], secrets: [{ name: NOT_THERE, host: two.test }] }
+                workflows:
+                  fix: { steps: [{ agent: { spec: gone.md, model: nobody } }], keep: { branch: "a b" } }
+                """, "{\"build\": {}, \"postAttachCommand\": \"x\"}", Map.of(".mcp.json", """
+                {"mcpServers": {"a": {"url": "https://one.test/mcp"}, "b": {"url": "https://three.test/mcp"},
+                                "c": {"command": "x"}, "d": {"url": "${ADDRESS}"}}}""")), false);
+        assertThat(result.problems()).satisfiesExactlyInAnyOrder(
+                problem -> assertThat(problem).isEqualTo("The project has no .devcontainer/Dockerfile"),
+                problem -> assertThat(problem).contains("resources.cpu"),
+                problem -> assertThat(problem).contains("branch name"),
+                problem -> assertThat(problem).contains("no model 'nobody'"),
+                problem -> assertThat(problem).contains("gone.md, which does not exist"));
+        assertThat(result.warnings()).satisfiesExactlyInAnyOrder(
+                warning -> assertThat(warning).contains("postAttachCommand"),
+                warning -> assertThat(warning).contains("NOT_THERE is missing"),
+                warning -> assertThat(warning).contains("'b'", "three.test"));
+        assertThat(result.requests()).hasSize(3);
+        assertThat(result.workflows()).containsExactly("fix");
+
+        var broken = check.check("c", archive("nonsense: 1", "{", Map.of(".mcp.json", "{")), false);
+        assertThat(broken.problems()).anyMatch(problem -> problem.startsWith(".epi/epi.yaml: "))
+                .anyMatch(problem -> problem.startsWith(".devcontainer/devcontainer.json: "))
+                .anyMatch(problem -> problem.startsWith(".mcp.json: "));
+    }
+
+    @Test
+    void theExamplesPassTheCheck() throws Exception {
+        for (String example : List.of("config-repo", "hello")) {
+            Path folder = Path.of("../../examples", example);
+            var more = new HashMap<String, String>();
+            Path dockerfile = folder.resolve(".devcontainer/Dockerfile");
+            if (Files.exists(dockerfile)) {
+                more.put(".devcontainer/Dockerfile", Files.readString(dockerfile));
+            }
+            var result = check.check("c", archive(Files.readString(folder.resolve(".epi/epi.yaml")),
+                    Files.readString(folder.resolve(".devcontainer/devcontainer.json")), more), false);
+            assertThat(result.problems()).as(example).isEmpty();
+            assertThat(result.warnings()).as(example).isEmpty();
+        }
+    }
+
+    /** Waits for the web address that alerts go to, or for a model, which both are only an HTTP server. */
+    private static com.sun.net.httpserver.HttpServer server(List<String> received, int status, String answer) throws IOException {
+        var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            received.add(exchange.getRequestURI() + " " + new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            byte[] body = answer.getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(status, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.start();
+        return server;
+    }
+
+    @Test
+    void budgetsAlertOnceForEachStepAndCanStop() throws Exception {
+        var received = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        var hook = server(received, 200, "ok");
+        workspaces.create("spender", new MachineSettings("https://git.test/s.git", null, null, null, null, null));
+        UUID own = workspaces.id("spender");
+        Run run = store.create(UUID.randomUUID(), "spender", "s", "workspace", "local", null, RESOURCES, null);
+        store.setWorkspace(run.id(), own);
+        // A million tokens for $10. Another run's costs don't count for this workspace.
+        Runnable spendTen = () -> telemetry.record(run.id(), "claude-sonnet-5-6", false, new AiPrices.Tokens(0, 1_000_000, 0, 0, 0));
+        try {
+            assertThatThrownBy(budgets::sendTest).hasMessageContaining("EPI_ALERT_WEBHOOK");
+            budgets.put(own, new java.math.BigDecimal("40"), false);
+            spendTen.run();
+            budgets.raiseAlerts();
+            assertThat(budgets.alerts()).noneMatch(alert -> alert.text().contains("spender"));
+
+            spendTen.run();
+            vault.put(null, Budgets.WEBHOOK, "http://127.0.0.1:" + hook.getAddress().getPort() + "/hook");
+            budgets.raiseAlerts();
+            budgets.raiseAlerts(); // says nothing new
+            assertThat(received).filteredOn(text -> text.contains("spender")).singleElement().asString()
+                    .startsWith("/hook {\"text\":\"Epi: the workspace spender has used 50% of this month's budget");
+
+            spendTen.run();
+            spendTen.run(); // from 50% to 100%: one alert, not two
+            budgets.raiseAlerts();
+            assertThat(received).filteredOn(text -> text.contains("spender")).hasSize(2).last().asString()
+                    .contains("used 100%", "Nothing is stopped");
+            assertThat(budgets.whatIsUsedUp(own)).isEmpty();
+
+            budgets.put(own, new java.math.BigDecimal("40"), true);
+            assertThatThrownBy(() -> budgets.check(own)).hasMessageContaining("budget of $40.00 for spender is used up");
+            assertThat(budgets.whatIsUsedUp(null)).isEmpty();
+            budgets.check(null);
+            budgets.put(own, new java.math.BigDecimal("50"), true); // more money, so alerts start again
+            assertThat(budgets.alerts()).allMatch(Budgets.Alert::seen); // the old ones are no longer true
+            budgets.raiseAlerts();
+            assertThat(received).filteredOn(text -> text.contains("spender")).hasSize(3).last().asString().contains("used 80%");
+            assertThat(budgets.whatIsUsedUp(own)).isEmpty();
+            budgets.put(own, new java.math.BigDecimal("40"), true); // back to an amount that had its alert before
+            budgets.raiseAlerts();
+            assertThat(received).filteredOn(text -> text.contains("spender")).hasSize(4).last().asString().contains("used 100%");
+            budgets.put(own, new java.math.BigDecimal("50"), true);
+
+            // What can't be sent is kept, says why without the address, and is sent later.
+            hook.stop(0);
+            spendTen.run();
+            budgets.raiseAlerts();
+            assertThat(budgets.alerts().getFirst()).satisfies(alert -> {
+                assertThat(alert.sentAt()).isNull();
+                assertThat(alert.problem()).contains("does not answer").doesNotContain("127.0.0.1");
+                assertThat(alert.seen()).isFalse();
+            });
+            budgets.markSeen(budgets.alerts().getFirst().id());
+            assertThat(budgets.alerts()).allMatch(Budgets.Alert::seen);
+            assertThatThrownBy(() -> budgets.put(own, java.math.BigDecimal.ZERO, false)).isInstanceOf(BadRequestException.class);
+        } finally {
+            hook.stop(0);
+            vault.delete(null, Budgets.WEBHOOK);
+            db.sql("delete from ai_usage where run_id = ?").param(run.id()).update();
+            cleanup.cleanUp();
+            workspaces.delete("spender");
+        }
+        assertThat(budgets.all()).singleElement().matches(Budgets.Budget::fixed); // it went with its workspace
+    }
+
+    @Test
+    void sendsEachAiRequestWhereItMayGo() throws Exception {
+        var received = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        var ollama = server(received, 200, "{\"content\": [{\"type\": \"text\", \"text\": \"ready\"}]}");
+        String url = "http://localhost:" + ollama.getAddress().getPort();
+        models.put(new Models.Model("qwen", url + "/v1/", "qwen3-coder:30b", 64_000));
+        Run paid = store.create(UUID.randomUUID(), "p", "s", "test", "local", null, RESOURCES, null);
+        Run local = store.create(UUID.randomUUID(), "p", "s", "test", "local", null, RESOURCES, null);
+        var ai = new EpiConfig.Requests(true, List.of(), List.of());
+        try {
+            assertThat(models.find("qwen").orElseThrow().url()).isEqualTo(url);
+            assertThat(models.test("qwen").text()).isEqualTo("ready");
+            assertThat(received.getFirst()).startsWith("/v1/messages ").contains("\"model\":\"qwen3-coder:30b\"");
+
+            var environment = gateway.open(paid.id(), ai, new Gateway.Ai("", false)).environment();
+            assertThat(environment).doesNotContainKey("ANTHROPIC_MODEL");
+            assertThat(environment.get("OPENCODE_CONFIG_CONTENT")).contains("[\"anthropic\",\"epi\"]");
+            var own = gateway.open(local.id(), ai, new Gateway.Ai("qwen", true)).environment();
+            assertThat(own).containsEntry("ANTHROPIC_MODEL", "qwen").containsEntry("ANTHROPIC_DEFAULT_HAIKU_MODEL", "qwen")
+                    .containsEntry("CLAUDE_CODE_MAX_CONTEXT_TOKENS", "64000");
+            assertThat(own.get("OPENCODE_CONFIG_CONTENT")).contains("\"model\":\"epi/qwen\"", "\"enabled_providers\":[\"epi\"]");
+
+            // The person's own model has another address than here, where "localhost" is a container.
+            var there = new Models.Route("http://127.0.0.1:" + ollama.getAddress().getPort(), "qwen3-coder:30b", "qwen", null);
+            assertThat(models.route(paid.id(), "qwen")).isEqualTo(there);
+            assertThat(models.route(local.id(), "qwen")).isEqualTo(there);
+            assertThat(models.route(paid.id(), "claude-opus-5-6")).isEqualTo(Models.Route.PROVIDER);
+            assertThat(models.route(local.id(), "claude-opus-5-6").refused()).contains("only your own models");
+            assertThat(models.route(UUID.randomUUID(), "claude-opus-5-6").refused()).isNotNull();
+
+            // A budget that is used up stops what costs money, and nothing else.
+            telemetry.record(paid.id(), "claude-sonnet-5-6", false, new AiPrices.Tokens(0, 1_000_000, 0, 0, 0));
+            telemetry.record(paid.id(), "qwen", true, new AiPrices.Tokens(0, 1_000_000, 0, 0, 0));
+            assertThat(costs.spentThisMonth(null)).isGreaterThanOrEqualTo(new java.math.BigDecimal("10"));
+            assertThat(db.sql("select dollars from ai_usage where model = 'qwen'").query(java.math.BigDecimal.class).single())
+                    .isZero();
+            budgets.put(null, java.math.BigDecimal.ONE, true);
+            assertThat(models.route(paid.id(), "claude-opus-5-6").refused()).contains("is used up");
+            assertThat(models.route(paid.id(), "qwen")).isEqualTo(there);
+
+            assertThatThrownBy(() -> models.checkedChoice("llama")).hasMessageContaining("Yours are: qwen");
+            assertThat(models.checkedChoice(" claude-opus-5-6 ")).isEqualTo("claude-opus-5-6");
+            assertThatThrownBy(() -> models.put(new Models.Model("claude-x", url, "m", 64_000))).hasMessageContaining("claude-");
+            for (String wrong : List.of("ollama", "file:///etc/passwd", "http://a:b@host", "http://host/?q")) {
+                assertThatThrownBy(() -> models.put(new Models.Model("x", wrong, "m", 64_000))).hasMessageContaining("address");
+            }
+            ollama.stop(0);
+            assertThatThrownBy(() -> models.test("qwen")).hasMessageContaining("does not answer");
+        } finally {
+            ollama.stop(0);
+            budgets.delete(null);
+            db.sql("delete from ai_usage where run_id = ?").param(paid.id()).update();
+            models.delete("qwen");
+            cleanup.cleanUp();
+        }
+    }
+
+    /** Scripts play the AI programs. Each says which model it was told to use. */
+    @Test
+    void eachStepCanHaveItsOwnProgramAndModel() throws Exception {
+        String config = """
+                version: 1
+                requests: { ai: true }
+                workflows:
+                  mixed:
+                    steps:
+                      - agent: { spec: spec.md, model: qwen, program: opencode }
+                      - agent: { spec: spec.md, model: claude-opus-5-6 }
+                      - agent: { spec: spec.md }
+                  own:
+                    steps: [{ agent: { spec: spec.md, model: qwen } }]
+                """;
+        var files = Map.of("spec.md", "Do it.",
+                "bin/claude", "#!/bin/sh\ncat >/dev/null; echo \"claude got <$ANTHROPIC_MODEL>\"\n",
+                "bin/opencode", """
+                        #!/bin/sh
+                        cat >/dev/null
+                        case $OPENCODE_CONFIG_CONTENT in *'"model":"epi/qwen"'*) echo opencode got qwen; esac
+                        echo '{"type":"tool_use","part":{"tool":"read","state":{"input":{"filePath":"a.txt"}}}}'
+                        echo '{"type":"text","part":{"text":"Done"}}'
+                        echo '{"type":"error","error":{"name":"APIError","data":{"message":"no more"}}}'
+                        """);
+        String container = "{\"image\": \"" + IMAGE + "\", \"containerEnv\": {\"PATH\": \"/workspace/bin:/usr/bin:/bin\"}}";
+        approvals.approve("s-models", List.of("use the AI, paid with your key"));
+        assertThatThrownBy(() -> startProject("p", "s-models", "own", "local", Map.of(), archive(config, container, files)))
+                .hasMessageContaining("no model 'qwen'");
+        models.put(new Models.Model("qwen", "http://localhost:11434", "qwen3-coder:30b", 64_000));
+        String secretsBefore = Files.readString(home.resolve("secrets"));
+        try {
+            Run mixed = waitUntilOver(startProject("p", "s-models", "mixed", "local", Map.of(), archive(config, container, files)));
+            assertThat(mixed.outcome()).as(logOf(mixed)).isEqualTo(Outcome.SUCCEEDED);
+            assertThat(logOf(mixed)).contains("opencode got qwen\n> read: a.txt\nDone\nThe AI stopped: no more\n",
+                    "claude got <claude-opus-5-6>\n", "claude got <>\n");
+
+            // Without the provider's key, only what doesn't need it runs.
+            Files.writeString(home.resolve("secrets"), "TOKEN = real-token\n");
+            assertThatThrownBy(() -> startProject("p", "s-models", "mixed", "local", Map.of(), archive(config, container, files)))
+                    .hasMessageContaining("ANTHROPIC_API_KEY is missing");
+            Run own = waitUntilOver(startProject("p", "s-models", "own", "local", Map.of(), archive(config, container, files)));
+            assertThat(logOf(own)).contains("claude got <qwen>\n");
+            assertThat(db.sql("select local_only from run_grants where run_id = ?").param(own.id()).query(Boolean.class).single())
+                    .isTrue();
+        } finally {
+            Files.writeString(home.resolve("secrets"), secretsBefore);
+            models.delete("qwen");
+        }
     }
 }

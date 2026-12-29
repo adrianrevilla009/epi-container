@@ -244,7 +244,7 @@ final class RunWork {
     }
 
     private void createContainer(Duration time) {
-        Gateway.Access access = gateway.open(id, plan.requests());
+        Gateway.Access access = gateway.open(id, plan.requests(), plan.ai());
         String image = plan.container().image();
         if (image == null || !plan.container().features().isEmpty() || plan.root()) {
             image = buildImage(access);
@@ -369,9 +369,11 @@ final class RunWork {
         Duration remaining = run.remaining();
         Duration timeout = task.timeout() != null && task.timeout().compareTo(remaining) < 0 ? task.timeout() : remaining;
         output.note(name + (name.equals(task.title()) ? "" : ": " + task.title()));
-        var command = new Command(task.command(), Map.of(), timeout);
+        boolean namesAModel = task.agent() != null && task.agent().model() != null;
+        var command = new Command(task.command(), namesAModel
+                ? gateway.aiPrograms(new Gateway.Ai(task.agent().model(), plan.ai().localOnly())) : Map.of(), timeout);
         ExecResult result;
-        if (task.ai()) {
+        if (task.agent() != null) {
             var readable = new AiOutput(output::output);
             result = runner.exec(container, command, readable);
             readable.finish();

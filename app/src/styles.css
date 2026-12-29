@@ -103,3 +103,18 @@ pre {
 .tabs { flex-wrap: wrap; margin-top: 0.75rem; }
 .secrets { display: grid; gap: 0.6rem; justify-items: start; max-width: 36rem; margin-bottom: 0.75rem; }
 .secrets ul { margin: 0; padding-left: 1.1rem; }
+
+.result { flex-basis: 100%; }
+.result p { margin: 0.4rem 0; }
+.result h3 { margin: 0.8rem 0 0.2rem; }
+.result ul { margin: 0; }
+.banner {
+  display: flex; align-items: center; gap: 1rem; padding: 0.6rem 1.25rem;
+  color: var(--attention); background: var(--surface); border-bottom: 1px solid var(--attention);
+}
+.banner div { flex: 1; }
+.banner p { margin: 0; }
+.budget { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 1rem; }
+.budget meter { flex: 1; min-width: 8rem; }
+.budget .error { flex-basis: 100%; }
+button.link { color: var(--accent); background: none; font-weight: 400; padding: 0; text-decoration: underline; }

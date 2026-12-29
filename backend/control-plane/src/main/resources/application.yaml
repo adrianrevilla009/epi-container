@@ -23,6 +23,7 @@ epi:
   # Encrypts the secrets that are entered in Epi. Created if it is missing. On AWS, EPI_VAULT_KEY instead.
   vault-key-file: ${EPI_VAULT_KEY_FILE:${user.home}/.epi/vault-key}
   cleanup-interval: 15s
+  alert-interval: 30s # how often budgets are looked at
   limits:
     max-running: 4
     monthly-spend: ${EPI_MONTHLY_SPEND:} # US dollars, estimated. Empty means no limit, which AWS does not allow
@@ -76,3 +77,5 @@ epi:
     proxy-address: ${EPI_PROXY_ADDRESS:epi-proxy:8080}
     ai-container: ${EPI_AI_CONTAINER:epi-ai}
     ai-address: ${EPI_AI_ADDRESS:epi-ai:8080}
+    # Your computer, as Epi's own containers see it, for models on "localhost". Empty if they run elsewhere.
+    host-address: ${EPI_HOST_ADDRESS:}

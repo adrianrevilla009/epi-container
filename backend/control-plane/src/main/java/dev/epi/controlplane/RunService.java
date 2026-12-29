@@ -32,7 +32,8 @@ public class RunService {
     private final Approvals approvals;
     private final Gateway gateway;
     private final SavedRuns savedRuns;
-    private final Costs costs;
+    private final Budgets budgets;
+    private final Models models;
     private final Features features;
     private final EpiProperties.Limits limits;
     private final Semaphore slots;
@@ -47,7 +48,8 @@ public class RunService {
     record Origin(String url, String commit) {}
 
     RunService(RunStore store, List<Runner> runners, EpiConfigParser parser, Approvals approvals, Gateway gateway,
-            SavedRuns savedRuns, Costs costs, EpiProperties properties, WorkspaceStore workspaces, Features features) {
+            SavedRuns savedRuns, Budgets budgets, EpiProperties properties, WorkspaceStore workspaces, Features features,
+            Models models) {
         this.store = store;
         this.workspaces = workspaces;
         // In this order, because the app offers the first one, and only the local one is free.
@@ -56,7 +58,8 @@ public class RunService {
         this.approvals = approvals;
         this.gateway = gateway;
         this.savedRuns = savedRuns;
-        this.costs = costs;
+        this.budgets = budgets;
+        this.models = models;
         this.features = features;
         this.limits = properties.limits();
         this.slots = new Semaphore(limits.maxRunning(), true);
@@ -71,10 +74,31 @@ public class RunService {
      */
     public Run start(String project, String source, String workflow, String runnerName, Map<String, String> inputs,
             Path archive, Origin origin) {
+        RunPlan plan;
+        try {
+            runner(runnerName);
+            plan = plan(source, workflow, inputs, archive);
+        } catch (RuntimeException e) {
+            delete(archive);
+            throw e;
+        }
+        return launch(project, source, workflow, runnerName, inputs, archive, plan, origin);
+    }
+
+    /**
+     * Prepares the machine of a workspace, and destroys it once that worked or failed.
+     *
+     * @param content the project folder; this method takes over the file and deletes it
+     */
+    Run startTrial(String project, String source, String runnerName, Path content, RunPlan plan, Origin origin) {
+        return launch(project, source, "check", runnerName, Map.of(), content, plan, origin);
+    }
+
+    private Run launch(String project, String source, String workflow, String runnerName, Map<String, String> inputs,
+            Path archive, RunPlan plan, Origin origin) {
         boolean started = false;
         try {
             Runner runner = runner(runnerName);
-            RunPlan plan = plan(source, workflow, inputs, archive);
             UUID id = UUID.randomUUID();
             var activeRun = new ActiveRun();
             // Before the database knows the run, or cleanup could take it for an abandoned one.
@@ -133,11 +157,13 @@ public class RunService {
     }
 
     /** What a workspace needs to start, checked like a workflow. */
-    RunPlan planWorkspace(UUID workspace, String source, Path project, boolean root,
+    RunPlan planWorkspace(UUID workspace, String source, Path project, boolean root, String model,
             java.util.function.UnaryOperator<EpiConfig.Requests> more) {
-        costs.checkLimit();
-        RunPlan plan = RunPlan.workspace(project, parser, limits, root);
-        gateway.checkAvailable(plan.requests(), workspace);
+        budgets.check(workspace);
+        models.checkedChoice(model); // it can have been removed since
+        var ai = new Gateway.Ai(model, models.isOwn(model));
+        RunPlan plan = RunPlan.workspace(project, parser, limits, root, ai);
+        gateway.checkAvailable(plan.requests(), workspace, ai.localOnly());
         RunPlan full = plan.withRequests(more.apply(plan.requests()));
         approvals.check(source, full.requests().describe());
         return full;
@@ -176,11 +202,14 @@ public class RunService {
     }
 
     private RunPlan plan(String source, String workflow, Map<String, String> inputs, Path archive) {
-        costs.checkLimit();
+        budgets.check(null);
         RunPlan plan = RunPlan.create(archive, workflow, inputs, parser, limits);
         approvals.check(source, plan.requests().describe());
-        gateway.checkAvailable(plan.requests(), null);
-        return plan;
+        plan.models().forEach(models::checkedChoice);
+        // Then the run needs no key, and can't use the AI provider by mistake.
+        boolean localOnly = plan.everyAgentNamesAModel() && plan.models().stream().allMatch(models::isOwn);
+        gateway.checkAvailable(plan.requests(), null, localOnly);
+        return plan.withAi(new Gateway.Ai("", localOnly));
     }
 
     /** @param temporary deleted at the end; null if there is nothing to delete */

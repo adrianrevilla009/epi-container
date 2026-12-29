@@ -9,7 +9,7 @@ class UsageAndGuardTest {
 
     @Test
     void countsAStreamedAnswer() {
-        var usage = new Usage("asked-for");
+        var usage = new Usage("asked-for", null);
         usage.read(Messages.JSON.readTree("""
                 {"type":"message_start","message":{"model":"claude-sonnet-5-6","usage":{"input_tokens":10,"output_tokens":1,
                  "cache_read_input_tokens":200,"cache_creation_input_tokens":30,
@@ -24,7 +24,7 @@ class UsageAndGuardTest {
 
     @Test
     void saysNothingAboutAnAnswerWithoutTokens() {
-        var usage = new Usage("m");
+        var usage = new Usage("m", null);
         usage.read(Messages.JSON.readTree("{\"type\":\"error\"}"));
         assertThat(usage.report("r")).isEmpty();
     }

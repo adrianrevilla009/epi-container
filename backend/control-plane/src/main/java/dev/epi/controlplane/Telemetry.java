@@ -22,8 +22,8 @@ class Telemetry {
     }
 
     @Transactional
-    void record(UUID run, String model, AiPrices.Tokens tokens) {
-        var dollars = prices.cost(model, tokens);
+    void record(UUID run, String model, boolean own, AiPrices.Tokens tokens) {
+        var dollars = own ? java.math.BigDecimal.ZERO : prices.cost(model, tokens);
         db.sql("""
                 insert into ai_usage (run_id, model, input_tokens, output_tokens, cache_write, cache_write_hour,
                                       cache_read, dollars)
