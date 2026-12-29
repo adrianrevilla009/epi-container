@@ -558,6 +558,23 @@ class ControlPlaneTest {
         return found.toString();
     }
 
+    /**
+     * Not while a container is being created: Docker then finishes that after the run looked for what to destroy.
+     * Epi's regular cleanup finds it, but that is off in these tests.
+     */
+    private void cancelUnfinished() throws InterruptedException {
+        for (Run run : store.unfinished()) {
+            waitFor(() -> hasContainer(run) || !runs.isActive(run.id()));
+            runs.cancel(run.id());
+            waitFor(() -> !runs.isActive(run.id()));
+        }
+    }
+
+    private boolean hasContainer(Run run) {
+        RunState state = stateOf(run);
+        return state != RunState.REQUESTED && state != RunState.PROVISIONING;
+    }
+
     private Run waitUntilOver(Run run) throws InterruptedException {
         waitFor(() -> !runs.isActive(run.id()));
         Run over = store.find(run.id()).orElseThrow();
@@ -712,10 +729,7 @@ class ControlPlaneTest {
             if (!configurations.all().isEmpty()) {
                 configurations.delete("ready");
             }
-            for (Run run : store.unfinished()) {
-                runs.cancel(run.id());
-                waitFor(() -> !runs.isActive(run.id()));
-            }
+            cancelUnfinished();
             approvals.withdraw("https://git.test/you/ready");
         }
     }
@@ -783,7 +797,9 @@ class ControlPlaneTest {
             assertThat(prebuildStore.take(same, setup.commit)).isEmpty();
 
             // Turned off while one is being built.
+            setup.epiYaml = setup.epiYaml.replace("echo start", "sleep 60; echo start");
             Run run = setup.prebuilds.build("ready");
+            waitFor(() -> hasContainer(run));
             setup.save(false);
             assertThat(waitUntilOver(run).outcome()).isEqualTo(Outcome.CANCELLED);
             assertThat(setup.all()).isEmpty();
@@ -1204,10 +1220,7 @@ class ControlPlaneTest {
         @Override
         public void close() throws Exception {
             server.stop(0);
-            for (Run run : store.unfinished()) {
-                runs.cancel(run.id());
-                waitFor(() -> !runs.isActive(run.id()));
-            }
+            cancelUnfinished();
             db.sql("delete from triggers").update();
             db.sql("delete from alerts where scope like 'trigger %'").update();
         }
