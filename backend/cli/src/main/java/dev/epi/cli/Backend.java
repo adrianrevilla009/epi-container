@@ -165,6 +165,11 @@ final class Backend {
                 .POST(BodyPublishers.ofString(JSON.writeValueAsString(settings)))));
     }
 
+    /** @return the run that makes a new prebuilt project folder */
+    JsonNode prebuild(String name) throws IOException, InterruptedException {
+        return json(send(request("/v1/configurations/" + name + "/prebuild").POST(BodyPublishers.noBody())));
+    }
+
     /** @return the run that makes the machine */
     JsonNode tryOut(Map<String, Object> settings) throws IOException, InterruptedException {
         return json(send(request("/v1/configurations/try").header("Content-Type", "application/json")

@@ -1,17 +1,20 @@
 package dev.epi.controlplane;
 
 import dev.epi.controlplane.RunService.Origin;
+import dev.epi.controlplane.RunService.Prepared;
 import dev.epi.schema.EpiConfig;
 import java.io.IOException;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import org.springframework.stereotype.Service;
 
@@ -36,11 +39,12 @@ class Workspaces {
     private final EpiProperties.Gateway gateway;
     private final ConfigurationCheck check;
     private final Models models;
+    private final PrebuildStore prebuilds;
     /** Names that are being started or removed right now. */
     private final Set<String> busy = ConcurrentHashMap.newKeySet();
 
     Workspaces(WorkspaceStore store, RunStore runStore, RunService runs, GitServer git, Secrets secrets,
-            EpiProperties properties, ConfigurationCheck check, Models models) {
+            EpiProperties properties, ConfigurationCheck check, Models models, PrebuildStore prebuilds) {
         this.store = store;
         this.runStore = runStore;
         this.runs = runs;
@@ -49,6 +53,7 @@ class Workspaces {
         this.gateway = properties.gateway();
         this.check = check;
         this.models = models;
+        this.prebuilds = prebuilds;
     }
 
     View create(String name, MachineSettings request) {
@@ -124,9 +129,33 @@ class Workspaces {
     private void launch(Workspace workspace) throws IOException {
         Prepared ready = prepare(workspace.id(), workspace.url(), workspace.branch(), workspace.root(),
                 workspace.model());
-        Path saved = store.saved(workspace.id()).orElse(null);
-        Path content = saved == null ? copy(workspace.id(), workspace.url(), workspace.branch()) : saved;
-        runs.startWorkspace(workspace, ready.source(), content, saved == null, ready.plan(), ready.origin());
+        Path content;
+        boolean isNew;
+        String note = null;
+        try {
+            Path saved = store.saved(workspace.id()).orElse(null);
+            isNew = saved == null;
+            if (isNew) {
+                var settings = new MachineSettings(workspace.url(), workspace.branch(), workspace.runner(),
+                        workspace.idleSeconds(), workspace.root(), workspace.model());
+                String commit = ready.origin().commit();
+                PrebuildStore.Taken prebuilt = prebuilds.take(settings, commit).orElse(null);
+                content = prebuilt == null ? copy(workspace.id(), workspace.url(), workspace.branch()) : prebuilt.file();
+                if (prebuilt != null) {
+                    note = "Starting with the project folder that was prebuilt from the newest commit, "
+                            + commit.substring(0, 10) + ", at " + prebuilt.prebuild().at().truncatedTo(ChronoUnit.SECONDS);
+                } else if (prebuilds.isWanted(settings)) {
+                    note = "No prebuilt project folder is ready for the newest commit, " + commit.substring(0, 10)
+                            + ", so this start does everything itself";
+                }
+            } else {
+                content = saved;
+            }
+        } catch (IOException | RuntimeException e) {
+            RunService.delete(ready.files());
+            throw e;
+        }
+        runs.startWorkspace(workspace, content, isNew, ready, note);
     }
 
     /** Reads the newest commit of a repository and says all that is wrong with its files. Starts nothing. */
@@ -148,13 +177,51 @@ class Workspaces {
     /** Builds the image and carries out the setup like the start of a workspace, and then destroys the machine. */
     Run tryOut(MachineSettings request) throws IOException {
         MachineSettings settings = request.checked(runs.runners().keySet(), models);
-        Prepared ready = prepare(null, settings.url(), settings.branch(), settings.root(), settings.model());
-        String name = ready.source().substring(ready.source().lastIndexOf('/') + 1);
-        return runs.startTrial(name, ready.source(), settings.runner(),
-                copy(null, settings.url(), settings.branch()), ready.plan(), ready.origin());
+        Prepared ready = prepare(settings);
+        return runs.startTrial("check", settings.runner(), content(settings, ready), ready, null);
     }
 
-    private record Prepared(String source, RunPlan plan, Origin origin) {}
+    /** Throws what the start of a machine with these settings would, without starting anything. */
+    void checkStart(MachineSettings settings) throws IOException {
+        RunService.delete(prepare(settings).files());
+    }
+
+    /**
+     * Does the first start of a workspace ahead of time.
+     *
+     * @param begin gets the commit before anything starts
+     * @param keeper gets the project folder if all of the setup succeeded
+     */
+    Run prebuild(MachineSettings settings, Consumer<String> begin, RunWork.FolderKeeper keeper) throws IOException {
+        Prepared ready = prepare(settings);
+        Path content = content(settings, ready);
+        try {
+            String commit = ready.origin().commit();
+            // The folder is a copy of the branch, so it must not have moved on in between.
+            if (!git.newestCommit(settings.url(), settings.branch(), null).equals(commit)) {
+                throw new UnreachableException("The repository got a new commit just now. Try again");
+            }
+            begin.accept(commit);
+        } catch (RuntimeException e) {
+            RunService.delete(ready.files());
+            RunService.delete(content);
+            throw e;
+        }
+        return runs.startTrial("prebuild", settings.runner(), content, ready, keeper);
+    }
+
+    private Prepared prepare(MachineSettings settings) throws IOException {
+        return prepare(null, settings.url(), settings.branch(), settings.root(), settings.model());
+    }
+
+    private Path content(MachineSettings settings, Prepared ready) throws IOException {
+        try {
+            return copy(null, settings.url(), settings.branch());
+        } catch (IOException | RuntimeException e) {
+            RunService.delete(ready.files());
+            throw e;
+        }
+    }
 
     /** @param workspace null for a trial, which has only the secrets that are for all */
     private Prepared prepare(UUID workspace, String url, String branch, boolean root, String model) throws IOException {
@@ -175,9 +242,10 @@ class Workspaces {
                         "GIT_CONFIG_KEY_0", "credential.https://" + host + ".helper",
                         "GIT_CONFIG_VALUE_0", "!f() { test \"$1\" = get && printf 'username=x-access-token\\npassword=%s\\n' \"$" + token + "\"; }; f"));
             }
-            return new Prepared(source, plan, new Origin(url, commit));
-        } finally {
+            return new Prepared(source, plan, new Origin(url, commit), project);
+        } catch (RuntimeException e) {
             RunService.delete(project);
+            throw e;
         }
     }
 

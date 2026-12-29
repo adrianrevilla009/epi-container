@@ -46,7 +46,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {"epi.cleanup-interval=1h", "epi.limits.max-log-size=6KB", "epi.limits.keep-paused=4s",
             "epi.limits.monthly-spend=5000",
-            "epi.prices.local.cpu-hour=3600", "epi.prices.local.gb-hour=0", "epi.gateway.enabled=true", "epi.alert-interval=1h", "epi.triggers.interval=1h",
+            "epi.prices.local.cpu-hour=3600", "epi.prices.local.gb-hour=0", "epi.gateway.enabled=true", "epi.alert-interval=1h", "epi.triggers.interval=1h", "epi.prebuilds.interval=1h",
             "epi.gateway.host-address=127.0.0.1",
             "epi.gateway.internal-port=17700"})
 @Testcontainers
@@ -113,6 +113,9 @@ class ControlPlaneTest {
     @Autowired Models models;
     @Autowired ConfigurationCheck check;
     @Autowired TriggerStore triggerStore;
+    @Autowired PrebuildStore prebuildStore;
+    @Autowired WorkspaceStore workspaceStore;
+    @Autowired EpiProperties properties;
     @Autowired JdbcClient db;
     @Autowired DockerRunner docker;
     @LocalServerPort int port;
@@ -555,6 +558,23 @@ class ControlPlaneTest {
         return found.toString();
     }
 
+    /**
+     * Not while a container is being created: Docker then finishes that after the run looked for what to destroy.
+     * Epi's regular cleanup finds it, but that is off in these tests.
+     */
+    private void cancelUnfinished() throws InterruptedException {
+        for (Run run : store.unfinished()) {
+            waitFor(() -> hasContainer(run) || !runs.isActive(run.id()));
+            runs.cancel(run.id());
+            waitFor(() -> !runs.isActive(run.id()));
+        }
+    }
+
+    private boolean hasContainer(Run run) {
+        RunState state = stateOf(run);
+        return state != RunState.REQUESTED && state != RunState.PROVISIONING;
+    }
+
     private Run waitUntilOver(Run run) throws InterruptedException {
         waitFor(() -> !runs.isActive(run.id()));
         Run over = store.find(run.id()).orElseThrow();
@@ -571,16 +591,18 @@ class ControlPlaneTest {
     }
 
     @Test
-    void savedConfigurationsAndChangedWorkspaces() {
+    void savedConfigurationsAndChangedWorkspaces() throws Exception {
         var saved = new MachineSettings("https://git.test/shop.git", null, null, null, null, null);
-        configurations.put("shop", saved);
-        assertThat(configurations.all()).containsExactly(new ConfigurationController.Configuration(
-                "shop", "https://git.test/shop.git", "", "local", 1800, false, ""));
-        configurations.put("shop", new MachineSettings("https://git.test/shop.git", "next", "local", 60L, true, null));
-        assertThat(configurations.all()).containsExactly(new ConfigurationController.Configuration(
-                "shop", "https://git.test/shop.git", "next", "local", 60, true, ""));
-        assertThatThrownBy(() -> configurations.put("Shop", saved)).isInstanceOf(BadRequestException.class);
-        assertThatThrownBy(() -> configurations.put("shop", new MachineSettings(saved.url(), null, "moon", null, null, null)))
+        configurations.put("shop", configuration(saved, false));
+        assertThat(configurations.all()).extracting(ConfigurationController.View::configuration).containsExactly(new ConfigurationController.Configuration(
+                "shop", "https://git.test/shop.git", "", "local", 1800, false, "", false));
+        configurations.put("shop", configuration(
+                new MachineSettings("https://git.test/shop.git", "next", "local", 60L, true, null), false));
+        assertThat(configurations.all()).extracting(ConfigurationController.View::configuration).containsExactly(new ConfigurationController.Configuration(
+                "shop", "https://git.test/shop.git", "next", "local", 60, true, "", false));
+        assertThatThrownBy(() -> configurations.put("Shop", configuration(saved, false))).isInstanceOf(BadRequestException.class);
+        assertThatThrownBy(() -> configurations.put("shop",
+                configuration(new MachineSettings(saved.url(), null, "moon", null, null, null), false)))
                 .hasMessageContaining("no runner 'moon'");
         configurations.delete("shop");
         assertThat(configurations.all()).isEmpty();
@@ -597,6 +619,241 @@ class ControlPlaneTest {
                 .hasMessageContaining("idle time");
         assertThatThrownBy(() -> workspaces.change("changed", saved)).hasMessageContaining("can't be changed");
         workspaces.delete("changed");
+    }
+
+    private static ConfigurationController.NewConfiguration configuration(MachineSettings of, boolean prebuild) {
+        return new ConfigurationController.NewConfiguration(of.url(), of.branch(), of.runner(), of.idleSeconds(), of.root(),
+                of.model(), prebuild);
+    }
+
+    /** Prebuilt folders with real machines, and a repository that is only an archive. */
+    private final class PrebuildSetup implements AutoCloseable {
+
+        final MachineSettings settings = new MachineSettings("https://git.test/you/ready.git", null, null, null, null, null);
+        volatile String commit = "a".repeat(40);
+        volatile boolean gitIsDown;
+        volatile String epiYaml = """
+                version: 1
+                resources: { memory: 64mb }
+                hooks:
+                  pre_init: echo init >>hooks.log
+                  after_start: echo start >>hooks.log
+                """;
+        final Workspaces workspaces;
+        final Prebuilds prebuilds;
+        final ConfigurationController configurations;
+
+        PrebuildSetup() {
+            var git = new GitServer(secrets) {
+                @Override
+                String newestCommit(String url, String branch, UUID workspace) {
+                    if (gitIsDown) {
+                        throw new UnreachableException("git is down");
+                    }
+                    return commit;
+                }
+
+                @Override
+                void download(String url, String commit, Path target, UUID workspace) {
+                    write(target, Map.of());
+                }
+
+                @Override
+                void copy(String url, String branch, Path target, UUID workspace) {
+                    // No two clones are the same.
+                    write(target, Map.of(".git/index", UUID.randomUUID().toString()));
+                }
+            };
+            workspaces = new Workspaces(workspaceStore, store, runs, git, secrets, properties, check, models, prebuildStore);
+            prebuilds = new Prebuilds(prebuildStore, workspaces, runs, store, git, db, Duration.ofDays(1), null);
+            configurations = new ConfigurationController(db, runs, workspaces, models, prebuilds, prebuildStore);
+        }
+
+        private void write(Path target, Map<String, String> more) {
+            try {
+                var files = new HashMap<>(more);
+                files.put(".devcontainer/Dockerfile", "FROM " + IMAGE + "\nRUN echo made-for-" + commit + "\n");
+                Path project = archive(epiYaml, "{\"build\": {\"dockerfile\": \"Dockerfile\", \"context\": \"..\"}}", files);
+                Files.move(project, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            } catch (IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        }
+
+        void save(boolean prebuild) throws IOException {
+            configurations.put("ready", configuration(settings, prebuild));
+        }
+
+        List<PrebuildStore.Prebuild> all() {
+            return prebuildStore.of("ready");
+        }
+
+        /** The newest one once it is no longer being built, with its run over. */
+        PrebuildStore.Prebuild finished() throws InterruptedException {
+            waitFor(() -> !all().isEmpty() && all().getFirst().state() != PrebuildStore.State.BUILDING);
+            waitFor(() -> store.unfinished().isEmpty());
+            return all().getFirst();
+        }
+
+        void age(String interval) {
+            db.sql("update prebuilds set at = at - interval '" + interval + "'").update();
+        }
+
+        /** Starts a new workspace and stops it again. @return its log, and what its hooks wrote */
+        String firstStart() throws Exception {
+            workspaces.create("fresh", settings);
+            try {
+                Run run = store.find(workspaces.start("fresh").run()).orElseThrow();
+                waitFor(() -> stateOf(run) == RunState.RUNNING || stateOf(run) == RunState.DESTROYED);
+                var hooks = new StringBuilder();
+                docker.exec(docker.find(run.id()).orElseThrow(),
+                        new dev.epi.runner.Command(List.of("cat", "hooks.log"), Map.of(), Duration.ofSeconds(20)),
+                        (stream, data) -> hooks.append(new String(data, StandardCharsets.UTF_8)));
+                workspaces.stop("fresh");
+                waitUntilOver(run);
+                return logOf(run) + "hooks: " + hooks.toString().replace("\n", " ");
+            } finally {
+                waitFor(() -> store.unfinished().isEmpty());
+                workspaces.delete("fresh");
+            }
+        }
+
+        long files() throws IOException {
+            try (var files = Files.list(home.resolve("saved"))) {
+                return files.filter(file -> file.getFileName().toString().startsWith("prebuilt-")).count();
+            }
+        }
+
+        @Override
+        public void close() throws Exception {
+            if (!configurations.all().isEmpty()) {
+                configurations.delete("ready");
+            }
+            cancelUnfinished();
+            approvals.withdraw("https://git.test/you/ready");
+        }
+    }
+
+    @Test
+    void aNewWorkspaceStartsFromAPrebuiltFolderOnlyIfItFitsExactly() throws Exception {
+        try (var setup = new PrebuildSetup()) {
+            setup.save(true);
+            var first = setup.finished();
+            assertThat(first.state()).as(first.problem()).isEqualTo(PrebuildStore.State.READY);
+            assertThat(first.gitCommit()).isEqualTo(setup.commit);
+            assertThat(store.find(first.runId()).orElseThrow()).satisfies(run -> {
+                assertThat(run.outcome()).isEqualTo(Outcome.SUCCEEDED);
+                assertThat(run.cause()).isEqualTo("configuration ready");
+            });
+            assertThat(setup.firstStart()).contains("was prebuilt from the newest commit, aaaaaaaaaa")
+                    .endsWith("hooks: init start start ")
+                    .doesNotContain("Step 1/"); // the image is the same, whatever the hooks left in the folder
+            assertThat(setup.files()).isEqualTo(1);
+
+            setup.prebuilds.look();
+            assertThat(setup.all()).containsExactly(first);
+
+            // Another commit, and until it is prebuilt too, everything is as without.
+            setup.commit = "b".repeat(40);
+            assertThat(setup.firstStart()).contains("No prebuilt project folder is ready").endsWith("hooks: init start ");
+            setup.prebuilds.look();
+            var second = setup.finished();
+            assertThat(second.gitCommit()).isEqualTo(setup.commit);
+            assertThat(setup.all()).containsExactly(second);
+            assertThat(setup.files()).isEqualTo(1);
+
+            MachineSettings same = setup.settings.checked(runs.runners().keySet(), models);
+            var taken = prebuildStore.take(same, setup.commit).orElseThrow();
+            Files.delete(taken.file());
+            assertThat(prebuildStore.take(same, "a".repeat(40))).isEmpty();
+            assertThat(prebuildStore.take(new MachineSettings(same.url(), "next", "local", 60L, false, ""), setup.commit)).isEmpty();
+            assertThat(prebuildStore.take(new MachineSettings(same.url(), "", "local", 60L, true, ""), setup.commit)).isEmpty();
+            assertThat(prebuildStore.take(new MachineSettings(same.url(), "", "aws", 60L, false, ""), setup.commit)).isEmpty();
+        }
+    }
+
+    @Test
+    void aPrebuiltFolderIsRenewedBeforeItIsTooOldAndRemovedWhenNobodyWantsIt() throws Exception {
+        try (var setup = new PrebuildSetup()) {
+            setup.save(true);
+            var first = setup.finished();
+            MachineSettings same = setup.settings.checked(runs.runners().keySet(), models);
+
+            setup.age("17 hours");
+            setup.prebuilds.look();
+            assertThat(setup.all()).hasSize(1);
+            setup.age("2 hours");
+            setup.prebuilds.look();
+            assertThat(setup.all()).extracting(PrebuildStore.Prebuild::state)
+                    .containsExactly(PrebuildStore.State.BUILDING, PrebuildStore.State.READY);
+            Files.delete(prebuildStore.take(same, setup.commit).orElseThrow().file()); // still good meanwhile
+            assertThatThrownBy(() -> setup.prebuilds.build("ready")).hasMessageContaining("being built already");
+            var second = setup.finished();
+            assertThat(second.id()).isNotEqualTo(first.id());
+            assertThat(setup.all()).hasSize(1);
+
+            setup.age("25 hours");
+            assertThat(setup.all().getFirst().state()).isEqualTo(PrebuildStore.State.EXPIRED);
+            assertThat(prebuildStore.take(same, setup.commit)).isEmpty();
+
+            // Turned off while one is being built.
+            setup.epiYaml = setup.epiYaml.replace("echo start", "sleep 60; echo start");
+            Run run = setup.prebuilds.build("ready");
+            waitFor(() -> hasContainer(run));
+            setup.save(false);
+            assertThat(waitUntilOver(run).outcome()).isEqualTo(Outcome.CANCELLED);
+            assertThat(setup.all()).isEmpty();
+            assertThat(setup.files()).isZero();
+            assertThatThrownBy(() -> setup.prebuilds.build("ready")).hasMessageContaining("Turn them on first");
+        }
+    }
+
+    @Test
+    void whatCantBePrebuiltIsSaidAndNotTriedAgainAtOnce() throws Exception {
+        try (var setup = new PrebuildSetup()) {
+            String good = setup.epiYaml;
+            setup.save(true);
+            assertThat(setup.finished().state()).isEqualTo(PrebuildStore.State.READY);
+
+            setup.commit = "c".repeat(40);
+            setup.epiYaml = good.replace("echo start", "exit 3; echo start");
+            setup.prebuilds.look();
+            var failed = setup.finished();
+            assertThat(failed.state()).isEqualTo(PrebuildStore.State.FAILED);
+            assertThat(failed.problem()).contains("after_start", "exit code 3");
+            assertThat(setup.files()).isEqualTo(1); // the one for the commit before, which is not used
+            assertThat(prebuildStore.take(setup.settings.checked(runs.runners().keySet(), models), setup.commit)).isEmpty();
+            setup.prebuilds.look();
+            assertThat(setup.all().getFirst()).isEqualTo(failed);
+            db.sql("update prebuilds set at = now() - interval '61 minutes' where not ready").update();
+            setup.prebuilds.look();
+            assertThat(setup.finished().id()).isNotEqualTo(failed.id());
+
+            // It asks for more, and nobody is there to approve it.
+            setup.commit = "d".repeat(40);
+            setup.epiYaml = good + "requests: { network: [one.test] }\n";
+            setup.prebuilds.look();
+            assertThat(setup.all().getFirst()).satisfies(newest -> {
+                assertThat(newest.problem()).contains("need your approval");
+                assertThat(newest.runId()).isNull();
+                assertThat(newest.gitCommit()).isEqualTo(setup.commit);
+            });
+            assertThat(setup.all()).hasSize(2);
+            assertThatThrownBy(() -> setup.save(true)).isInstanceOf(Approvals.ApprovalNeededException.class);
+
+            // Being offline for a while is no news.
+            var before = setup.all();
+            setup.gitIsDown = true;
+            setup.commit = "e".repeat(40);
+            setup.prebuilds.look();
+            assertThat(setup.all()).isEqualTo(before);
+
+            // What a crash left behind.
+            Files.writeString(home.resolve("saved/prebuilt-left.part"), "x");
+            prebuildStore.cleanUp();
+            assertThat(setup.all()).extracting(PrebuildStore.Prebuild::state).containsExactly(PrebuildStore.State.READY);
+            assertThat(setup.files()).isEqualTo(1);
+        }
     }
 
     @Test
@@ -963,10 +1220,7 @@ class ControlPlaneTest {
         @Override
         public void close() throws Exception {
             server.stop(0);
-            for (Run run : store.unfinished()) {
-                runs.cancel(run.id());
-                waitFor(() -> !runs.isActive(run.id()));
-            }
+            cancelUnfinished();
             db.sql("delete from triggers").update();
             db.sql("delete from alerts where scope like 'trigger %'").update();
         }

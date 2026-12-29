@@ -364,6 +364,28 @@ hooks=$(inside 'cat init.log configure.log; test -f destroy.log && echo destroye
 epi workspace stop dev 2>/dev/null || fail "it did not stop"
 epi workspace delete dev
 
+step "a new workspace starts from a prebuilt project folder, but never from one for an older commit"
+epi config save ready https://git.test/config.git --on "$where" --prebuild --approve >/dev/null || fail "it was not saved"
+is_prebuilt() { [ "$(epi config list 2>/dev/null | awk '$1 == "ready" { print $6 }')" = ready ]; }
+retry 180 is_prebuilt || { epi config list; fail "it was not prebuilt"; }
+first_start() { # what the log of a new workspace has, once its hooks were carried out
+  epi workspace create dev --config ready >/dev/null
+  epi workspace start dev --approve >"$work/start.log" 2>&1 || { cat "$work/start.log"; fail "it did not start"; }
+  hooks=$(inside 'cat init.log configure.log; test -d projects/demo/.git && echo cloned')
+  epi logs "$(epi list 2>/dev/null | awk '$2 == "dev" { print $1; exit }')" >"$work/first.log" 2>&1
+  epi workspace stop dev 2>/dev/null || fail "it did not stop"
+  epi workspace delete dev
+}
+first_start
+grep "was prebuilt from the newest commit" "$work/first.log" || fail "the prebuilt folder was not used"
+[ "$hooks" = $'once\nagain\nagain\ncloned' ] || fail "the first hook was not carried out ahead of time: $hooks"
+docker compose exec -T git sh -c 'cd /tmp/git/config.git && git -c user.name=Test -c user.email=test@localhost \
+  commit-tree -p HEAD -m "Another commit" "HEAD^{tree}" | xargs git update-ref HEAD'
+first_start
+grep "No prebuilt project folder is ready" "$work/first.log" || fail "it does not say that nothing was ready"
+[ "$hooks" = $'once\nagain\ncloned' ] || fail "it did not start the normal way: $hooks"
+epi config delete ready
+
 step "stopping the CLI stops the run"
 # A script's background programs ignore Ctrl-C, so this sends TERM, which the CLI handles the same way.
 "$root/bin/epi" run project slow --on "$where" >"$work/cli.log" 2>&1 & # not the function, so that $! is the CLI
