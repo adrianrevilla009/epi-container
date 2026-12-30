@@ -23,29 +23,31 @@ class ConfigurationController {
     private final Workspaces workspaces;
     private final Models models;
     private final Skills skills;
+    private final Tools tools;
     private final Prebuilds prebuilds;
     private final PrebuildStore prebuildStore;
 
     ConfigurationController(JdbcClient db, RunService runs, Workspaces workspaces, Models models, Skills skills,
-            Prebuilds prebuilds, PrebuildStore prebuildStore) {
+            Tools tools, Prebuilds prebuilds, PrebuildStore prebuildStore) {
         this.db = db;
         this.runs = runs;
         this.workspaces = workspaces;
         this.models = models;
         this.skills = skills;
+        this.tools = tools;
         this.prebuilds = prebuilds;
         this.prebuildStore = prebuildStore;
     }
 
     record Configuration(String name, String url, String branch, String runner, long idleSeconds, boolean root, String model,
-            List<String> skills, boolean prebuild) {}
+            List<String> skills, List<String> tools, boolean prebuild) {}
 
     /** @param prebuilds the newest first: the one that is ready or expired, and one that is being built or failed */
     record View(@JsonUnwrapped Configuration configuration, List<PrebuildStore.Prebuild> prebuilds) {}
 
     /** @param prebuild whether a project folder is kept ready for new workspaces. Null for no */
     record NewConfiguration(String url, String branch, String runner, Long idleSeconds, Boolean root, String model,
-            List<String> skills, Boolean prebuild) {}
+            List<String> skills, List<String> tools, Boolean prebuild) {}
 
     @GetMapping("/v1/configurations")
     List<View> all() {
@@ -60,22 +62,23 @@ class ConfigurationController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void put(@PathVariable String name, @RequestBody NewConfiguration request) throws IOException {
         MachineSettings settings = new MachineSettings(request.url(), request.branch(), request.runner(), request.idleSeconds(),
-                request.root(), request.model(), request.skills()).checked(runs.runners().keySet(), models, skills);
+                request.root(), request.model(), request.skills(), request.tools())
+                .checked(runs.runners().keySet(), models, skills, tools);
         MachineSettings.checkedName(name);
         boolean prebuild = Boolean.TRUE.equals(request.prebuild());
         if (prebuild) {
             workspaces.checkStart(settings);
         }
         db.sql("""
-                insert into configurations (name, url, branch, runner, idle_seconds, root, model, skills, prebuild)
-                values (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                insert into configurations (name, url, branch, runner, idle_seconds, root, model, skills, tools, prebuild)
+                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 on conflict (name) do update set url = excluded.url, branch = excluded.branch, runner = excluded.runner,
                     idle_seconds = excluded.idle_seconds, root = excluded.root, model = excluded.model,
-                    skills = excluded.skills, prebuild = excluded.prebuild
+                    skills = excluded.skills, tools = excluded.tools, prebuild = excluded.prebuild
                 """)
                 .params(name, settings.url(), settings.branch(), settings.runner(),
                         settings.idleSeconds(), settings.root(), settings.model(),
-                        String.join(",", settings.skills()), prebuild)
+                        String.join(",", settings.skills()), String.join(",", settings.tools()), prebuild)
                 .update();
         prebuilds.changed(name, settings, prebuild);
     }

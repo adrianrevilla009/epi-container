@@ -38,19 +38,21 @@ class ConfigurationCheck {
     private final EpiProperties.Limits limits;
     private final Gateway gateway;
     private final Models models;
+    private final Tools tools;
 
-    ConfigurationCheck(EpiConfigParser parser, EpiProperties properties, Gateway gateway, Models models) {
+    ConfigurationCheck(EpiConfigParser parser, EpiProperties properties, Gateway gateway, Models models, Tools tools) {
         this.parser = parser;
         this.limits = properties.limits();
         this.gateway = gateway;
         this.models = models;
+        this.tools = tools;
     }
 
     /**
      * @param localOnly whether the machine will use only the person's own models
-     * @param skills what the person ticked
+     * @param skills what the person ticked, as {@code ticked} for the tools
      */
-    Result check(String commit, Path project, boolean localOnly, List<String> skills) {
+    Result check(String commit, Path project, boolean localOnly, List<String> skills, List<String> ticked) {
         List<String> problems = new ArrayList<>();
         List<String> warnings = new ArrayList<>();
         Map<String, String> files = ProjectArchive.read(project, Set.of(EpiConfigParser.FILE, DevContainer.FILE, MCP, CLAUDE));
@@ -73,7 +75,8 @@ class ConfigurationCheck {
             attempt(problems, () -> RunPlan.checkBranch(workflow));
         });
         problems.addAll(missingSpecs(config[0], project));
-        EpiConfig.Requests requests = config[0].requests();
+        // With what the ticks add, which needs no approval.
+        EpiConfig.Requests requests = tools.add(config[0].requests(), ticked);
         config[0].models().forEach(model -> attempt(problems, () -> models.checkedChoice(model)));
         // Only warnings, because a workspace can have a secret of its own.
         warnings.addAll(gateway.whatIsMissing(requests, null, localOnly));
@@ -90,7 +93,7 @@ class ConfigurationCheck {
                 }
             }
         }
-        return new Result(commit, problems, warnings, requests.describe(),
+        return new Result(commit, problems, warnings, config[0].requests().describe(),
                 config[0].workflows().keySet().stream().sorted().toList());
     }
 

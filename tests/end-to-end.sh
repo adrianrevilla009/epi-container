@@ -303,6 +303,8 @@ epi workspace create dev --config demo-machine --no-root --idle 25m >/dev/null
 if epi workspace edit dev --skills gone >/dev/null 2>&1; then fail "there is no such skill"; fi
 epi workspace edit dev --idle 20s >/dev/null
 [ "$(epi workspace list | awk '$1 == "dev" { print $3, $4 }')" = "$where 20s" ] || fail "the configuration was not used"
+if epi workspace edit dev --tools java:8 >/dev/null 2>&1; then fail "there is no such version"; fi
+epi tools | grep "^java:25, java:21" >/dev/null || fail "the tools are not listed"
 epi config delete demo-machine
 epi workspace start dev --approve >"$work/start.log" 2>&1 || { cat "$work/start.log"; fail "it did not start"; }
 [ "$(inside 'pwd')" = /workspace ] || fail "not in the project"
@@ -363,9 +365,14 @@ epi workspace delete dev
 step "a configuration repository downloads its projects, with root and Docker where they were asked for"
 # The stand-in for AWS can't run Docker inside.
 rootful=$([ "$where" = local ] && echo --root || true)
-epi workspace create dev https://git.test/config.git --on "$where" $rootful >/dev/null
+epi workspace create dev https://git.test/config.git --on "$where" $rootful --tools github >/dev/null
+if epi workspace start dev --approve >"$work/start.log" 2>&1; then fail "it started without the tool's secret"; fi
+grep -q "GH_TOKEN is missing" "$work/start.log" || { cat "$work/start.log"; fail "it does not say what is missing"; }
+printf 'gh-secret-value' | epi secret set GH_TOKEN >/dev/null
 epi workspace start dev --approve >"$work/start.log" 2>&1 || { cat "$work/start.log"; fail "it did not start"; }
 [ "$(inside 'git -C projects/demo log --format=%s | tail -1')" = "A demo project" ] || fail "the project was not cloned"
+# Epi installed it, from a host that only the tick allows.
+inside 'gh --version && case $GH_TOKEN in epi-secret-*) ;; *) exit 1 ;; esac' | grep -q "^gh version" || fail "the tool is not there"
 if [ -n "$rootful" ]; then
   [ "$(inside 'sudo id -u')" = 0 ] || fail "no root"
   # An image made of the machine's own files, so that nothing has to be pulled.

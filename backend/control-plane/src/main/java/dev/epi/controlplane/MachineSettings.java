@@ -13,17 +13,18 @@ import java.util.regex.Pattern;
  * @param model what the AI programs start with; empty for their own default. One of the person's own models means
  *        that only those can be used
  * @param skills the names of the public skills that the AI programs get, see {@link Skills}
+ * @param tools the programs that are installed for it, see {@link Tools}
  * @param idleSeconds how long it may be idle before it is stopped
  */
 record MachineSettings(String url, String branch, String runner, Long idleSeconds, Boolean root, String model,
-        List<String> skills) {
+        List<String> skills, List<String> tools) {
 
     private static final Pattern NAME = Pattern.compile("[a-z0-9][a-z0-9-]{0,39}");
     private static final Duration SHORTEST_IDLE = Duration.ofSeconds(10);
     private static final Duration LONGEST_IDLE = Duration.ofDays(7);
 
     /** @return the same with defaults for what is null */
-    MachineSettings checked(Set<String> runners, Models models, Skills known) {
+    MachineSettings checked(Set<String> runners, Models models, Skills knownSkills, Tools knownTools) {
         if (url == null || url.isBlank()) {
             throw new BadRequestException("url is required");
         }
@@ -37,7 +38,8 @@ record MachineSettings(String url, String branch, String runner, Long idleSecond
                     + LONGEST_IDLE.toDays() + " days");
         }
         return new MachineSettings(GitServer.checked(url), branch == null ? "" : branch.strip(), where, idle,
-                Boolean.TRUE.equals(root), models.checkedChoice(model), known.checked(skills));
+                Boolean.TRUE.equals(root), models.checkedChoice(model), knownSkills.checked(skills),
+                knownTools.checked(tools));
     }
 
     static String checkedName(String name) {

@@ -32,10 +32,10 @@ class Prebuilds {
     private static final Duration RETRY_START = Duration.ofMinutes(5);
 
     private record Wanted(String name, String url, String branch, String runner, long idleSeconds, boolean root, String model,
-            List<String> skills) {
+            List<String> skills, List<String> tools) {
 
         MachineSettings settings() {
-            return new MachineSettings(url, branch, runner, idleSeconds, root, model, skills);
+            return new MachineSettings(url, branch, runner, idleSeconds, root, model, skills, tools);
         }
     }
 
@@ -80,7 +80,7 @@ class Prebuilds {
     }
 
     private List<Wanted> wanted(String where, Object... values) {
-        return db.sql("select name, url, branch, runner, idle_seconds, root, model, skills from configurations " + where)
+        return db.sql("select name, url, branch, runner, idle_seconds, root, model, skills, tools from configurations " + where)
                 .params(values).query(Wanted.class).list();
     }
 

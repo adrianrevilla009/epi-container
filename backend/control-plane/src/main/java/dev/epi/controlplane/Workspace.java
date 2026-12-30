@@ -9,4 +9,4 @@ import java.util.UUID;
  */
 public record Workspace(
         UUID id, String name, String url, String branch, String runner, long idleSeconds, boolean root, String model,
-        List<String> skills, Instant createdAt) {}
+        List<String> skills, List<String> tools, Instant createdAt) {}

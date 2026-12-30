@@ -72,7 +72,7 @@ final class ConfigurationCommands {
                                 : newest.path("state").asString().toLowerCase(Locale.ROOT),
                         LogPrinter.withoutControlCharacters(
                                 each.path("url").asString() + (branch.isEmpty() ? "" : " (" + branch + ")")));
-                WorkspaceCommands.printSkills(each);
+                WorkspaceCommands.printTicks(each);
                 if (newest.path("state").asString("").equals("FAILED")) {
                     System.out.println("  " + LogPrinter.withoutControlCharacters(newest.path("problem").asString(""))
                             + (newest.path("runId").isNull() ? "" : ". See: epi logs " + newest.path("runId").asString()));
@@ -182,7 +182,7 @@ final class ConfigurationCommands {
         return Map.of("url", saved.path("url").asString(), "branch", saved.path("branch").asString(),
                 "runner", saved.path("runner").asString(), "idleSeconds", saved.path("idleSeconds").asLong(),
                 "root", saved.path("root").asBoolean(), "model", saved.path("model").asString(),
-                "skills", saved.path("skills").valueStream().map(JsonNode::asString).toList());
+                "skills", WorkspaceCommands.texts(saved.path("skills")), "tools", WorkspaceCommands.texts(saved.path("tools")));
     }
 
     static JsonNode find(Backend backend, String name) throws IOException, InterruptedException {
