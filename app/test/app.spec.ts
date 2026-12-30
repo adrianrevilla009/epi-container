@@ -259,6 +259,42 @@ test("a workspace with a terminal and the preview of an app", async ({ page, bro
   await page.getByRole("button", { name: "New terminal" }).click();
   await expect(screen).not.toContainText("shown-42");
 
+  // The editor shows and saves the project's files, and notices what others do to them.
+  await page.getByRole("link", { name: "Open the editor" }).click();
+  await page.getByRole("treeitem", { name: "README.md" }).click();
+  const code = page.locator(".monaco-editor .view-lines");
+  await expect(code).toContainText("only on a git server");
+  await code.click();
+  await page.keyboard.press("Control+Home");
+  await page.keyboard.type("Typed in the browser. ");
+  await page.keyboard.press("Control+s");
+  await expect(page.getByRole("button", { name: "Save" })).toBeDisabled();
+  await page.getByRole("button", { name: "Terminal", exact: true }).click();
+  await page.locator(".xterm").click();
+  await page.keyboard.type("head -c 21 README.md; echo; echo 'Added by a program' >>README.md\n");
+  await expect(screen).toContainText("Typed in the browser.");
+  await expect(code).toContainText("Added by a program");
+  await page.getByRole("button", { name: "Changes" }).click();
+  await page.getByRole("region", { name: "Changes since the last commit" }).getByRole("button", { name: "README.md" }).click();
+  await expect(page.locator(".original-in-monaco-diff-editor")).not.toContainText("Typed in the browser");
+  await expect(page.locator(".modified-in-monaco-diff-editor")).toContainText("Typed in the browser");
+  // What both changed is not lost.
+  await page.locator(".modified-in-monaco-diff-editor .view-lines").click();
+  await page.keyboard.type("mine");
+  await page.locator(".xterm").click();
+  await page.keyboard.type("echo theirs >README.md; echo written-$((6*7))\n");
+  await expect(screen).toContainText("written-42");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Something else changed this file")).toBeVisible();
+  await page.getByRole("button", { name: "Take the new one" }).click();
+  await expect(page.locator(".modified-in-monaco-diff-editor")).toContainText("theirs");
+  await page.keyboard.press("Control+p");
+  await page.getByLabel("File name").fill("epiyaml");
+  await expect(page.getByRole("dialog").getByRole("button").first()).toContainText("epi.yaml");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("tab", { name: "epi.yaml" })).toBeVisible();
+  await page.getByRole("link", { name: "Terminals and preview" }).click();
+
   // A small web app, whose page asks for a second answer.
   await expect(page.getByText("Nothing listens on a port yet")).toBeVisible();
   await page.locator(".xterm").click();

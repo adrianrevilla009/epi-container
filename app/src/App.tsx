@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { api, isLoggedIn } from "./api";
 import { Approvals } from "./Approvals";
 import { AlertBanner } from "./Budgets";
@@ -14,6 +14,8 @@ import { TerminalPage } from "./TerminalPage";
 import { Triggers } from "./Triggers";
 import { Workspaces } from "./Workspaces";
 import { OnLoggedOut } from "./shared";
+
+const EditorPage = lazy(() => import("./EditorPage"));
 
 const PAGES = [
   ["#/workspaces", "Workspaces"],
@@ -70,6 +72,8 @@ function page(address: string) {
   if (/^#\/(workspaces|new-workspace(\?.*)?)$/.test(address)) return <Workspaces address={address} />;
   const workspace = /^#\/workspaces\/([a-z0-9-]+)$/.exec(address);
   if (workspace) return <TerminalPage key={workspace[1]} name={workspace[1]} />;
+  const files = /^#\/workspaces\/([a-z0-9-]+)\/files$/.exec(address);
+  if (files) return <Suspense fallback={<p>Loading the editor</p>}><EditorPage key={files[1]} name={files[1]} /></Suspense>;
   switch (address) {
     case "#/configurations": return <Configurations />;
     case "#/triggers": return <Triggers />;

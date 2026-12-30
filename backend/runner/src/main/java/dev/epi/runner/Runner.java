@@ -71,6 +71,15 @@ public interface Runner {
     /** The ports of the container on which something listens that {@code preview} can reach. */
     List<Integer> ports(String containerId);
 
+    /**
+     * Does something with the files of the workspace for a person's editor.
+     *
+     * @param action such as {@code read}; the agent knows them
+     * @param request JSON, as the agent expects it
+     * @return JSON, which has a {@code problem} if the agent refused
+     */
+    byte[] edit(String containerId, String action, byte[] request);
+
     void pause(String containerId);
 
     void resume(String containerId);

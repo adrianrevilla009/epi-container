@@ -74,6 +74,22 @@ public abstract class RunnerContract {
     }
 
     @Test
+    void editsFiles() {
+        String container = create(LIFETIME);
+        sh(container, "echo ñandú >note.txt");
+        assertThat(edit(container, "read", "{\"path\": \"note.txt\"}")).contains("\"text\":\"ñandú\\n\"");
+        String large = "x".repeat(1_500_000);
+        assertThat(edit(container, "write", "{\"path\": \"large.txt\", \"text\": \"" + large + "\"}")).contains("version");
+        assertThat(edit(container, "read", "{\"path\": \"large.txt\"}")).contains(large);
+        assertThat(edit(container, "read", "{\"path\": \"gone.txt\"}")).contains("\"problem\":\"It does not exist");
+        assertThatThrownBy(() -> edit(container, "unknown", "{}")).isInstanceOf(RunnerException.class).hasMessageContaining("404");
+    }
+
+    private String edit(String container, String action, String request) {
+        return new String(runner().edit(container, action, request.getBytes(StandardCharsets.UTF_8)), StandardCharsets.UTF_8);
+    }
+
+    @Test
     void buildsAnImageOnce() throws IOException {
         Path context = temp.resolve("context.tar");
         String dockerfile = "FROM " + image() + "\nARG WORD\nRUN echo \"$WORD\" > /built && ! wget -T 3 -q -O- http://1.1.1.1\n";

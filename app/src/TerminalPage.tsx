@@ -20,7 +20,10 @@ export function TerminalPage({ name }: { name: string }) {
     <>
       <div className="title">
         <h1>{name}</h1>
-        <a className="button" href="#/workspaces">All workspaces</a>
+        <div className="actions">
+          {workspace?.state === "RUNNING" && <a className="button" href={`#/workspaces/${name}/files`}>Open the editor</a>}
+          <a href="#/workspaces">All workspaces</a>
+        </div>
       </div>
       <ErrorNote text={error} />
       {workspace && workspace.state !== "RUNNING" && <p>This workspace is {workspace.state.toLowerCase()}.</p>}
@@ -35,7 +38,7 @@ export function TerminalPage({ name }: { name: string }) {
           </div>
           <Screen key={shown} workspace={name} terminal={shown} />
           <p><small>
-            What runs in a terminal goes on when you close this page. To connect VS Code or another editor,
+            What runs in a terminal goes on when you close this page. To connect VS Code itself or another editor,
             add the output of <code>epi ssh-config {name}</code> to <code>~/.ssh/config</code>.
           </small></p>
         </>
@@ -82,7 +85,7 @@ function Previews({ workspace }: { workspace: string }) {
   );
 }
 
-function Screen({ workspace, terminal }: { workspace: string; terminal: string }) {
+export function Screen({ workspace, terminal }: { workspace: string; terminal: string }) {
   const place = useRef<HTMLDivElement>(null);
   const [closed, setClosed] = useState<string | null>(null);
   const [round, setRound] = useState(0);

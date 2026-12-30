@@ -927,6 +927,43 @@ class ControlPlaneTest {
     }
 
     @Test
+    void theEditorReadsAndWritesTheFilesOfARunningWorkspace() throws Exception {
+        try (var setup = new PrebuildSetup()) {
+            setup.workspaces.create("edited", setup.settings);
+            String allowed = "Authorization: Bearer " + Files.readString(home.resolve("token"));
+            String files = "POST /v1/workspaces/edited/files/";
+            assertThat(raw("127.0.0.1", files + "read\n{}", allowed)).startsWith("HTTP/1.1 400").contains("edited is not running");
+            Run run = store.find(setup.workspaces.start("edited").run()).orElseThrow();
+            waitFor(() -> stateOf(run) == RunState.RUNNING || stateOf(run) == RunState.DESTROYED);
+
+            assertThat(raw("127.0.0.1", files + "read\n{\"path\": \"hooks.log\"}")).startsWith("HTTP/1.1 401");
+            String read = raw("127.0.0.1", files + "read\n{\"path\": \"hooks.log\"}", allowed);
+            assertThat(read).startsWith("HTTP/1.1 200").contains("Content-Type: application/json", "\"text\":\"init\\nstart\\n\"");
+            String version = read.replaceFirst("(?s).*\"version\":\"([0-9a-f]{64})\".*", "$1");
+            String write = files + "write\n{\"path\": \"hooks.log\", \"text\": \"mine\", \"version\": \"" + version + "\"}";
+            assertThat(raw("127.0.0.1", write, allowed)).contains("\"version\":\"");
+            assertThat(raw("127.0.0.1", write, allowed)).as("another version by now").contains("{\"conflict\":true}");
+
+            assertThat(raw("127.0.0.1", files + "read\n{\"path\": \"../etc/passwd\"}", allowed))
+                    .startsWith("HTTP/1.1 400").contains("not a path in the project folder");
+            assertThat(raw("127.0.0.1", files + "READ\n{}", allowed)).startsWith("HTTP/1.1 400").contains("no action");
+            assertThat(raw("127.0.0.1", files + "read\nnot json", allowed)).startsWith("HTTP/1.1 400");
+
+            // A page that only looks for news does not keep the machine running.
+            WorkspaceSession session = runs.machine(run.id()).orElseThrow().session();
+            Thread.sleep(1100);
+            raw("127.0.0.1", files + "look?used=false\n{\"files\": [\"hooks.log\"]}", allowed);
+            assertThat(session.unused()).isGreaterThan(Duration.ofSeconds(1));
+            raw("127.0.0.1", files + "look\n{}", allowed);
+            assertThat(session.unused()).isLessThan(Duration.ofSeconds(1));
+
+            setup.workspaces.stop("edited");
+            waitUntilOver(run);
+            setup.workspaces.delete("edited");
+        }
+    }
+
+    @Test
     void aPrebuiltFolderIsRenewedBeforeItIsTooOldAndRemovedWhenNobodyWantsIt() throws Exception {
         try (var setup = new PrebuildSetup()) {
             setup.save(true);
