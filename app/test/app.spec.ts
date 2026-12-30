@@ -221,6 +221,19 @@ test("a workspace with a terminal and the preview of an app", async ({ page, bro
   await expect(page.locator(".facts")).toContainText("Stops after 50 min");
   await expect(page.locator(".facts")).toContainText("1 skill");
 
+  await page.getByRole("button", { name: "Edit" }).click();
+  await page.locator("summary", { hasText: /^Tools/ }).click();
+  await expect(page.getByText("Needs the secret GH_TOKEN")).toBeVisible();
+  await page.getByLabel("Version of Node.js").selectOption("22");
+  await expect(page.getByLabel("Node.js", { exact: true })).toBeChecked();
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.locator(".facts")).toContainText("node:22");
+  await page.getByRole("button", { name: "Edit" }).click();
+  await page.locator("summary", { hasText: /^Tools/ }).click();
+  await page.getByLabel("Node.js", { exact: true }).uncheck();
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.locator(".facts")).not.toContainText("node:22");
+
   await page.getByRole("button", { name: "Secrets" }).click();
   await page.getByLabel("Secret's name").fill("MCP_TOKEN");
   await page.getByLabel("Value").fill("typed-in-the-browser");

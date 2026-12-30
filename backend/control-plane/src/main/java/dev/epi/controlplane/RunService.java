@@ -36,6 +36,7 @@ public class RunService {
     private final Budgets budgets;
     private final Models models;
     private final Skills skills;
+    private final Tools tools;
     private final Features features;
     private final EpiProperties.Limits limits;
     private final Semaphore slots;
@@ -51,7 +52,7 @@ public class RunService {
 
     RunService(RunStore store, List<Runner> runners, EpiConfigParser parser, Approvals approvals, Gateway gateway,
             SavedRuns savedRuns, Budgets budgets, EpiProperties properties, WorkspaceStore workspaces, Features features,
-            Models models, Skills skills) {
+            Models models, Skills skills, Tools tools) {
         this.store = store;
         this.workspaces = workspaces;
         // In this order, because the app offers the first one, and only the local one is free.
@@ -63,6 +64,7 @@ public class RunService {
         this.budgets = budgets;
         this.models = models;
         this.skills = skills;
+        this.tools = tools;
         this.features = features;
         this.limits = properties.limits();
         this.slots = new Semaphore(limits.maxRunning(), true);
@@ -192,15 +194,16 @@ public class RunService {
 
     /** What a workspace needs to start, checked like a workflow. */
     RunPlan planWorkspace(UUID workspace, String source, Path project, boolean root, String model, List<String> ticked,
-            java.util.function.UnaryOperator<EpiConfig.Requests> more) {
+            List<String> tickedTools, java.util.function.UnaryOperator<EpiConfig.Requests> more) {
         budgets.check(workspace);
         models.checkedChoice(model); // it can have been removed since
         var ai = new Gateway.Ai(model, models.isOwn(model), skills.ticked(ticked));
         RunPlan plan = RunPlan.workspace(project, parser, limits, root, ai);
-        gateway.checkAvailable(plan.requests(), workspace, ai.localOnly());
-        RunPlan full = plan.withRequests(more.apply(plan.requests()));
-        approvals.check(source, full.requests().describe());
-        return full;
+        gateway.checkAvailable(tools.add(plan.requests(), tickedTools), workspace, ai.localOnly());
+        EpiConfig.Requests asked = more.apply(plan.requests());
+        approvals.check(source, asked.describe());
+        // What a person ticked is not the repository's wish, so it needs no approval beside the tick.
+        return plan.withTools(tools.installed(tickedTools), tools.add(asked, tickedTools));
     }
 
     /** Asks a workspace to save and stop. */

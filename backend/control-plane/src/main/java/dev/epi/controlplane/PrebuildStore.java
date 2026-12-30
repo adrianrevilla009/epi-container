@@ -37,12 +37,12 @@ class PrebuildStore {
      * @param gitCommit null if the repository could not be read
      * @param runId null if it could not start
      */
-    record Prebuild(UUID id, String configuration, String url, String branch, String runner, boolean root, String gitCommit,
-            Instant at, UUID runId, State state, String problem) {
+    record Prebuild(UUID id, String configuration, String url, String branch, String runner, boolean root, List<String> tools,
+            String gitCommit, Instant at, UUID runId, State state, String problem) {
 
         boolean isFrom(MachineSettings settings) {
             return url.equals(settings.url()) && branch.equals(settings.branch()) && runner.equals(settings.runner())
-                    && root == settings.root();
+                    && root == settings.root() && tools.equals(settings.tools());
         }
 
         boolean isFrom(MachineSettings settings, String commit) {
@@ -68,7 +68,8 @@ class PrebuildStore {
     /** How a prebuild that is not ready stands follows from its run, so it is also right after a crash. */
     private JdbcClient.StatementSpec select(String where) {
         return db.sql("""
-                select prebuilds.id, configuration, url, prebuilds.branch, prebuilds.runner, root, prebuilds.git_commit, at, run_id,
+                select prebuilds.id, configuration, url, prebuilds.branch, prebuilds.runner, root, tools, prebuilds.git_commit, at,
+                       run_id,
                        coalesce(problem, reason) as problem,
                        case when ready and at > :oldest then 'READY'
                             when ready then 'EXPIRED'
@@ -92,15 +93,18 @@ class PrebuildStore {
     boolean isWanted(MachineSettings settings) {
         return db.sql("""
                 select exists (select from configurations
-                 where prebuild and url = ? and branch = ? and runner = ? and root = ?)
+                 where prebuild and url = ? and branch = ? and runner = ? and root = ? and tools = ?)
                 """)
-                .params(settings.url(), settings.branch(), settings.runner(), settings.root())
+                .params(settings.url(), settings.branch(), settings.runner(), settings.root(),
+                        String.join(",", settings.tools()))
                 .query(Boolean.class).single();
     }
 
     void begin(UUID id, String configuration, MachineSettings settings, String commit) {
-        db.sql("insert into prebuilds (id, configuration, url, branch, runner, root, git_commit) values (?, ?, ?, ?, ?, ?, ?)")
-                .params(id, configuration, settings.url(), settings.branch(), settings.runner(), settings.root(), commit)
+        db.sql("insert into prebuilds (id, configuration, url, branch, runner, root, tools, git_commit)"
+                + " values (?, ?, ?, ?, ?, ?, ?, ?)")
+                .params(id, configuration, settings.url(), settings.branch(), settings.runner(), settings.root(),
+                        String.join(",", settings.tools()), commit)
                 .update();
     }
 
@@ -112,11 +116,12 @@ class PrebuildStore {
     void failed(String configuration, MachineSettings settings, String commit, String problem) {
         forgetFailed(configuration);
         db.sql("""
-                insert into prebuilds (id, configuration, url, branch, runner, root, git_commit, problem)
-                values (:id, :name, :url, :branch, :runner, :root, :commit, :problem)
+                insert into prebuilds (id, configuration, url, branch, runner, root, tools, git_commit, problem)
+                values (:id, :name, :url, :branch, :runner, :root, :tools, :commit, :problem)
                 """)
                 .param("id", UUID.randomUUID()).param("name", configuration).param("url", settings.url())
                 .param("branch", settings.branch()).param("runner", settings.runner()).param("root", settings.root())
+                .param("tools", String.join(",", settings.tools()))
                 .param("commit", commit, java.sql.Types.VARCHAR).param("problem", problem)
                 .update();
     }

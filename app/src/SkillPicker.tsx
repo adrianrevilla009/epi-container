@@ -28,7 +28,7 @@ export function SkillPicker({ offered, ticked, onChange }: Props) {
   }
 
   return (
-    <details className="skills" onToggle={(e) => { if (e.target === e.currentTarget) setShown(e.currentTarget.open); }}>
+    <details className="picker" onToggle={(e) => { if (e.target === e.currentTarget) setShown(e.currentTarget.open); }}>
       <summary>Skills for the AI <small>{ticked.length === 0 ? `${offered.length} to choose from` : ticked.length + " ticked"}</small></summary>
       {shown && <>
         <p>

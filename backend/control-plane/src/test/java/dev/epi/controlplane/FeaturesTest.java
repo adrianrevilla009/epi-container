@@ -100,7 +100,7 @@ class FeaturesTest {
     private Map<String, String> add(List<DevContainer.Feature> features) throws IOException {
         Path context = temp.resolve("context.tar");
         Files.write(context, new byte[0]);
-        new Features(Set.of(host)).add(features, context, temp.resolve("no-project"), "node:22", null, null, false);
+        new Features(Set.of(host)).add(features, context, temp.resolve("no-project"), "node:22", null, null, false, List.of());
         var files = new LinkedHashMap<String, String>();
         try (var tar = new TarArchiveInputStream(Files.newInputStream(context))) {
             for (var entry = tar.getNextEntry(); entry != null; entry = tar.getNextEntry()) {
@@ -120,13 +120,16 @@ class FeaturesTest {
         Path context = temp.resolve("context.tar");
         Files.write(context, new byte[0]);
         new Features(Set.of(host)).add(List.of(feature("tool", Map.of())), context, temp.resolve("no-project"),
-                "ubuntu:24.04", null, null, true);
+                "ubuntu:24.04", null, null, true,
+                List.of(new Tools.Installed("A tool", Map.of("HERE", "/a"), Map.of("install.sh", new byte[0]))));
         try (var tar = new TarArchiveInputStream(Files.newInputStream(context))) {
             for (var entry = tar.getNextEntry(); entry != null; entry = tar.getNextEntry()) {
                 if (entry.getName().equals(".epi-features/Dockerfile")) {
                     String text = new String(tar.readAllBytes(), StandardCharsets.UTF_8);
                     assertThat(text).contains("sudo docker.io iptables", "/etc/sudoers.d/epi");
                     assertThat(text.indexOf("sudo docker.io")).isLessThan(text.indexOf("COPY .epi-features/0/"));
+                    assertThat(text.indexOf("COPY .epi-features/0/")).isLessThan(text.indexOf("ENV HERE=\"/a\""));
+                    assertThat(text).contains("COPY .epi-features/tool-0/ /tmp/epi-features/tool-0/\n");
                     return;
                 }
             }

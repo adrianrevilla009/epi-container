@@ -276,7 +276,7 @@ final class RunWork {
     private void createContainer(Duration time) {
         Gateway.Access access = gateway.open(id, plan.requests(), plan.ai());
         String image = plan.container().image();
-        if (image == null || !plan.container().features().isEmpty() || plan.root()) {
+        if (image == null || !plan.container().features().isEmpty() || !plan.tools().isEmpty() || plan.root()) {
             image = buildImage(access);
         }
         output.note("Creating a container from " + image);
@@ -371,12 +371,15 @@ final class RunWork {
             String dockerfile = build == null ? null : build.dockerfile();
             String target = build == null ? null : build.target();
             String added = "";
-            if (!plan.container().features().isEmpty() || plan.root()) {
+            if (!plan.container().features().isEmpty() || !plan.tools().isEmpty() || plan.root()) {
                 if (!plan.container().features().isEmpty()) {
                     output.note("Fetching the features");
                 }
+                if (!plan.tools().isEmpty()) {
+                    output.note("Tools: " + String.join(", ", plan.tools().stream().map(Tools.Installed::title).toList()));
+                }
                 Features.Added features = this.features.add(plan.container().features(), context, imageFiles,
-                        plan.container().image(), dockerfile, target, plan.root());
+                        plan.container().image(), dockerfile, target, plan.root(), plan.tools());
                 dockerfile = features.dockerfile();
                 target = null;
                 added = features.hash();

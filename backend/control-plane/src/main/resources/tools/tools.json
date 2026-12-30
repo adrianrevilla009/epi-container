@@ -1,0 +1,343 @@
+[
+  {
+    "name": "claude-code",
+    "title": "Claude Code",
+    "group": "AI programs",
+    "description": "Anthropic's AI for the terminal, as `claude`",
+    "ai": true,
+    "hosts": ["registry.npmjs.org"],
+    "programs": ["claude"],
+    "versions": [
+      {
+        "name": "",
+        "exact": "2.1.358",
+        "files": [
+          {
+            "folder": "",
+            "amd64": { "url": "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.358.tgz", "sha256": "2da49c7c61ec87f27789f9f2e0cbd40b39a1dffa156f10df74c3e674cd83368a" },
+            "arm64": { "url": "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-arm64/-/claude-code-linux-arm64-2.1.358.tgz", "sha256": "481284aeba50821b2ba3dbd10a9e94e348f85ccc3133b9b8b50ac80123693844" }
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "opencode",
+    "title": "OpenCode",
+    "group": "AI programs",
+    "description": "An open source AI for the terminal, as `opencode`",
+    "ai": true,
+    "hosts": ["registry.npmjs.org"],
+    "programs": ["bin/opencode"],
+    "versions": [
+      {
+        "name": "",
+        "exact": "1.19.6",
+        "files": [
+          {
+            "folder": "",
+            "amd64": { "url": "https://registry.npmjs.org/opencode-linux-x64-baseline/-/opencode-linux-x64-baseline-1.19.6.tgz", "sha256": "99493c1b96d102faa5e3807c5f2e20f7f1dfc2e5915f0c03c37663adc308a5be" },
+            "arm64": { "url": "https://registry.npmjs.org/opencode-linux-arm64/-/opencode-linux-arm64-1.19.6.tgz", "sha256": "a5931cbf47a2ddd72b966e2e46b7752902026f54d088736337a524ee198232e3" }
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "github",
+    "title": "GitHub",
+    "group": "Git",
+    "description": "`gh` for issues, pull requests and checks, and git with your repositories there",
+    "note": "The token decides what the workspace may do on GitHub, so give it only the repositories and rights that you need",
+    "hosts": ["github.com", "api.github.com", "uploads.github.com", "codeload.github.com", "raw.githubusercontent.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"],
+    "secrets": [
+      {
+        "name": "GH_TOKEN",
+        "hosts": ["api.github.com", "github.com", "uploads.github.com"]
+      }
+    ],
+    "programs": ["bin/gh"],
+    "versions": [
+      {
+        "name": "",
+        "exact": "2.108.0",
+        "files": [
+          {
+            "folder": "",
+            "amd64": { "url": "https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_linux_amd64.tar.gz", "sha256": "09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e" },
+            "arm64": { "url": "https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_linux_arm64.tar.gz", "sha256": "46bb1b078dc84ce817b6a14dc1eeb3e1d7c7e6c16f61a84b73ed8a2f4466df02" }
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "java",
+    "title": "Java and Maven",
+    "group": "Languages",
+    "description": "Eclipse Temurin's JDK and Maven, with Maven Central",
+    "note": "Gradle needs its own hosts in the project's `requests`",
+    "hosts": ["repo.maven.apache.org", "github.com", "release-assets.githubusercontent.com"],
+    "environment": { "JAVA_HOME": "/opt/epi-tools/java/jdk" },
+    "programs": ["jdk/bin/*", "maven/bin/mvn"],
+    "versions": [
+      {
+        "name": "25",
+        "exact": "25.0.5.1+2, Maven 3.10.3",
+        "files": [
+          {
+            "folder": "jdk",
+            "amd64": { "url": "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jdk_x64_linux_hotspot_25.0.5.1_2.tar.gz", "sha256": "760f91b22c3efc9bd1b64ff950598231be82928cc807e30691a0e7a2995a62c0" },
+            "arm64": { "url": "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jdk_aarch64_linux_hotspot_25.0.5.1_2.tar.gz", "sha256": "c37879e0d08eeb1baa69fcbb7758cd455b7b1c0ceab1e2a136ccb1713c530984" }
+          },
+          {
+            "folder": "maven",
+            "amd64": { "url": "https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/3.10.3/apache-maven-3.10.3-bin.tar.gz", "sha256": "b1700e1b386c37af31b844749c33b478b7074646af6bd7f399eede47538176a1" },
+            "arm64": { "url": "https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/3.10.3/apache-maven-3.10.3-bin.tar.gz", "sha256": "b1700e1b386c37af31b844749c33b478b7074646af6bd7f399eede47538176a1" }
+          }
+        ]
+      },
+      {
+        "name": "21",
+        "exact": "21.0.13.1+2, Maven 3.10.3",
+        "files": [
+          {
+            "folder": "jdk",
+            "amd64": { "url": "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_linux_hotspot_21.0.13.1_2.tar.gz", "sha256": "bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e" },
+            "arm64": { "url": "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_aarch64_linux_hotspot_21.0.13.1_2.tar.gz", "sha256": "8c72816a6b308842d5ed1f13e5826b69c567da4784f7238d7e800efa71fe54b1" }
+          },
+          {
+            "folder": "maven",
+            "amd64": { "url": "https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/3.10.3/apache-maven-3.10.3-bin.tar.gz", "sha256": "b1700e1b386c37af31b844749c33b478b7074646af6bd7f399eede47538176a1" },
+            "arm64": { "url": "https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/3.10.3/apache-maven-3.10.3-bin.tar.gz", "sha256": "b1700e1b386c37af31b844749c33b478b7074646af6bd7f399eede47538176a1" }
+          }
+        ]
+      },
+      {
+        "name": "17",
+        "exact": "17.0.21.1+2, Maven 3.10.3",
+        "files": [
+          {
+            "folder": "jdk",
+            "amd64": { "url": "https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/OpenJDK17U-jdk_x64_linux_hotspot_17.0.21.1_2.tar.gz", "sha256": "0b0ac5eab6db6abaec68c9913bcddb31321e5da411c45073d520d9c125e6f7b4" },
+            "arm64": { "url": "https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/OpenJDK17U-jdk_aarch64_linux_hotspot_17.0.21.1_2.tar.gz", "sha256": "1d808f4b558e9de63d8ba3ead21ffc8b9de204894eff3c19d52c1480aa17cc58" }
+          },
+          {
+            "folder": "maven",
+            "amd64": { "url": "https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/3.10.3/apache-maven-3.10.3-bin.tar.gz", "sha256": "b1700e1b386c37af31b844749c33b478b7074646af6bd7f399eede47538176a1" },
+            "arm64": { "url": "https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/3.10.3/apache-maven-3.10.3-bin.tar.gz", "sha256": "b1700e1b386c37af31b844749c33b478b7074646af6bd7f399eede47538176a1" }
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "node",
+    "title": "Node.js",
+    "group": "Languages",
+    "description": "Node.js with npm, and npm's registry",
+    "hosts": ["registry.npmjs.org", "nodejs.org"],
+    "programs": ["bin/*"],
+    "versions": [
+      {
+        "name": "24",
+        "exact": "24.24.0",
+        "files": [
+          {
+            "folder": "",
+            "amd64": { "url": "https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-x64.tar.gz", "sha256": "dde10a3a9dc4b3a942ecd0aef322dd9ed3ad869eebe7988cfba8101efd6ea937" },
+            "arm64": { "url": "https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-arm64.tar.gz", "sha256": "b6f6681e3560e4d61ffbcd6686e25640624276f4b6b28015647bbeee0fb9a5a8" }
+          }
+        ]
+      },
+      {
+        "name": "26",
+        "exact": "26.15.1",
+        "files": [
+          {
+            "folder": "",
+            "amd64": { "url": "https://nodejs.org/dist/v26.15.1/node-v26.15.1-linux-x64.tar.gz", "sha256": "1866b4e5a0116e006cdffd40c32980429760613406df18fa5e8900efd0a662cd" },
+            "arm64": { "url": "https://nodejs.org/dist/v26.15.1/node-v26.15.1-linux-arm64.tar.gz", "sha256": "445cbe20f8dd106dabd470c81bcb0f7758684dac81dc2b68dffcb8af6de927b5" }
+          }
+        ]
+      },
+      {
+        "name": "22",
+        "exact": "22.24.0",
+        "files": [
+          {
+            "folder": "",
+            "amd64": { "url": "https://nodejs.org/dist/v22.24.0/node-v22.24.0-linux-x64.tar.gz", "sha256": "041b90ba23e6cdf953295aa9eb437e4eba1e161eb492d52b63c1860ae428a463" },
+            "arm64": { "url": "https://nodejs.org/dist/v22.24.0/node-v22.24.0-linux-arm64.tar.gz", "sha256": "c43161714546e5d65752727747aa2cec49248b03429bc26d406a8c1b097cee85" }
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "python",
+    "title": "Python",
+    "group": "Languages",
+    "description": "Python with pip, and PyPI",
+    "hosts": ["pypi.org", "files.pythonhosted.org", "github.com", "release-assets.githubusercontent.com"],
+    "programs": ["bin/*"],
+    "versions": [
+      {
+        "name": "3.14",
+        "exact": "3.14.11",
+        "files": [
+          {
+            "folder": "",
+            "amd64": { "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.14.11%2B20261215-x86_64-unknown-linux-gnu-install_only.tar.gz", "sha256": "a4077fcbc4043af06bde0e6739bacc660dcbacb52d39d0f69287031f6113d018" },
+            "arm64": { "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.14.11%2B20261215-aarch64-unknown-linux-gnu-install_only.tar.gz", "sha256": "5426f31ae33f3ace9fed4fea4a381ba8d2592792778933de9e44ca20e2a1805c" }
+          }
+        ]
+      },
+      {
+        "name": "3.15",
+        "exact": "3.15.3",
+        "files": [
+          {
+            "folder": "",
+            "amd64": { "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.15.3%2B20261215-x86_64-unknown-linux-gnu-install_only.tar.gz", "sha256": "77d546b24ce1aa47a12680ce41ed6daab65f55777fe56de6592a1bab71dbe49f" },
+            "arm64": { "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.15.3%2B20261215-aarch64-unknown-linux-gnu-install_only.tar.gz", "sha256": "0d8b85bd41118a9fcb280fd246473671ed0ff97549cdc01908709ccb2f00ba6b" }
+          }
+        ]
+      },
+      {
+        "name": "3.13",
+        "exact": "3.13.18",
+        "files": [
+          {
+            "folder": "",
+            "amd64": { "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18%2B20261215-x86_64-unknown-linux-gnu-install_only.tar.gz", "sha256": "f047c0214cc4e037b2189b0d48be9e499bb51d8342fe981d4584b2e1414f9740" },
+            "arm64": { "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18%2B20261215-aarch64-unknown-linux-gnu-install_only.tar.gz", "sha256": "afa942232391bfac4d2be350fc27cb5d9cff324ec3f1e6c512d7d3d9d59d8737" }
+          }
+        ]
+      },
+      {
+        "name": "3.12",
+        "exact": "3.12.16",
+        "files": [
+          {
+            "folder": "",
+            "amd64": { "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.12.16%2B20261215-x86_64-unknown-linux-gnu-install_only.tar.gz", "sha256": "bcf13b51a5db1de95ae4e72498c0d46f14dd79a7fee55b58cb7f4166687b9093" },
+            "arm64": { "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.12.16%2B20261215-aarch64-unknown-linux-gnu-install_only.tar.gz", "sha256": "71bdb4f0109369e12e46517eaf12b0b665164afa7742845e7bca9344ae66e7ae" }
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "go",
+    "title": "Go",
+    "group": "Languages",
+    "description": "Go, and the public servers for its modules",
+    "hosts": ["proxy.golang.org", "sum.golang.org", "storage.googleapis.com"],
+    "executable": ["bin/*", "pkg/tool/*/*"],
+    "programs": ["bin/*"],
+    "versions": [
+      {
+        "name": "",
+        "exact": "1.27.5",
+        "files": [
+          {
+            "folder": "",
+            "amd64": { "url": "https://proxy.golang.org/golang.org/toolchain/@v/v0.0.1-go1.27.5.linux-amd64.zip", "sha256": "4759eb3a2fe575e774414e1d470f4ba6306dabcd41721064d788ef09836a1476" },
+            "arm64": { "url": "https://proxy.golang.org/golang.org/toolchain/@v/v0.0.1-go1.27.5.linux-arm64.zip", "sha256": "925e6c32e83fc4081e5728484cfb43feefb530e39d38ee355a9753dba7d0993e" }
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "terraform",
+    "title": "Terraform",
+    "group": "Infrastructure",
+    "description": "Terraform, and the registry of its providers",
+    "note": "HashiCorp's licence (BUSL) applies to Terraform",
+    "hosts": ["releases.hashicorp.com", "registry.terraform.io"],
+    "programs": ["terraform"],
+    "versions": [
+      {
+        "name": "",
+        "exact": "1.17.3",
+        "files": [
+          {
+            "folder": "",
+            "amd64": { "url": "https://releases.hashicorp.com/terraform/1.17.3/terraform_1.17.3_linux_amd64.zip", "sha256": "c020da3e2b9e6ab1484119034bfe4233aa2b1669fc10e2455edded020ccd0510" },
+            "arm64": { "url": "https://releases.hashicorp.com/terraform/1.17.3/terraform_1.17.3_linux_arm64.zip", "sha256": "f776c79bfd8ab9c2ddef36a2a2c27b8b44f9cd0ab56f7e6ce1e39e5884a985db" }
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "aws",
+    "title": "AWS CLI",
+    "group": "Infrastructure",
+    "description": "`aws`, such as for LocalStack",
+    "note": "It can't sign in to an AWS account with one of Epi's secrets, because AWS's keys never leave the machine that uses them. The addresses of an account go in the project's `requests`",
+    "hosts": ["awscli.amazonaws.com"],
+    "programs": ["dist/aws", "dist/aws_completer"],
+    "versions": [
+      {
+        "name": "",
+        "exact": "2.44.10",
+        "files": [
+          {
+            "folder": "",
+            "amd64": { "url": "https://awscli.amazonaws.com/awscli-exe-linux-x86_64-2.44.10.zip", "sha256": "63c906355a263ac275dad2bc812e2c22652822575b72ee521c3771a6b7c15765" },
+            "arm64": { "url": "https://awscli.amazonaws.com/awscli-exe-linux-aarch64-2.44.10.zip", "sha256": "469277ce294bcdce45e03f076c04e86ff68baf06c9df4c8240b4b37607b7154b" }
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "kubectl",
+    "title": "kubectl",
+    "group": "Infrastructure",
+    "description": "`kubectl` for Kubernetes",
+    "note": "A cluster's address goes in the project's `requests`",
+    "hosts": ["dl.k8s.io"],
+    "programs": ["kubectl"],
+    "versions": [
+      {
+        "name": "",
+        "exact": "1.38.0",
+        "files": [
+          {
+            "folder": "",
+            "amd64": { "url": "https://dl.k8s.io/release/v1.38.0/bin/linux/amd64/kubectl", "sha256": "1926169e7cc6b4db41157ea544fb523ef2bf610602d2685839e5628fea9c6cdd" },
+            "arm64": { "url": "https://dl.k8s.io/release/v1.38.0/bin/linux/arm64/kubectl", "sha256": "221b7e17e75568a6b65f8c73e8c2db5392784c0083328b83e9c80e603817eee0" }
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "browser",
+    "title": "Browser for tests",
+    "group": "Testing",
+    "description": "Chrome for Testing as `chromium`, for Playwright (`channel: \"chrome\"`) and Puppeteer",
+    "note": "Needs an image of Debian or Ubuntu",
+    "hosts": ["storage.googleapis.com", "cdn.playwright.dev", "archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com", "deb.debian.org"],
+    "environment": { "CHROME_BIN": "/usr/local/bin/chromium", "PUPPETEER_EXECUTABLE_PATH": "/usr/local/bin/chromium", "PUPPETEER_SKIP_DOWNLOAD": "true" },
+    "packages": ["fonts-liberation", "libasound2t64|libasound2", "libatk-bridge2.0-0t64|libatk-bridge2.0-0", "libatk1.0-0t64|libatk1.0-0", "libatspi2.0-0t64|libatspi2.0-0", "libcairo2", "libcups2t64|libcups2", "libdbus-1-3", "libdrm2", "libgbm1", "libglib2.0-0t64|libglib2.0-0", "libnspr4", "libnss3", "libpango-1.0-0", "libx11-6", "libxcb1", "libxcomposite1", "libxdamage1", "libxext6", "libxfixes3", "libxkbcommon0", "libxrandr2"],
+    "browser": "chrome",
+    "versions": [
+      {
+        "name": "",
+        "exact": "161.0.8219.4",
+        "files": [
+          {
+            "folder": "",
+            "amd64": { "url": "https://storage.googleapis.com/chrome-for-testing-public/161.0.8219.4/linux64/chrome-linux64.zip", "sha256": "bab3d35844e4db61a3393fef2347fb6c8f41d2e8a5eaafb2aa87e4696684d859" },
+            "arm64": { "url": "https://storage.googleapis.com/chrome-for-testing-public/161.0.8219.4/linux-arm64/chrome-linux-arm64.zip", "sha256": "bf01cb7c4e50570e919d53017cd5f546c65879fe7c68ff84698ef836b2944174" }
+          }
+        ]
+      }
+    ]
+  }
+]
