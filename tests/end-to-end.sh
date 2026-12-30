@@ -226,6 +226,16 @@ docker compose exec -T service cat /tmp/own-requests >"$work/own-requests"
 grep -q "EPI_EMAIL_" "$work/own-requests" || fail "nothing was hidden"
 if grep -q "maria.lopez" "$work/own-requests"; then fail "a value got out"; fi
 
+step "Epi notices when one of its parts is gone, and when it is back"
+retry 60 epi health || { epi health || true; fail "a part does not work"; }
+docker compose pause obfuscator >/dev/null 2>&1
+is_noticed() { { epi health || true; } | grep -q "^PROBLEM .*Hiding of secrets"; }
+retry 60 is_noticed || { epi health || true; fail "it did not notice"; }
+docker compose unpause obfuscator >/dev/null 2>&1
+retry 60 epi health || { epi health || true; fail "it does not see that the part is back"; }
+curl -sf -H "Authorization: Bearer $(cat "$EPI_TOKEN_FILE")" "$EPI_URL/v1/metrics" >"$work/metrics"
+grep -q '^epi_part_up{part="obfuscator"} 1' "$work/metrics" || fail "the metrics do not say how the parts are"
+
 step "a budget raises an alert, and stops what costs money"
 printf 'http://service:9001/hook' | epi secret set EPI_ALERT_WEBHOOK >/dev/null
 epi budget test >/dev/null || fail "no test alert"
@@ -406,7 +416,7 @@ grep "was prebuilt from the newest commit" "$work/first.log" || fail "the prebui
 docker compose exec -T git sh -c 'cd /tmp/git/config.git && git -c user.name=Test -c user.email=test@localhost \
   commit-tree -p HEAD -m "Another commit" "HEAD^{tree}" | xargs git update-ref HEAD'
 first_start
-grep "No prebuilt project folder is ready" "$work/first.log" || fail "it does not say that nothing was ready"
+grep "No prebuilt project folder is ready" "$work/first.log" || { head -20 "$work/first.log"; fail "it does not say that nothing was ready"; }
 [ "$hooks" = $'once\nagain\ncloned' ] || fail "it did not start the normal way: $hooks"
 epi config delete ready
 

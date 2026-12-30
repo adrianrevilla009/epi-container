@@ -256,6 +256,7 @@ Resources:
             # Without a host, it is the address of this task.
             - { Name: EPI_PROXY_ADDRESS, Value: ":8080" }
             - { Name: EPI_AI_ADDRESS, Value: ":8081" }
+            - { Name: EPI_OBFUSCATOR_ADDRESS, Value: "127.0.0.1:7800" }
             - { Name: EPI_MONTHLY_SPEND, Value: !Ref MonthlySpend }
             - { Name: EPI_AWS_REGION, Value: !Ref AWS::Region }
             - { Name: EPI_AWS_BUCKET, Value: !Ref Bucket }

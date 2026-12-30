@@ -32,9 +32,10 @@ export function useAction() {
 
 /**
  * Loads something now and then again and again, until `isFinal` says that it can't change any more.
- * A failed attempt is shown and repeated.
+ * A failed attempt is shown and repeated. A change of `about` loads again at once.
  */
-export function usePolling<T>(load: () => Promise<T>, everyMs: number, isFinal: (value: T) => boolean = () => false) {
+export function usePolling<T>(load: () => Promise<T>, everyMs: number, isFinal: (value: T) => boolean = () => false,
+  about?: unknown) {
   const onLoggedOut = useContext(OnLoggedOut);
   const [value, setValue] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -65,7 +66,7 @@ export function usePolling<T>(load: () => Promise<T>, everyMs: number, isFinal: 
       stopped = true;
       window.clearTimeout(timer);
     };
-  }, [everyMs, onLoggedOut, round]);
+  }, [everyMs, onLoggedOut, round, about]);
 
   return { value, error, reload: useCallback(() => setRound((n) => n + 1), []) };
 }

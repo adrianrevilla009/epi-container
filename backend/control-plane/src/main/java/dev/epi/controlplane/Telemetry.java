@@ -15,8 +15,10 @@ class Telemetry {
 
     private final JdbcClient db;
     private final AiPrices prices;
+    private final Health health;
 
-    Telemetry(JdbcClient db, AiPrices prices) {
+    Telemetry(JdbcClient db, AiPrices prices, Health health) {
+        this.health = health;
         this.db = db;
         this.prices = prices;
     }
@@ -72,6 +74,23 @@ class Telemetry {
         metric(text, "epi_prompt_warnings_total", "counter", "AI requests with a sign of a prompt injection", """
                 select '', coalesce(sum(times), 0) from run_audit where kind = 'WARNING'
                 """);
+        metric(text, "epi_runs_ended_total", "counter", "Runs and workspace starts that are over, by outcome", """
+                select 'outcome="' || outcome || '"', count(*) from runs where state = 'DESTROYED' group by outcome
+                """);
+        metric(text, "epi_starts_total", "counter", "Runs and workspace starts that got to work", """
+                select '', count(distinct run_id) from run_events where to_state = 'RUNNING'
+                """);
+        metric(text, "epi_start_seconds_total", "counter", "How long all of these took to get there, together", """
+                select '', coalesce(sum(extract(epoch from at - created_at)), 0)
+                  from (select run_id, min(at) as at from run_events where to_state = 'RUNNING' group by run_id) as starts
+                  join runs on id = run_id
+                """);
+        metric(text, "epi_outages", "gauge", "How often a part did not work in the last 90 days", """
+                select 'part="' || part || '"', count(*) from outages group by part
+                """);
+        text.append("# HELP epi_part_up Whether a part of Epi works\n# TYPE epi_part_up gauge\n");
+        health.report().parts().forEach(part -> text.append("epi_part_up{part=\"").append(part.name()).append("\"} ")
+                .append(part.problem() == null ? 1 : 0).append('\n'));
         return text.toString();
     }
 

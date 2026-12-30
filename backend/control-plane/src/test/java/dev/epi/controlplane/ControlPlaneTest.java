@@ -46,7 +46,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {"epi.cleanup-interval=1h", "epi.limits.max-log-size=6KB", "epi.limits.keep-paused=4s",
             "epi.limits.monthly-spend=5000",
-            "epi.prices.local.cpu-hour=3600", "epi.prices.local.gb-hour=0", "epi.gateway.enabled=true", "epi.alert-interval=1h", "epi.triggers.interval=1h", "epi.prebuilds.interval=1h",
+            "epi.prices.local.cpu-hour=3600", "epi.prices.local.gb-hour=0", "epi.gateway.enabled=true", "epi.alert-interval=1h", "epi.triggers.interval=1h", "epi.health.interval=1h", "epi.health.first-look=1h", "epi.prebuilds.interval=1h",
             "epi.gateway.host-address=127.0.0.1",
             "epi.gateway.internal-port=17700"})
 @Testcontainers
@@ -110,6 +110,9 @@ class ControlPlaneTest {
     @Autowired ConfigurationController configurations;
     @Autowired Budgets budgets;
     @Autowired Alerts alerts;
+    @Autowired OutageStore outages;
+    @Autowired HealthParts healthParts;
+    @Autowired HealthController healthController;
     @Autowired Models models;
     @Autowired Skills skills;
     @Autowired Tools tools;
@@ -247,7 +250,8 @@ class ControlPlaneTest {
         assertThat(telemetry.metrics()).contains(
                 "epi_ai_tokens_total{model=\"claude-sonnet-5-6-20260101\",kind=\"input\"} 100000\n",
                 "epi_ai_cost_dollars_total{model=\"claude-sonnet-5-6-20260101\"} 0.25",
-                "epi_runs{runner=\"local\",state=\"DESTROYED\"}", "epi_prompt_warnings_total 1\n");
+                "epi_runs{runner=\"local\",state=\"DESTROYED\"}", "epi_prompt_warnings_total 1\n",
+                "epi_runs_ended_total{outcome=\"SUCCEEDED\"}", "epi_starts_total ", "epi_start_seconds_total ");
         assertThat(costs.costs(1)).filteredOn(cost -> cost.source().equals("s-ai")).singleElement().satisfies(cost -> {
             assertThat(cost.aiCost()).isEqualByComparingTo("0.25");
             assertThat(cost.runs()).isEqualTo(1);
@@ -1184,6 +1188,168 @@ class ControlPlaneTest {
         });
         server.start();
         return server;
+    }
+
+    private void forgetHealth() {
+        db.sql("delete from outages").update();
+        db.sql("delete from alerts where scope like 'health %'").update();
+        db.sql("update installation set checked_at = null, checked_since = null").update();
+    }
+
+    private List<Alerts.Alert> healthAlerts() {
+        return alerts.all().stream().filter(alert -> alert.text().startsWith("Epi has a problem: Thing")
+                || alert.text().startsWith("Epi had a problem that is over: ") || alert.text().startsWith("Epi: the problem is over: ")).toList();
+    }
+
+    @Test
+    void aBrokenPartOfEpiRaisesOneAlertAndIsRememberedUntilItWorksAgain() {
+        var broken = new java.util.concurrent.atomic.AtomicReference<String>();
+        var part = new HealthParts.Part("thing", "Thing", "Nothing works without it.", () -> {
+            if (broken.get() != null) {
+                throw new IOException(broken.get());
+            }
+        });
+        var other = new HealthParts.Part("other", "Other", "", () -> {});
+        var health = new Health(List.of(part, other), outages, alerts, Duration.ofMinutes(1), Duration.ofSeconds(5));
+        forgetHealth();
+        try {
+            health.look();
+            assertThat(health.report().ok()).isTrue();
+
+            broken.set("It is gone");
+            health.look();
+            assertThat(health.report().ok()).isFalse();
+            assertThat(health.report().parts()).extracting(Health.Status::problem).containsExactly("It is gone", null);
+            assertThat(healthAlerts()).as("once can be chance").isEmpty();
+            health.look();
+            broken.set("It is still gone");
+            health.look();
+            assertThat(healthAlerts()).singleElement().satisfies(alert -> {
+                assertThat(alert.text()).isEqualTo("Epi has a problem: Thing. It is gone. Nothing works without it.");
+                assertThat(alert.seen()).isFalse();
+            });
+            var since = java.time.Instant.now().minusSeconds(3600);
+            assertThat(outages.since(since)).singleElement().satisfies(outage -> assertThat(outage.endedAt()).isNull());
+
+            broken.set(null);
+            health.look();
+            assertThat(health.report().ok()).isTrue();
+            // The good news goes only to the web address, and the bad news is gone from the app.
+            assertThat(healthAlerts()).hasSize(2).allMatch(Alerts.Alert::seen);
+            assertThat(outages.since(since)).singleElement().satisfies(outage -> assertThat(outage.endedAt()).isNotNull());
+
+            broken.set("It is gone");
+            health.look();
+            broken.set(null);
+            health.look();
+            assertThat(outages.since(since)).as("a single failure").hasSize(1);
+        } finally {
+            forgetHealth();
+        }
+    }
+
+    @Test
+    void anOutageOfTheDatabaseIsWrittenDownAfterwards() {
+        var broken = new java.util.concurrent.atomic.AtomicBoolean(true);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        var database = new HealthParts.Part("database", "Database", "", () -> {
+            if (broken.get()) {
+                release.await(); // it hangs
+            }
+        });
+        var health = new Health(List.of(database), outages, alerts, Duration.ofMinutes(1), Duration.ofMillis(200));
+        forgetHealth();
+        try {
+            health.look();
+            health.look();
+            assertThat(health.report().parts().getFirst().problem()).isEqualTo("It does not answer");
+            assertThat(outages.checkedSince()).as("nothing can be stored now").isNull();
+            broken.set(false);
+            release.countDown();
+            waitFor(() -> {
+                health.look();
+                return health.report().ok();
+            });
+            assertThat(healthAlerts()).singleElement().satisfies(alert ->
+                    assertThat(alert.text()).startsWith("Epi had a problem that is over: Database. It does not answer. It lasted "));
+            assertThat(outages.since(java.time.Instant.EPOCH)).singleElement()
+                    .satisfies(outage -> assertThat(outage.endedAt()).isAfter(outage.startedAt()));
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        } finally {
+            forgetHealth();
+        }
+    }
+
+    @Test
+    void timeInWhichEpiDidNotRunIsNotCountedAsWorking() {
+        var now = java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        var patience = Duration.ofMinutes(2);
+        forgetHealth();
+        try {
+            outages.lookedAt(now.minusSeconds(7200), null, patience);
+            outages.begin("thing", now.minusSeconds(7300), "It is gone");
+            outages.lookedAt(now.minusSeconds(7100), now.minusSeconds(7200), patience);
+            // Epi stops here, and starts again two hours later.
+            outages.lookedAt(now, null, patience);
+            assertThat(outages.since(now.minusSeconds(9000))).extracting(OutageStore.Outage::part, OutageStore.Outage::endedAt)
+                    .containsExactly(org.assertj.core.groups.Tuple.tuple("thing", now.minusSeconds(7100)),
+                            org.assertj.core.groups.Tuple.tuple(OutageStore.EPI, now));
+            assertThat(outages.checkedSince()).isEqualTo(now.minusSeconds(7200));
+        } finally {
+            forgetHealth();
+        }
+    }
+
+    @Test
+    void triesThePartsOfEpi() throws Exception {
+        var parts = healthParts.all().stream().collect(Collectors.toMap(HealthParts.Part::name, HealthParts.Part::attempt));
+        assertThat(parts).containsOnlyKeys("database", "runner-local", "proxy", "ai", "obfuscator", "disk", "starts");
+        for (String name : List.of("database", "runner-local", "disk")) {
+            parts.get(name).run();
+        }
+        // Here only containers that sleep play the gateway.
+        for (String name : List.of("proxy", "ai", "obfuscator")) {
+            assertThatThrownBy(() -> parts.get(name).run()).as(name).hasMessage("It is not running");
+        }
+
+        for (int i = 0; i < 3; i++) {
+            Run run = store.create(UUID.randomUUID(), "p", "s-health", "test", "local", null, RESOURCES, null);
+            store.transition(run.id(), RunState.FAILED, "no image " + i);
+            store.transition(run.id(), RunState.DESTROYED, null);
+        }
+        assertThatThrownBy(() -> parts.get("starts").run()).hasMessage("The last 3 could not start. The newest: no image 2");
+        Run good = waitUntilOver(start(workflow("exit 1"), "test", Map.of()));
+        assertThat(good.outcome()).isEqualTo(Outcome.FAILED);
+        parts.get("starts").run(); // it failed, but it did start
+    }
+
+    @Test
+    void theHistoryHasEveryHourOrDay() throws Exception {
+        Run run = waitUntilOver(start(workflow("exit 3"), "test", Map.of()));
+        var day = healthController.history(1, "Europe/Madrid");
+        assertThat(day.slots()).hasSize(24);
+        assertThat(day.slots().stream().mapToLong(HealthController.Slot::failed).sum()).isPositive();
+        assertThat(day.slots().stream().mapToInt(HealthController.Slot::atOnce).max().orElseThrow()).isPositive();
+        assertThat(day.startSeconds()).isPositive();
+        assertThat(day.failures().getFirst()).satisfies(failure -> {
+            assertThat(failure.run()).isEqualTo(run.id());
+            assertThat(failure.reason()).isEqualTo("Step 1 of 1 ended with exit code 3");
+        });
+        var month = healthController.history(30, "Asia/Kolkata");
+        assertThat(month.slots()).hasSize(30);
+        assertThat(month.slots().getLast().from().atZone(java.time.ZoneId.of("Asia/Kolkata")).toLocalTime())
+                .isEqualTo(java.time.LocalTime.MIDNIGHT);
+        assertThatThrownBy(() -> healthController.history(1, "Nowhere")).hasMessageContaining("time zone");
+        assertThatThrownBy(() -> healthController.history(1000, "UTC")).hasMessageContaining("between 1 and 90");
+
+        var at = java.time.Instant.parse("2026-01-01T00:00:00Z");
+        var first = new HealthController.Span(at, at.plusSeconds(10));
+        var next = new HealthController.Span(at.plusSeconds(10), at.plusSeconds(20));
+        var beside = new HealthController.Span(at.plusSeconds(15), at.plusSeconds(30));
+        assertThat(HealthController.atOnce(List.of(first, next), at, at.plusSeconds(60))).isOne();
+        assertThat(HealthController.atOnce(List.of(first, next, beside), at, at.plusSeconds(60))).isEqualTo(2);
+        assertThat(HealthController.atOnce(List.of(first, next, beside), at.plusSeconds(20), at.plusSeconds(60))).isOne();
     }
 
     @Test

@@ -4,6 +4,7 @@ import { Approvals } from "./Approvals";
 import { AlertBanner } from "./Budgets";
 import { Configurations } from "./Configurations";
 import { Costs } from "./Costs";
+import { Health } from "./Health";
 import { Login } from "./Login";
 import { Models } from "./Models";
 import { NewRun } from "./NewRun";
@@ -26,6 +27,7 @@ const PAGES = [
   ["#/secrets", "Secrets"],
   ["#/approvals", "Approvals"],
   ["#/costs", "Costs"],
+  ["#/health", "Health"],
 ] as const;
 
 function useAddress(): string {
@@ -82,6 +84,7 @@ function page(address: string) {
     case "#/new": return <NewRun />;
     case "#/approvals": return <Approvals />;
     case "#/costs": return <Costs />;
+    case "#/health": return <Health />;
     default: return <RunList />;
   }
 }

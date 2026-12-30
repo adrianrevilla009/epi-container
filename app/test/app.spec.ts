@@ -136,6 +136,25 @@ test("own models and budgets", async ({ page }) => {
   await expect(small).toHaveCount(0);
 });
 
+test("how Epi is", async ({ page }) => {
+  await whenNetworkIsStill(() => page.goto("/"));
+  await page.getByLabel("Token").fill(process.env.EPI_TOKEN!);
+  await page.getByRole("button", { name: "Log in" }).click();
+  await page.getByRole("link", { name: "Health" }).click();
+  for (const part of ["Database", "Network proxy", "AI route", "Hiding of secrets and personal data"]) {
+    await expect(page.getByRole("row", { name: new RegExp(`^${part}.*Works`) })).toBeVisible();
+  }
+  // The tests before this one had runs that succeeded and one that was cancelled.
+  const ended = page.getByRole("figure", { name: "How they ended" });
+  await expect(ended.locator(".column")).toHaveCount(24);
+  await ended.locator(".column").last().hover();
+  await expect(ended.locator(".tip")).toContainText("Succeeded");
+  await page.getByLabel("Last").selectOption("30 days");
+  await expect(ended.locator(".column")).toHaveCount(30);
+  await page.getByText("The same as a table").click();
+  await expect(page.getByRole("row")).not.toHaveCount(0);
+});
+
 test("a trigger", async ({ page }) => {
   await whenNetworkIsStill(() => page.goto("/"));
   await page.getByLabel("Token").fill(process.env.EPI_TOKEN!);
