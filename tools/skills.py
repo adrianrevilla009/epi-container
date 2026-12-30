@@ -68,8 +68,10 @@ def copy(listed, only):
             source["commit"] = fetch(source, "HEAD" if only else source["commit"], clone)
             shutil.rmtree(TARGET / name, ignore_errors=True)
             (TARGET / name).mkdir(parents=True)
-            if (clone / "LICENSE").is_file():
-                shutil.copyfile(clone / "LICENSE", TARGET / name / "LICENSE")
+            for text, names in {"LICENSE": ("LICENSE", "LICENSE.md"), "NOTICE": ("NOTICE",)}.items():
+                for file in (clone / each for each in names):
+                    if file.is_file() and not file.is_symlink():
+                        shutil.copyfile(file, TARGET / name / text)
             for skill in (skill for skill in listed["skills"] if skill["source"] == name):
                 folder = clone / skill["path"]
                 if folder.is_symlink() or any(file.is_symlink() for file in folder.rglob("*")):

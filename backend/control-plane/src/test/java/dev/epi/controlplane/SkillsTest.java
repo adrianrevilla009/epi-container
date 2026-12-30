@@ -17,7 +17,7 @@ class SkillsTest {
     @Test
     void everySkillOfTheListCanBeOffered() throws IOException {
         var skills = new Skills(); // refuses to exist with one that can't be
-        assertThat(skills.all()).hasSizeGreaterThan(90).allSatisfy(skill -> {
+        assertThat(skills.all()).hasSizeGreaterThan(700).allSatisfy(skill -> {
             assertThat(skill.group()).isNotBlank();
             assertThat(skill.description()).isNotBlank().hasSizeLessThan(120);
             assertThat(skill.licence()).isNotBlank();
