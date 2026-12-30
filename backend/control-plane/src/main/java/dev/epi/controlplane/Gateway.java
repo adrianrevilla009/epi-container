@@ -122,8 +122,14 @@ class Gateway {
     /**
      * @param model what the AI programs start with; empty for their own default
      * @param localOnly whether only the person's own models can be used
+     * @param skills public ones, for a workspace
      */
-    record Ai(String model, boolean localOnly) {}
+    record Ai(String model, boolean localOnly, Skills.Ticked skills) {
+
+        Ai(String model, boolean localOnly) {
+            this(model, localOnly, Skills.Ticked.NONE);
+        }
+    }
 
     @Transactional
     Access open(UUID run, EpiConfig.Requests requests, Ai ai) {
@@ -179,7 +185,7 @@ class Gateway {
 
     /** The variables that say which model to use, for a machine or for one step. */
     Map<String, String> aiPrograms(Ai ai) {
-        return AiPrograms.environment("http://" + aiAddress, ai.model(), models.all(), ai.localOnly());
+        return AiPrograms.environment("http://" + aiAddress, ai.model(), models.all(), ai.localOnly(), ai.skills());
     }
 
     HostDecision authorizeHost(String token, String host, int port) {

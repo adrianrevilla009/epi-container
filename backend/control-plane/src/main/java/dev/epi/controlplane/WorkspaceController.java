@@ -27,7 +27,8 @@ class WorkspaceController {
         this.previews = previews;
     }
 
-    record NewWorkspace(String name, String url, String branch, String runner, Long idleSeconds, Boolean root, String model) {}
+    record NewWorkspace(String name, String url, String branch, String runner, Long idleSeconds, Boolean root, String model,
+            List<String> skills) {}
 
     record NewPreview(int port) {}
 
@@ -53,7 +54,7 @@ class WorkspaceController {
     @ResponseStatus(HttpStatus.CREATED)
     Workspaces.View create(@RequestBody NewWorkspace request) {
         return workspaces.create(request.name(), new MachineSettings(request.url(), request.branch(), request.runner(),
-                request.idleSeconds(), request.root(), request.model()));
+                request.idleSeconds(), request.root(), request.model(), request.skills()));
     }
 
     @PatchMapping("/v1/workspaces/{name}")

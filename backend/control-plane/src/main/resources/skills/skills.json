@@ -1,0 +1,864 @@
+{
+  "sources": {
+    "superpowers": {
+      "repository": "obra/superpowers",
+      "commit": "522986dabe61efd8bee711a6ffe30df679cf6195",
+      "licence": "MIT"
+    },
+    "mattpocock": {
+      "repository": "mattpocock/skills",
+      "commit": "558baad362af1352fb24c7998d758ba15ed8d581",
+      "licence": "MIT"
+    },
+    "anthropics": {
+      "repository": "anthropics/skills",
+      "commit": "719bc4d770751e89b8937629f83a2f87bcdef070",
+      "licence": "Apache-2.0"
+    },
+    "addyosmani": {
+      "repository": "addyosmani/agent-skills",
+      "commit": "abeb209c43eb9fff62ab078d48c16d8d11d6257c",
+      "licence": "MIT"
+    },
+    "sentry": {
+      "repository": "getsentry/skills",
+      "commit": "6bc9c0e69772c3511c424a063e78f396566927dd",
+      "licence": "Apache-2.0"
+    },
+    "hashicorp": {
+      "repository": "hashicorp/agent-skills",
+      "commit": "5e30fa5c867ba6777c37e4206babfd08049c396f",
+      "licence": "MPL-2.0"
+    },
+    "sivalabs": {
+      "repository": "sivaprasadreddy/sivalabs-agent-skills",
+      "commit": "e590576810bec72b20ed3d252eac43bfcd602551",
+      "licence": "MIT"
+    },
+    "spring-boot-3": {
+      "repository": "rrezartprebreza/spring-boot-skills",
+      "commit": "bbb43093502b11d1df117d50f9ae7227a679ce96",
+      "licence": "MIT"
+    },
+    "vercel": {
+      "repository": "vercel-labs/agent-skills",
+      "commit": "18e8440f8e9eebe072fe1617bf19af957e942a97",
+      "licence": "MIT"
+    },
+    "wshobson": {
+      "repository": "wshobson/agents",
+      "commit": "6bd882757248cbe78282d8625b61fec169bf3045",
+      "licence": "MIT"
+    },
+    "trailofbits": {
+      "repository": "trailofbits/skills",
+      "commit": "c8b882174a4a67ef0ff56ea9eb1f02fd62e764e5",
+      "licence": "CC-BY-SA-4.0"
+    },
+    "openai": {
+      "repository": "openai/skills",
+      "commit": "49f948faa9258a0c61caceaf225e179651397431",
+      "licence": "Apache-2.0"
+    },
+    "awesome-copilot": {
+      "repository": "github/awesome-copilot",
+      "commit": "ea868734db309b254d2aad21a2e6bc04b71f2304",
+      "licence": "MIT"
+    }
+  },
+  "skills": [
+    {
+      "name": "systematic-debugging",
+      "group": "Working method",
+      "description": "Finds the cause of a bug before changing anything",
+      "source": "superpowers",
+      "path": "skills/systematic-debugging",
+      "checksum": "cf2e54e47979fe331646839eb7a1e9454d8b0d31c5cd6163c305fbde6cd44640"
+    },
+    {
+      "name": "diagnosing-bugs",
+      "group": "Working method",
+      "description": "For hard bugs and slowness: builds a quick way to reproduce it first",
+      "source": "mattpocock",
+      "path": "skills/engineering/diagnosing-bugs",
+      "checksum": "8512e84f2f3e7dc7a2853b6921a18dfe9268df7db195cdf0896136e29b79ed44"
+    },
+    {
+      "name": "test-driven-development",
+      "group": "Working method",
+      "description": "Writes a failing test before the code",
+      "source": "superpowers",
+      "path": "skills/test-driven-development",
+      "checksum": "44e2fdf852bf8e9f4b6581ef54793bfe658efaf21db0ee0bd1688fd5426162d3"
+    },
+    {
+      "name": "verification-before-completion",
+      "group": "Working method",
+      "description": "Runs the checks before it says that something works",
+      "source": "superpowers",
+      "path": "skills/verification-before-completion",
+      "checksum": "4fbde960a43235d237dccdb5d4a8e0aa789aca6a6e37c35de928e7f08c3f381c"
+    },
+    {
+      "name": "find-bugs",
+      "group": "Working method",
+      "description": "Looks for bugs and security holes in the changes of the current branch",
+      "source": "sentry",
+      "path": "skills/find-bugs",
+      "checksum": "7291497d5d47010948abc5198c5744deaea68cac9c39767bbaea87ead14aeb33"
+    },
+    {
+      "name": "code-simplification",
+      "group": "Working method",
+      "description": "Makes code easier to read without changing what it does",
+      "source": "addyosmani",
+      "path": "skills/code-simplification",
+      "checksum": "95bd4bf9376a84351909239d676cedf56595e28447eba359c40f2ed819f163b7"
+    },
+    {
+      "name": "source-driven-development",
+      "group": "Working method",
+      "description": "Checks the official documentation before using a library",
+      "source": "addyosmani",
+      "path": "skills/source-driven-development",
+      "checksum": "224c1354f97d6b70c62664babe0e63a31e71fbbb5f899ca8861fd7c56e30cb5a"
+    },
+    {
+      "name": "writing-plans",
+      "group": "Working method",
+      "description": "Turns requirements into a plan of small steps",
+      "source": "superpowers",
+      "path": "skills/writing-plans",
+      "checksum": "5d622175bbc75325223f4ab64a8b91eb7cd52c57f8c43e1e604fb2d24c981080"
+    },
+    {
+      "name": "executing-plans",
+      "group": "Working method",
+      "description": "Carries out such a plan itself, step by step",
+      "note": "Also tick subagent-driven-development, whose scripts it uses",
+      "source": "superpowers",
+      "path": "skills/executing-plans",
+      "checksum": "9f33fa910828e5007cbc2dd701dd1939016f4aff7e186569e93ec33a6768c86e"
+    },
+    {
+      "name": "subagent-driven-development",
+      "group": "Working method",
+      "description": "Carries out a plan with a new subagent for each step, and reviews each one",
+      "note": "Uses more tokens",
+      "source": "superpowers",
+      "path": "skills/subagent-driven-development",
+      "checksum": "9e5b8308c450f6a218fa63d8a9fd94e25b174f2ad92c018567569f2df55ac625"
+    },
+    {
+      "name": "dispatching-parallel-agents",
+      "group": "Working method",
+      "description": "Splits independent problems between subagents that work at the same time",
+      "note": "Uses more tokens",
+      "source": "superpowers",
+      "path": "skills/dispatching-parallel-agents",
+      "checksum": "7b2a19f00245b870a52682e6efa969759d778bd6472668ad371866a3962069cc"
+    },
+    {
+      "name": "requesting-code-review",
+      "group": "Working method",
+      "description": "Has a subagent review the work before it is merged",
+      "source": "superpowers",
+      "path": "skills/requesting-code-review",
+      "checksum": "46c90e0a7238b228197b2c9277ec5a0664f3e58b559a717144e1ff4836220dce"
+    },
+    {
+      "name": "receiving-code-review",
+      "group": "Working method",
+      "description": "Checks review comments before following them",
+      "source": "superpowers",
+      "path": "skills/receiving-code-review",
+      "checksum": "696c2c0e551b08969c2529f5a20f36b0869a68fc0a2c09e53eced546dd13fcd7"
+    },
+    {
+      "name": "using-git-worktrees",
+      "group": "Working method",
+      "description": "Works in a separate copy of the repository",
+      "source": "superpowers",
+      "path": "skills/using-git-worktrees",
+      "checksum": "6a2cab75dbdeea0acdd5ef3491799b8527f9815f55b7514e70fbda983a99f1a3"
+    },
+    {
+      "name": "finishing-a-development-branch",
+      "group": "Working method",
+      "description": "Tests a finished branch, then asks whether to merge, push or keep it",
+      "source": "superpowers",
+      "path": "skills/finishing-a-development-branch",
+      "checksum": "b64e34998c1ee43b1f1a60d67540fd971a2f524ae4c037adcfbbf5b4d5c3b054"
+    },
+    {
+      "name": "handoff",
+      "group": "Working method",
+      "description": "Sums up the conversation for another session. You start it yourself",
+      "note": "Writes to the temporary folder, which is lost when the workspace stops",
+      "source": "mattpocock",
+      "path": "skills/productivity/handoff",
+      "checksum": "cbb0c0c2ca734ef4c40d30920476df165e56ff8a65edd26b865318dd6fe20710"
+    },
+    {
+      "name": "grilling",
+      "group": "Planning and design",
+      "description": "Asks you hard questions about a plan until nothing is left open",
+      "source": "mattpocock",
+      "path": "skills/productivity/grilling",
+      "checksum": "d1ed4bfc4fe3ae7a0305a4cb7dc6a18238acc63eeaca1f9b7815e6c64c74df2e"
+    },
+    {
+      "name": "spec-driven-development",
+      "group": "Planning and design",
+      "description": "Writes a specification before the code",
+      "source": "addyosmani",
+      "path": "skills/spec-driven-development",
+      "checksum": "df0e128f1c99756bf91487ac665d3f41181337bde0df436819631e5b0218cdcf"
+    },
+    {
+      "name": "domain-modeling",
+      "group": "Planning and design",
+      "description": "Agrees on the project's terms and records them",
+      "source": "mattpocock",
+      "path": "skills/engineering/domain-modeling",
+      "checksum": "891095186842133842625e273e51a702f98829c7100505bec66430a0e353e9cb"
+    },
+    {
+      "name": "codebase-design",
+      "group": "Planning and design",
+      "description": "Designs modules with small interfaces that are easy to test",
+      "source": "mattpocock",
+      "path": "skills/engineering/codebase-design",
+      "checksum": "3e4d9e82ccaccb3fadf1b6d4263e7896b568a6774bf24268e8b7de18075856ae"
+    },
+    {
+      "name": "improve-codebase-architecture",
+      "group": "Planning and design",
+      "description": "Finds weak spots in a codebase's structure and shows them in a report. You start it yourself",
+      "note": "Uses codebase-design and grilling, so tick them too. The report loads styles from the internet",
+      "source": "mattpocock",
+      "path": "skills/engineering/improve-codebase-architecture",
+      "checksum": "34f28e42c2428a09877c877017c0e59da8e50aebdac8c5a8c4102da298ab91de"
+    },
+    {
+      "name": "api-and-interface-design",
+      "group": "Planning and design",
+      "description": "Designs APIs that can change without breaking who uses them",
+      "source": "addyosmani",
+      "path": "skills/api-and-interface-design",
+      "checksum": "f775df66a516a8b43af44b1dc031f6541d86595900adc1cd1f9a8ccd5ee3e982"
+    },
+    {
+      "name": "openapi-spec-generation",
+      "group": "Planning and design",
+      "description": "Writes and checks OpenAPI specifications",
+      "source": "wshobson",
+      "path": "plugins/documentation-generation/skills/openapi-spec-generation",
+      "checksum": "3326319b94859ebba252359ca26dd412c29d29c9472537c0729ee7b8d2ec8e5d"
+    },
+    {
+      "name": "deprecation-and-migration",
+      "group": "Planning and design",
+      "description": "Removes or replaces old systems and APIs safely",
+      "source": "addyosmani",
+      "path": "skills/deprecation-and-migration",
+      "checksum": "aa9bae61e1f0a97422209d194590de0ea980c0cf29c5567cbcc0d597370eb6ba"
+    },
+    {
+      "name": "prototype",
+      "group": "Planning and design",
+      "description": "Builds something small to throw away, to answer a design question",
+      "source": "mattpocock",
+      "path": "skills/engineering/prototype",
+      "checksum": "e26f17ecab8616fe600111df6ad4a1c70aa891078075b62b005d2aace1e97b6f"
+    },
+    {
+      "name": "research",
+      "group": "Planning and design",
+      "description": "Researches a question in primary sources and writes the answer into the repository",
+      "note": "Reaches only the hosts that the project asks for",
+      "source": "mattpocock",
+      "path": "skills/engineering/research",
+      "checksum": "36cf62567b0e01b535e48becf7ac3627d229672346baddb6a4c96d2afbfbd3b1"
+    },
+    {
+      "name": "documentation-and-adrs",
+      "group": "Writing",
+      "description": "Records decisions and keeps the documentation true to the code",
+      "source": "addyosmani",
+      "path": "skills/documentation-and-adrs",
+      "checksum": "17d3c20a7ee920ebf3f58ce8aaae1669204d19beff5a8e7cd560dd8999e4e574"
+    },
+    {
+      "name": "doc-coauthoring",
+      "group": "Writing",
+      "description": "Writes a longer document together with you, section by section",
+      "source": "anthropics",
+      "path": "skills/doc-coauthoring",
+      "checksum": "83bbb90f1e6e825976c0f4164636cfeb9f23fcc5fdf37c150548db6e7cc3c647"
+    },
+    {
+      "name": "pr-writer",
+      "group": "Writing",
+      "description": "Writes the title and description of a pull request",
+      "source": "sentry",
+      "path": "skills/pr-writer",
+      "checksum": "4fd93078353e0e68f280d2228e043fb2d80ff8e28a2487ca348589ad4d7d8496"
+    },
+    {
+      "name": "agents-md",
+      "group": "Writing",
+      "description": "Keeps CLAUDE.md and AGENTS.md short and useful",
+      "source": "sentry",
+      "path": "skills/agents-md",
+      "checksum": "8d758c152ca09cec69df7c9bbe49e9d279231eacbc6086b1092799b6d14ddd78"
+    },
+    {
+      "name": "writing-for-agents",
+      "group": "Writing",
+      "description": "Writes skills and instructions that an AI follows well",
+      "source": "mattpocock",
+      "path": "skills/productivity/writing-for-agents",
+      "checksum": "8b7445a7dd54a6be57c43fca59cf1ede430d654d1bc67414d87cbb75494bfa7b"
+    },
+    {
+      "name": "postmortem-writing",
+      "group": "Writing",
+      "description": "Writes up an incident: what happened, why, and what to change",
+      "source": "wshobson",
+      "path": "plugins/incident-response/skills/postmortem-writing",
+      "checksum": "55c48a6cba6508c846ea6701769b1300c18e1b731cd3d38e7d4a904f0b3ff26b"
+    },
+    {
+      "name": "java-code-review",
+      "group": "Java and Spring",
+      "description": "Reviews Java code for bugs, duplicates and missing tests",
+      "source": "sivalabs",
+      "path": "skills/java-code-review",
+      "checksum": "b0bfd0f25a0ed8ae0fe1af18aaa658aef17ba5b0c9bb09bffcb47d86458d31a7"
+    },
+    {
+      "name": "java-junit",
+      "group": "Java and Spring",
+      "description": "Writes and fixes unit tests with JUnit, AssertJ and Mockito",
+      "source": "awesome-copilot",
+      "path": "skills/java-junit",
+      "checksum": "a0e9d7eeb150edefd4f3b9088e74db6257be30b677af4a1372bfc2f304f9b604"
+    },
+    {
+      "name": "jspecify",
+      "group": "Java and Spring",
+      "description": "Adds null checks at compile time with JSpecify",
+      "source": "sivalabs",
+      "path": "skills/jspecify",
+      "checksum": "6565e6f13fa58e61f9006f3d1e59769c937942d24076d5ea6421a9978ea7955a"
+    },
+    {
+      "name": "spring-boot",
+      "group": "Java and Spring",
+      "description": "Builds applications the way Spring Boot 4 recommends",
+      "note": "For Spring Boot 4",
+      "source": "sivalabs",
+      "path": "skills/spring-boot",
+      "checksum": "201f66648f921026f6bc1466cfc08b55c94cf50d5a4152087dca3ee435b29c3d"
+    },
+    {
+      "name": "layered-architecture",
+      "group": "Java and Spring",
+      "description": "Keeps controllers, services and repositories apart",
+      "note": "For Spring Boot 3",
+      "source": "spring-boot-3",
+      "path": "skills/spring-boot-3/layered-architecture",
+      "checksum": "c195ec57766d33dd352cc0c46ea79b547e5ab5e9efd1f7b4b0b0d8a4e8a99818"
+    },
+    {
+      "name": "hexagonal-architecture",
+      "group": "Java and Spring",
+      "description": "Keeps the domain free of Spring and JPA",
+      "note": "For Spring Boot 3",
+      "source": "spring-boot-3",
+      "path": "skills/spring-boot-3/hexagonal-architecture",
+      "checksum": "d10983eab5a8cc44be68d65db9f71434222076dc089b63ec51bd9be09e346404"
+    },
+    {
+      "name": "rest-api-conventions",
+      "group": "Java and Spring",
+      "description": "Controllers, DTOs, pages and status codes",
+      "note": "For Spring Boot 3",
+      "source": "spring-boot-3",
+      "path": "skills/spring-boot-3/rest-api-conventions",
+      "checksum": "66af4e4f69cc4a2504259ffc827a7ec4e0331baa4934a066b83da48380b630c4"
+    },
+    {
+      "name": "problem-details-rfc9457",
+      "group": "Java and Spring",
+      "description": "Error answers in the standard format",
+      "note": "For Spring Boot 3",
+      "source": "spring-boot-3",
+      "path": "skills/spring-boot-3/problem-details-rfc9457",
+      "checksum": "0b761a7afae22c6115a94568c2cdd7ac0fb5fc70cde57ce93b44df2126988c9c"
+    },
+    {
+      "name": "openapi-first",
+      "group": "Java and Spring",
+      "description": "Generates controllers and clients from an OpenAPI file",
+      "note": "For Spring Boot 3",
+      "source": "spring-boot-3",
+      "path": "skills/spring-boot-3/openapi-first",
+      "checksum": "094348d483ae2c30994e914ee153dd06373f9b67ee7d54e9dbc81bb5fe0ee2ef"
+    },
+    {
+      "name": "http-interface-clients",
+      "group": "Java and Spring",
+      "description": "Calls other HTTP APIs, with timeouts and error handling",
+      "note": "For Spring Boot 3",
+      "source": "spring-boot-3",
+      "path": "skills/spring-boot-3/http-interface-clients",
+      "checksum": "b6540b9325a9c00e723d33e076982c2cd4537d013f89c3a53b0293529aa50a9e"
+    },
+    {
+      "name": "spring-data-jpa",
+      "group": "Java and Spring",
+      "description": "Entities, repositories and queries, without one query per row",
+      "note": "For Spring Boot 3",
+      "source": "spring-boot-3",
+      "path": "skills/spring-boot-3/spring-data-jpa",
+      "checksum": "085cd5bf6012a19dfed944fafaaab7ef9cd39b7c460cb867852d98fc51ceb8f3"
+    },
+    {
+      "name": "transactional-patterns",
+      "group": "Java and Spring",
+      "description": "Where transactions start and end, and what rolls back",
+      "note": "For Spring Boot 3",
+      "source": "spring-boot-3",
+      "path": "skills/spring-boot-3/transactional-patterns",
+      "checksum": "596c906267efb2a99d9a3e9dbd4aeb73c5115015c21c229511579c34460b37f9"
+    },
+    {
+      "name": "flyway-migrations",
+      "group": "Java and Spring",
+      "description": "Changes the database with migrations that are safe to carry out",
+      "note": "For Spring Boot 3",
+      "source": "spring-boot-3",
+      "path": "skills/spring-boot-3/flyway-migrations",
+      "checksum": "0a508300e339c1f7a72eb54f1bfeedc3b894c9a3bf347ce0accc788566e2f41a"
+    },
+    {
+      "name": "database-performance",
+      "group": "Java and Spring",
+      "description": "Slow queries, missing indexes and full connection pools",
+      "note": "For Spring Boot 3",
+      "source": "spring-boot-3",
+      "path": "skills/spring-boot-3/database-performance",
+      "checksum": "94382d301f85eaef9e836ce303469a9b44b4e8232fcc898bba1fa44df24572f6"
+    },
+    {
+      "name": "spring-data-redis",
+      "group": "Java and Spring",
+      "description": "Caches, sessions and rate limits with Redis",
+      "note": "For Spring Boot 3",
+      "source": "spring-boot-3",
+      "path": "skills/spring-boot-3/spring-data-redis",
+      "checksum": "854e6c042ae184c3e88d88e77ffa309f2f55492ed8d4b5dd02efbeccc0f400df"
+    },
+    {
+      "name": "testing-pyramid",
+      "group": "Java and Spring",
+      "description": "Which test to write: unit, slice or integration with Testcontainers",
+      "note": "For Spring Boot 3",
+      "source": "spring-boot-3",
+      "path": "skills/spring-boot-3/testing-pyramid",
+      "checksum": "bdcf87217a821757e30cd29628e70d6892923db0e370250be8804c5c6bb5447b"
+    },
+    {
+      "name": "configuration-properties",
+      "group": "Java and Spring",
+      "description": "Typed and validated configuration, and secrets",
+      "note": "For Spring Boot 3",
+      "source": "spring-boot-3",
+      "path": "skills/spring-boot-3/configuration-properties",
+      "checksum": "134797fbc94d660e11698bd2f4b0cf3493e49e6edb86531e7e2cf449eb92b8f6"
+    },
+    {
+      "name": "scheduled-tasks",
+      "group": "Java and Spring",
+      "description": "Scheduled jobs, also with more than one instance",
+      "note": "For Spring Boot 3",
+      "source": "spring-boot-3",
+      "path": "skills/spring-boot-3/scheduled-tasks",
+      "checksum": "0fdd9e02d736a0f105d37f1548a97a2a775c21189790cb346c42c296c94e09f9"
+    },
+    {
+      "name": "resilience-retry",
+      "group": "Java and Spring",
+      "description": "Retries, waiting times and limits for calls that fail",
+      "note": "For Spring Boot 3",
+      "source": "spring-boot-3",
+      "path": "skills/spring-boot-3/resilience-retry",
+      "checksum": "45e667bdc66ca0cdfbf8c5827c5eb205ed8c9cdac78dfbd93edbc7ba86114b4d"
+    },
+    {
+      "name": "event-driven-messaging",
+      "group": "Java and Spring",
+      "description": "Kafka, RabbitMQ and Pulsar: retries, order and duplicates",
+      "note": "For Spring Boot 3",
+      "source": "spring-boot-3",
+      "path": "skills/spring-boot-3/event-driven-messaging",
+      "checksum": "68b3083ae5988ce0daccb8e4b299b9a7575fdb03bf62cf8969c173132dc29ec4"
+    },
+    {
+      "name": "outbox-pattern",
+      "group": "Java and Spring",
+      "description": "Stores data and sends its event so that neither gets lost",
+      "note": "For Spring Boot 3",
+      "source": "spring-boot-3",
+      "path": "skills/spring-boot-3/outbox-pattern",
+      "checksum": "e3eb067956584ad8336c6bbf5b80c05525d12c1747f7f9f151bbbcf86732a5a3"
+    },
+    {
+      "name": "virtual-threads",
+      "group": "Java and Spring",
+      "description": "Uses virtual threads and finds what blocks them",
+      "note": "For Spring Boot 3",
+      "source": "spring-boot-3",
+      "path": "skills/spring-boot-3/virtual-threads",
+      "checksum": "11a9ab8a81d65f5b46840acd3d08ac3f4f29e735fe56fab9d313089b19cff920"
+    },
+    {
+      "name": "jvm-diagnostics",
+      "group": "Java and Spring",
+      "description": "High CPU, growing memory, long pauses and deadlocks",
+      "note": "For Spring Boot 3",
+      "source": "spring-boot-3",
+      "path": "skills/spring-boot-3/jvm-diagnostics",
+      "checksum": "67e135d0c81d340f80d48f4ae1a36b0433d32b759203067c17737aa7b0e50a3b"
+    },
+    {
+      "name": "production-observability",
+      "group": "Java and Spring",
+      "description": "Metrics, traces, logs and health checks",
+      "note": "For Spring Boot 3",
+      "source": "spring-boot-3",
+      "path": "skills/spring-boot-3/production-observability",
+      "checksum": "2602797678562ff61142eb2a004040ce5651d77a20566e769def4c81edfbe73e"
+    },
+    {
+      "name": "spring-security-jwt",
+      "group": "Java and Spring",
+      "description": "Issues and checks the application's own login tokens",
+      "note": "For Spring Boot 3",
+      "source": "spring-boot-3",
+      "path": "skills/spring-boot-3/spring-security-jwt",
+      "checksum": "3db836d3b5e3d9700aa144f4a3a8a83a40a10018486da72061d811763425e25c"
+    },
+    {
+      "name": "spring-security-review",
+      "group": "Java and Spring",
+      "description": "Reviews permissions, requests and management addresses",
+      "note": "For Spring Boot 3",
+      "source": "spring-boot-3",
+      "path": "skills/spring-boot-3/spring-security-review",
+      "checksum": "0d4cc354ce18883b811ef0feecbd7d9a0dc07ab09202076bd613ba038d172d68"
+    },
+    {
+      "name": "spring-boot-migration",
+      "group": "Java and Spring",
+      "description": "Moves an application from Spring Boot 3 to 4",
+      "source": "spring-boot-3",
+      "path": "skills/spring-boot-3/spring-boot-migration",
+      "checksum": "9091453ac44702115c40d1150e6ef127ee7375abbcbf734df0741d0ba5d62995"
+    },
+    {
+      "name": "postgresql-table-design",
+      "group": "Databases",
+      "description": "Designs tables: types, keys, indexes and partitions",
+      "source": "wshobson",
+      "path": "plugins/database-design/skills/postgresql-table-design",
+      "checksum": "23b2a63a464d0b6f6a98d2e1bacf7d928cb55b4c0e1b59575f3286a85abd3705"
+    },
+    {
+      "name": "postgresql-code-review",
+      "group": "Databases",
+      "description": "Reviews PostgreSQL schemas, queries and functions",
+      "source": "awesome-copilot",
+      "path": "skills/postgresql-code-review",
+      "checksum": "52dae94fc73a8eaa588a268e96828802f678189f36dd0b0de3672b1a2e6cc482"
+    },
+    {
+      "name": "sql-optimization-patterns",
+      "group": "Databases",
+      "description": "Reads query plans and makes slow queries fast",
+      "source": "wshobson",
+      "path": "plugins/developer-essentials/skills/sql-optimization-patterns",
+      "checksum": "7d17996776a9a46271afd9695873be4113356d602eb93a627b8653717ecde8b9"
+    },
+    {
+      "name": "frontend-design",
+      "group": "Web",
+      "description": "Designs pages that don't look like every other one",
+      "source": "anthropics",
+      "path": "skills/frontend-design",
+      "checksum": "1d8e08bac10796cc90c3a0d62a87626db60c0fe74aeb76f3f019b3a78b3b0507"
+    },
+    {
+      "name": "react-best-practices",
+      "group": "Web",
+      "description": "Makes React and Next.js applications fast",
+      "source": "vercel",
+      "path": "skills/react-best-practices",
+      "checksum": "bc0aae1372c017fe3d3aaa63e5d8714fbd1971905bd976f324c621e2f747c912"
+    },
+    {
+      "name": "composition-patterns",
+      "group": "Web",
+      "description": "Structures React components that would otherwise get too many options",
+      "source": "vercel",
+      "path": "skills/composition-patterns",
+      "checksum": "067812cd60c5e253f63909a099f5ff1cc4fb159a77b8b698f9b6db8955bb9449"
+    },
+    {
+      "name": "typescript-advanced-types",
+      "group": "Web",
+      "description": "Generic, conditional and mapped types",
+      "source": "wshobson",
+      "path": "plugins/javascript-typescript/skills/typescript-advanced-types",
+      "checksum": "186ff840e703719705de7d71f5d8cdeac23c74b78ae9c35d475a86e448b70be0"
+    },
+    {
+      "name": "javascript-testing-patterns",
+      "group": "Web",
+      "description": "Tests with Jest, Vitest and Testing Library",
+      "source": "wshobson",
+      "path": "plugins/javascript-typescript/skills/javascript-testing-patterns",
+      "checksum": "f5d1fcf26e32507f7197950dba9cb8cdefe5045b06d7e5e1f1f1e09a86b28e3a"
+    },
+    {
+      "name": "e2e-testing-patterns",
+      "group": "Web",
+      "description": "Reliable tests in a browser with Playwright or Cypress",
+      "source": "wshobson",
+      "path": "plugins/developer-essentials/skills/e2e-testing-patterns",
+      "checksum": "249b1f97c0f5c99480b93ca219b1566e4f114a77a6166a6c36770552cc4807fc"
+    },
+    {
+      "name": "webapp-testing",
+      "group": "Web",
+      "description": "Tries out a web app in a browser",
+      "note": "Needs Python, Playwright and a browser in the machine",
+      "source": "anthropics",
+      "path": "skills/webapp-testing",
+      "checksum": "415baa08c101f4855f5bb63576d018c6329b335b0f44bc7f0b56f67bf2eb4d28"
+    },
+    {
+      "name": "accessibility-engineering",
+      "group": "Web",
+      "description": "Checks and repairs accessibility (WCAG 2.2)",
+      "note": "Its checks need a browser in the machine and registry.npmjs.org",
+      "source": "addyosmani",
+      "path": "skills/accessibility-engineering",
+      "checksum": "32c906bef13f331b25ab97b972359d4314544de5fa8597c00102a81efe466e4c"
+    },
+    {
+      "name": "performance-optimization",
+      "group": "Web",
+      "description": "Measures first, then makes pages, servers and queries faster",
+      "source": "addyosmani",
+      "path": "skills/performance-optimization",
+      "checksum": "84d8d9d91d62585d817a89872a21688cafd0c66ac5c4739a12453a18c842b7db"
+    },
+    {
+      "name": "multi-stage-dockerfile",
+      "group": "Infrastructure",
+      "description": "Writes small Dockerfiles in stages",
+      "source": "awesome-copilot",
+      "path": "skills/multi-stage-dockerfile",
+      "checksum": "89791ecddbf8efde77e8997a4153914e3f4bd3800cf99e801911767000fa3469"
+    },
+    {
+      "name": "k8s-manifest-generator",
+      "group": "Infrastructure",
+      "description": "Writes Kubernetes manifests",
+      "source": "wshobson",
+      "path": "plugins/kubernetes-operations/skills/k8s-manifest-generator",
+      "checksum": "c860b9bedccfed33c8870384d2bfd5fce8b935adfaedba1cf34ac10e7499399f"
+    },
+    {
+      "name": "helm-chart-scaffolding",
+      "group": "Infrastructure",
+      "description": "Creates and checks Helm charts",
+      "source": "wshobson",
+      "path": "plugins/kubernetes-operations/skills/helm-chart-scaffolding",
+      "checksum": "6d742f92aa91f3eea4a51ef974e498d7b0c4c3e8ec6f4e869d96970f9071be51"
+    },
+    {
+      "name": "gitops-workflow",
+      "group": "Infrastructure",
+      "description": "Deploys with ArgoCD or Flux",
+      "source": "wshobson",
+      "path": "plugins/kubernetes-operations/skills/gitops-workflow",
+      "checksum": "f13cd0772f9a446df3164f4c204b96943676aead0d6e8e391806249c49bb9fe4"
+    },
+    {
+      "name": "ci-cd-and-automation",
+      "group": "Infrastructure",
+      "description": "Sets up pipelines and quality checks",
+      "source": "addyosmani",
+      "path": "skills/ci-cd-and-automation",
+      "checksum": "f43000b6e6496ce0ad80b73b10bf7d22bfa3166d882a92d54634a180403d5033"
+    },
+    {
+      "name": "terraform-style-guide",
+      "group": "Infrastructure",
+      "description": "Writes Terraform in HashiCorp's own style",
+      "source": "hashicorp",
+      "path": "plugins/terraform/skills/terraform-style-guide",
+      "checksum": "6b86246c59c0d19053811727ee5002c845e9d223e29a31cf9c33ed25bef3008b"
+    },
+    {
+      "name": "terraform-test",
+      "group": "Infrastructure",
+      "description": "Writes and runs tests for Terraform",
+      "source": "hashicorp",
+      "path": "plugins/terraform/skills/terraform-test",
+      "checksum": "d049f1811b6b21157403dc613b14d04cd8adeffcc73387ae4fcce7366dabb820"
+    },
+    {
+      "name": "refactor-module",
+      "group": "Infrastructure",
+      "description": "Turns a large Terraform configuration into modules",
+      "source": "hashicorp",
+      "path": "plugins/terraform/skills/refactor-module",
+      "checksum": "5804cb53dadcf90efcb67f47c590f30685dac6916d79c7979aabf2f7baa5c3bd"
+    },
+    {
+      "name": "terraform-search-import",
+      "group": "Infrastructure",
+      "description": "Finds existing cloud resources and brings them into Terraform",
+      "note": "Needs access to your cloud account",
+      "source": "hashicorp",
+      "path": "plugins/terraform/skills/terraform-search-import",
+      "checksum": "b617bcc3db18cdc49b5b542043b5d17228030f95e80d374cd99edbfe48c3c4e2"
+    },
+    {
+      "name": "observability-and-instrumentation",
+      "group": "Monitoring",
+      "description": "Adds logs, metrics and traces that answer real questions",
+      "source": "addyosmani",
+      "path": "skills/observability-and-instrumentation",
+      "checksum": "0cb6746998d3fcc9339c3704ab2eee1934066a6a713ab2dc5af91c92b0c226d8"
+    },
+    {
+      "name": "prometheus-configuration",
+      "group": "Monitoring",
+      "description": "Collects metrics and sets up alerts with Prometheus",
+      "source": "wshobson",
+      "path": "plugins/observability-monitoring/skills/prometheus-configuration",
+      "checksum": "d55cae787f005f155e6d86692de607c88432d42d6991b7a3e4189ceae48090d6"
+    },
+    {
+      "name": "grafana-dashboards",
+      "group": "Monitoring",
+      "description": "Builds Grafana dashboards",
+      "source": "wshobson",
+      "path": "plugins/observability-monitoring/skills/grafana-dashboards",
+      "checksum": "23e438a1c2c2424b939cdef49a31b3f217ee2ac354ee9193ff636b83ab1a7c36"
+    },
+    {
+      "name": "slo-implementation",
+      "group": "Monitoring",
+      "description": "Sets targets for reliability and alerts on them",
+      "source": "wshobson",
+      "path": "plugins/observability-monitoring/skills/slo-implementation",
+      "checksum": "d24f63e3ef6f27bdf067b741cb5e82517343e2644ff823002486a160f0840300"
+    },
+    {
+      "name": "security-and-hardening",
+      "group": "Security",
+      "description": "Protects input, logins, data and integrations while building",
+      "source": "addyosmani",
+      "path": "skills/security-and-hardening",
+      "checksum": "19132ebe19d541eba9c2eb09bb44ec321c6236b5bfb324052be50693a29abb3d"
+    },
+    {
+      "name": "security-threat-model",
+      "group": "Security",
+      "description": "Lists what could be attacked in a repository and how",
+      "source": "openai",
+      "path": "skills/.curated/security-threat-model",
+      "checksum": "e541112fa53b55bed8bc7b494d56052fe5ebb672811f2ac10729b508597b249a"
+    },
+    {
+      "name": "differential-review",
+      "group": "Security",
+      "description": "Reviews changes for security, with the history of the code",
+      "source": "trailofbits",
+      "path": "plugins/differential-review/skills/differential-review",
+      "checksum": "6d143c8580a9ec2428467f550d5feb2c7991466a5ca927aca47643c4f1e29d97"
+    },
+    {
+      "name": "gha-security-review",
+      "group": "Security",
+      "description": "Finds GitHub Actions workflows that an outsider could abuse",
+      "source": "sentry",
+      "path": "skills/gha-security-review",
+      "checksum": "488d5442151f1768ca8e0af974f41b878591567e00da59553b8a4a034ebaea14"
+    },
+    {
+      "name": "k8s-security-policies",
+      "group": "Security",
+      "description": "Network rules, permissions and pod security for Kubernetes",
+      "source": "wshobson",
+      "path": "plugins/kubernetes-operations/skills/k8s-security-policies",
+      "checksum": "575f5d6b752b0c3f01bb2bca8ea886a27103367cb8140b1a8a8fef9952c59f02"
+    },
+    {
+      "name": "go-concurrency-patterns",
+      "group": "Other languages",
+      "description": "Goroutines, channels and race conditions in Go",
+      "source": "wshobson",
+      "path": "plugins/systems-programming/skills/go-concurrency-patterns",
+      "checksum": "e19489fcc2cdbc5cce672d54d0e4fa45297c75bac10492752b6c29dbcd2590f1"
+    },
+    {
+      "name": "bash-defensive-patterns",
+      "group": "Other languages",
+      "description": "Shell scripts that stop safely when something goes wrong",
+      "source": "wshobson",
+      "path": "plugins/shell-scripting/skills/bash-defensive-patterns",
+      "checksum": "c3030c28ba0676a1b1cf924284b78e6a8440729098c69fde598e1de948dcef53"
+    },
+    {
+      "name": "python-testing-patterns",
+      "group": "Other languages",
+      "description": "Tests with pytest",
+      "source": "wshobson",
+      "path": "plugins/python-development/skills/python-testing-patterns",
+      "checksum": "27455f977337fe48aaa0b8b5e258e160a77ca9b70d899614f86c021d360d0a55"
+    },
+    {
+      "name": "uv-package-manager",
+      "group": "Other languages",
+      "description": "Python projects and packages with uv",
+      "source": "wshobson",
+      "path": "plugins/python-development/skills/uv-package-manager",
+      "checksum": "178003deb40bb774e8a8c326035ef4d1486a45c3c4d3b8dc282414228730e0b4"
+    },
+    {
+      "name": "property-based-testing",
+      "group": "Other languages",
+      "description": "Tests a rule with many generated values, in most languages",
+      "source": "trailofbits",
+      "path": "plugins/property-based-testing/skills/property-based-testing",
+      "checksum": "6cf331130875e50d302c8e2e5d161e9da3d533355b811084bedd3fe71009ed16"
+    },
+    {
+      "name": "mcp-builder",
+      "group": "AI tools",
+      "description": "Builds MCP servers",
+      "note": "Its evaluation script needs an Anthropic key of its own",
+      "source": "anthropics",
+      "path": "skills/mcp-builder",
+      "checksum": "e117e26c927d98c78262fa4bf03445ed0fbfaccf085c0c94bbf5ef38161ed35e"
+    }
+  ]
+}

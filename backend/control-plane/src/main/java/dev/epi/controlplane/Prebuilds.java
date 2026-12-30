@@ -31,10 +31,11 @@ class Prebuilds {
     /** Nothing was started, for example because an approval or a secret is missing, so trying costs little. */
     private static final Duration RETRY_START = Duration.ofMinutes(5);
 
-    private record Wanted(String name, String url, String branch, String runner, long idleSeconds, boolean root, String model) {
+    private record Wanted(String name, String url, String branch, String runner, long idleSeconds, boolean root, String model,
+            List<String> skills) {
 
         MachineSettings settings() {
-            return new MachineSettings(url, branch, runner, idleSeconds, root, model);
+            return new MachineSettings(url, branch, runner, idleSeconds, root, model, skills);
         }
     }
 
@@ -79,7 +80,7 @@ class Prebuilds {
     }
 
     private List<Wanted> wanted(String where, Object... values) {
-        return db.sql("select name, url, branch, runner, idle_seconds, root, model from configurations " + where)
+        return db.sql("select name, url, branch, runner, idle_seconds, root, model, skills from configurations " + where)
                 .params(values).query(Wanted.class).list();
     }
 

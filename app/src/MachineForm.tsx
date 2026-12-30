@@ -1,8 +1,9 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { api, type MachineSettings } from "./api";
+import { SkillPicker } from "./SkillPicker";
 import { duration, ErrorNote, useAction, usePolling } from "./shared";
 
-export const DEFAULTS: MachineSettings = { url: "", branch: "", runner: "", idleSeconds: 30 * 60, root: false, model: "" };
+export const DEFAULTS: MachineSettings = { url: "", branch: "", runner: "", idleSeconds: 30 * 60, root: false, model: "", skills: [] };
 
 interface Props {
   before: MachineSettings;
@@ -30,12 +31,16 @@ export function MachineForm({ before, name: nameBefore, fixedUrl, children, more
   const { value: claude } = usePolling(api.claudeModels, 60_000);
   const [model, setModel] = useState(before.model);
   const [root, setRoot] = useState(before.root);
+  const { value: offered } = usePolling(api.skills, 3_600_000);
+  const [chosenSkills, setSkills] = useState(before.skills);
+  // Another version of Epi can have fewer than the one that saved this.
+  const skills = offered ? chosenSkills.filter((each) => offered.some(({ name }) => name === each)) : chosenSkills;
   const { busy, error, act } = useAction();
 
   function save(event: FormEvent) {
     event.preventDefault();
     void act(async () => {
-      await onSave(name, { url, branch, runner, idleSeconds: Math.round(Number(idle) * 60), root, model });
+      await onSave(name, { url, branch, runner, idleSeconds: Math.round(Number(idle) * 60), root, model, skills });
       onDone();
     });
   }
@@ -84,6 +89,7 @@ export function MachineForm({ before, name: nameBefore, fixedUrl, children, more
         Root and Docker
         <small>What runs in the machine can then take control of the computer it is on. Only for repositories you trust.</small>
       </label>
+      {offered && <SkillPicker offered={offered} ticked={skills} onChange={setSkills} />}
       {more}
       <ErrorNote text={error} />
       <div className="actions">
@@ -95,13 +101,14 @@ export function MachineForm({ before, name: nameBefore, fixedUrl, children, more
 }
 
 /** The settings in a line of facts. */
-export function Facts({ of: { url, branch, runner, idleSeconds, root, model } }: { of: MachineSettings }) {
+export function Facts({ of: { url, branch, runner, idleSeconds, root, model, skills } }: { of: MachineSettings }) {
   return (
     <>
       <span>{url}{branch && ` (${branch})`}</span>
       <span>{runner}</span>
       {root && <span>Root and Docker</span>}
       {model && <span>{model}</span>}
+      {skills.length > 0 && <span title={skills.join(", ")}>{skills.length} {skills.length === 1 ? "skill" : "skills"}</span>}
       <span>Stops after {duration(idleSeconds)} without use</span>
     </>
   );

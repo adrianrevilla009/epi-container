@@ -44,6 +44,10 @@ final class WorkspaceCommands {
                 + " only those can be used, or one of Claude's. Empty: their own default")
         String model;
 
+        @Option(names = "--skills", split = ",", paramLabel = "NAME", description = "Public skills for the AI programs, with"
+                + " commas between them. See: epi skills. They replace the ones before. Empty: none")
+        List<String> skills;
+
         Map<String, Object> given() {
             var given = new HashMap<String, Object>();
             if (branch != null) {
@@ -60,6 +64,9 @@ final class WorkspaceCommands {
             }
             if (model != null) {
                 given.put("model", model);
+            }
+            if (skills != null) {
+                given.put("skills", skills.stream().map(String::strip).filter(name -> !name.isEmpty()).toList());
             }
             return given;
         }
@@ -115,7 +122,7 @@ final class WorkspaceCommands {
         @Override
         public Integer call() throws Exception {
             if (settings.given().isEmpty()) {
-                throw new IllegalArgumentException("Say what to change: --branch, --on, --idle, --model, --root or --no-root");
+                throw new IllegalArgumentException("Say what to change: --branch, --on, --idle, --model, --skills, --root or --no-root");
             }
             Backend.connect().changeWorkspace(name, settings.given());
             System.out.println("Changed. It applies when you start it.");
@@ -125,6 +132,14 @@ final class WorkspaceCommands {
 
     static String idle(JsonNode settings) {
         return Duration.ofSeconds(settings.path("idleSeconds").asLong()).toString().substring(2).toLowerCase();
+    }
+
+    /** On a line of its own, because there can be many. */
+    static void printSkills(JsonNode settings) {
+        if (!settings.path("skills").isEmpty()) {
+            System.out.println("  Skills: " + settings.path("skills").valueStream().map(JsonNode::asString)
+                    .collect(Collectors.joining(",")));
+        }
     }
 
     static long seconds(String text) {
@@ -150,6 +165,7 @@ final class WorkspaceCommands {
                 System.out.printf("%-20s  %-8s  %-6s  %-6s  %s%n", each.path("name").asString(),
                         each.path("state").asString(), each.path("runner").asString(), idle(each),
                         LogPrinter.withoutControlCharacters(each.path("url").asString()));
+                printSkills(each);
             }
             return 0;
         }

@@ -1,6 +1,7 @@
 package dev.epi.controlplane;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -8,4 +9,4 @@ import java.util.UUID;
  */
 public record Workspace(
         UUID id, String name, String url, String branch, String runner, long idleSeconds, boolean root, String model,
-        Instant createdAt) {}
+        List<String> skills, Instant createdAt) {}

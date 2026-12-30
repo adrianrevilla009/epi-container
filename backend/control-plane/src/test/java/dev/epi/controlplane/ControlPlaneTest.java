@@ -111,6 +111,7 @@ class ControlPlaneTest {
     @Autowired Budgets budgets;
     @Autowired Alerts alerts;
     @Autowired Models models;
+    @Autowired Skills skills;
     @Autowired ConfigurationCheck check;
     @Autowired TriggerStore triggerStore;
     @Autowired PrebuildStore prebuildStore;
@@ -592,30 +593,38 @@ class ControlPlaneTest {
 
     @Test
     void savedConfigurationsAndChangedWorkspaces() throws Exception {
-        var saved = new MachineSettings("https://git.test/shop.git", null, null, null, null, null);
+        var saved = new MachineSettings("https://git.test/shop.git", null, null, null, null, null, null);
         configurations.put("shop", configuration(saved, false));
         assertThat(configurations.all()).extracting(ConfigurationController.View::configuration).containsExactly(new ConfigurationController.Configuration(
-                "shop", "https://git.test/shop.git", "", "local", 1800, false, "", false));
+                "shop", "https://git.test/shop.git", "", "local", 1800, false, "", List.of(), false));
         configurations.put("shop", configuration(
-                new MachineSettings("https://git.test/shop.git", "next", "local", 60L, true, null), false));
+                new MachineSettings("https://git.test/shop.git", "next", "local", 60L, true, null, List.of("grilling")), false));
         assertThat(configurations.all()).extracting(ConfigurationController.View::configuration).containsExactly(new ConfigurationController.Configuration(
-                "shop", "https://git.test/shop.git", "next", "local", 60, true, "", false));
+                "shop", "https://git.test/shop.git", "next", "local", 60, true, "", List.of("grilling"), false));
         assertThatThrownBy(() -> configurations.put("Shop", configuration(saved, false))).isInstanceOf(BadRequestException.class);
         assertThatThrownBy(() -> configurations.put("shop",
-                configuration(new MachineSettings(saved.url(), null, "moon", null, null, null), false)))
+                configuration(new MachineSettings(saved.url(), null, "moon", null, null, null, null), false)))
                 .hasMessageContaining("no runner 'moon'");
         configurations.delete("shop");
         assertThat(configurations.all()).isEmpty();
         assertThatThrownBy(() -> configurations.delete("shop")).hasMessageContaining("no configuration");
 
         workspaces.create("changed", saved);
-        workspaces.change("changed", new MachineSettings(null, "next", null, null, true, null));
+        workspaces.change("changed", new MachineSettings(null, "next", null, null, true, null, null));
         assertThat(workspaces.view("changed")).satisfies(now -> {
             assertThat(now.branch()).isEqualTo("next");
             assertThat(now.root()).isTrue();
             assertThat(now.idleSeconds()).isEqualTo(1800);
+            assertThat(now.skills()).isEmpty();
         });
-        assertThatThrownBy(() -> workspaces.change("changed", new MachineSettings(null, null, null, 1L, null, null)))
+        workspaces.change("changed", new MachineSettings(null, null, null, null, null, null, List.of("java-junit", "grilling")));
+        workspaces.change("changed", new MachineSettings(null, "", null, null, null, null, null));
+        assertThat(workspaces.view("changed").skills()).as("stay if nothing is said").containsExactly("grilling", "java-junit");
+        workspaces.change("changed", new MachineSettings(null, null, null, null, null, null, List.of()));
+        assertThat(workspaces.view("changed").skills()).isEmpty();
+        assertThatThrownBy(() -> workspaces.change("changed",
+                new MachineSettings(null, null, null, null, null, null, List.of("gone")))).hasMessageContaining("no skill 'gone'");
+        assertThatThrownBy(() -> workspaces.change("changed", new MachineSettings(null, null, null, 1L, null, null, null)))
                 .hasMessageContaining("idle time");
         assertThatThrownBy(() -> workspaces.change("changed", saved)).hasMessageContaining("can't be changed");
         workspaces.delete("changed");
@@ -623,13 +632,13 @@ class ControlPlaneTest {
 
     private static ConfigurationController.NewConfiguration configuration(MachineSettings of, boolean prebuild) {
         return new ConfigurationController.NewConfiguration(of.url(), of.branch(), of.runner(), of.idleSeconds(), of.root(),
-                of.model(), prebuild);
+                of.model(), of.skills(), prebuild);
     }
 
     /** Prebuilt folders with real machines, and a repository that is only an archive. */
     private final class PrebuildSetup implements AutoCloseable {
 
-        final MachineSettings settings = new MachineSettings("https://git.test/you/ready.git", null, null, null, null, null);
+        final MachineSettings settings = new MachineSettings("https://git.test/you/ready.git", null, null, null, null, null, null);
         volatile String commit = "a".repeat(40);
         volatile boolean gitIsDown;
         volatile String epiYaml = """
@@ -664,9 +673,9 @@ class ControlPlaneTest {
                     write(target, Map.of(".git/index", UUID.randomUUID().toString()));
                 }
             };
-            workspaces = new Workspaces(workspaceStore, store, runs, git, secrets, properties, check, models, prebuildStore);
+            workspaces = new Workspaces(workspaceStore, store, runs, git, secrets, properties, check, models, skills, prebuildStore);
             prebuilds = new Prebuilds(prebuildStore, workspaces, runs, store, git, db, Duration.ofDays(1), null);
-            configurations = new ConfigurationController(db, runs, workspaces, models, prebuilds, prebuildStore);
+            configurations = new ConfigurationController(db, runs, workspaces, models, skills, prebuilds, prebuildStore);
         }
 
         private void write(Path target, Map<String, String> more) {
@@ -762,13 +771,13 @@ class ControlPlaneTest {
             assertThat(setup.all()).containsExactly(second);
             assertThat(setup.files()).isEqualTo(1);
 
-            MachineSettings same = setup.settings.checked(runs.runners().keySet(), models);
+            MachineSettings same = setup.settings.checked(runs.runners().keySet(), models, skills);
             var taken = prebuildStore.take(same, setup.commit).orElseThrow();
             Files.delete(taken.file());
             assertThat(prebuildStore.take(same, "a".repeat(40))).isEmpty();
-            assertThat(prebuildStore.take(new MachineSettings(same.url(), "next", "local", 60L, false, ""), setup.commit)).isEmpty();
-            assertThat(prebuildStore.take(new MachineSettings(same.url(), "", "local", 60L, true, ""), setup.commit)).isEmpty();
-            assertThat(prebuildStore.take(new MachineSettings(same.url(), "", "aws", 60L, false, ""), setup.commit)).isEmpty();
+            assertThat(prebuildStore.take(new MachineSettings(same.url(), "next", "local", 60L, false, "", null), setup.commit)).isEmpty();
+            assertThat(prebuildStore.take(new MachineSettings(same.url(), "", "local", 60L, true, "", null), setup.commit)).isEmpty();
+            assertThat(prebuildStore.take(new MachineSettings(same.url(), "", "aws", 60L, false, "", null), setup.commit)).isEmpty();
         }
     }
 
@@ -910,7 +919,7 @@ class ControlPlaneTest {
         try (var setup = new PrebuildSetup()) {
             setup.save(true);
             var first = setup.finished();
-            MachineSettings same = setup.settings.checked(runs.runners().keySet(), models);
+            MachineSettings same = setup.settings.checked(runs.runners().keySet(), models, skills);
 
             setup.age("17 hours");
             setup.prebuilds.look();
@@ -955,7 +964,7 @@ class ControlPlaneTest {
             assertThat(failed.state()).isEqualTo(PrebuildStore.State.FAILED);
             assertThat(failed.problem()).contains("after_start", "exit code 3");
             assertThat(setup.files()).isEqualTo(1); // the one for the commit before, which is not used
-            assertThat(prebuildStore.take(setup.settings.checked(runs.runners().keySet(), models), setup.commit)).isEmpty();
+            assertThat(prebuildStore.take(setup.settings.checked(runs.runners().keySet(), models, skills), setup.commit)).isEmpty();
             setup.prebuilds.look();
             assertThat(setup.all().getFirst()).isEqualTo(failed);
             db.sql("update prebuilds set at = now() - interval '61 minutes' where not ready").update();
@@ -991,7 +1000,7 @@ class ControlPlaneTest {
 
     @Test
     void theVaultKeepsSecretsEncryptedAndTheWorkspacesOwnComesFirst() {
-        workspaces.create("vaulted", new MachineSettings("https://git.test/vaulted.git", null, null, null, null, null));
+        workspaces.create("vaulted", new MachineSettings("https://git.test/vaulted.git", null, null, null, null, null, null));
         UUID own = workspaces.id("vaulted");
         vault.put(null, "TOKEN", "for-all-of-them");
         vault.put(own, "TOKEN", " only-for-this-one ");
@@ -1023,7 +1032,7 @@ class ControlPlaneTest {
                   fix: { steps: [{ agent: { spec: gone.md, model: nobody } }], keep: { branch: "a b" } }
                 """, "{\"build\": {}, \"postAttachCommand\": \"x\"}", Map.of(".mcp.json", """
                 {"mcpServers": {"a": {"url": "https://one.test/mcp"}, "b": {"url": "https://three.test/mcp"},
-                                "c": {"command": "x"}, "d": {"url": "${ADDRESS}"}}}""")), false);
+                                "c": {"command": "x"}, "d": {"url": "${ADDRESS}"}}}""")), false, List.of());
         assertThat(result.problems()).satisfiesExactlyInAnyOrder(
                 problem -> assertThat(problem).isEqualTo("The project has no .devcontainer/Dockerfile"),
                 problem -> assertThat(problem).contains("resources.cpu"),
@@ -1037,10 +1046,45 @@ class ControlPlaneTest {
         assertThat(result.requests()).hasSize(3);
         assertThat(result.workflows()).containsExactly("fix");
 
-        var broken = check.check("c", archive("nonsense: 1", "{", Map.of(".mcp.json", "{")), false);
+        var broken = check.check("c", archive("nonsense: 1", "{", Map.of(".mcp.json", "{")), false, List.of());
         assertThat(broken.problems()).anyMatch(problem -> problem.startsWith(".epi/epi.yaml: "))
                 .anyMatch(problem -> problem.startsWith(".devcontainer/devcontainer.json: "))
                 .anyMatch(problem -> problem.startsWith(".mcp.json: "));
+    }
+
+    @Test
+    void theCheckWarnsAboutTickedSkillsThatClashOrThatNobodyUses() throws Exception {
+        Path project = archive("version: 1", "{\"image\": \"x\"}", Map.of(".claude/skills/grilling/SKILL.md", "theirs"));
+        assertThat(check.check("c", project, false, List.of()).warnings()).isEmpty();
+        assertThat(check.check("c", project, false, List.of("grilling", "java-junit")).warnings()).satisfiesExactly(
+                warning -> assertThat(warning).contains("does not ask for the AI"),
+                warning -> assertThat(warning).contains(".claude/skills/grilling/SKILL.md"));
+    }
+
+    @Test
+    void aWorkspaceHasItsTickedSkillsOutsideOfItsFolder() throws Exception {
+        try (var setup = new PrebuildSetup()) {
+            setup.epiYaml = "version: 1\nresources: { memory: 64mb }\nrequests: { ai: true }\n";
+            approvals.approve("https://git.test/you/ready", new EpiConfig.Requests(true, List.of(), List.of()).describe());
+            setup.workspaces.create("fresh", new MachineSettings(setup.settings.url(), null, null, null, null, null,
+                    List.of("systematic-debugging", "grilling")));
+            Run run = store.find(setup.workspaces.start("fresh").run()).orElseThrow();
+            waitFor(() -> stateOf(run) == RunState.RUNNING || stateOf(run) == RunState.DESTROYED);
+            var shown = new StringBuffer();
+            docker.exec(docker.find(run.id()).orElseThrow(), dev.epi.runner.Command.shell("""
+                    echo "$CLAUDE_CODE_PLUGIN_DIRS"; echo "$OPENCODE_CONFIG_CONTENT"
+                    cd /epi/files/skills; ls */skills; ls -l superpowers/skills/*/find-polluter.sh
+                    echo x 2>/dev/null >>superpowers/skills/systematic-debugging/SKILL.md || echo read-only
+                    ls -A /workspace""", Map.of(), Duration.ofSeconds(20)),
+                    (stream, data) -> shown.append(new String(data, StandardCharsets.UTF_8)));
+            assertThat(shown).contains("/epi/files/skills/mattpocock:/epi/files/skills/superpowers\n",
+                    "\"skills\":{\"paths\":[\"/epi/files/skills/mattpocock/skills\",\"/epi/files/skills/superpowers/skills\"]}",
+                    "mattpocock/skills:\ngrilling\n", "superpowers/skills:\nsystematic-debugging\n", "-rwxr-xr-x", "read-only\n")
+                    .doesNotContain(".claude\n");
+            setup.workspaces.stop("fresh");
+            waitUntilOver(run);
+            setup.workspaces.delete("fresh");
+        }
     }
 
     @Test
@@ -1053,7 +1097,7 @@ class ControlPlaneTest {
                 more.put(".devcontainer/Dockerfile", Files.readString(dockerfile));
             }
             var result = check.check("c", archive(Files.readString(folder.resolve(".epi/epi.yaml")),
-                    Files.readString(folder.resolve(".devcontainer/devcontainer.json")), more), false);
+                    Files.readString(folder.resolve(".devcontainer/devcontainer.json")), more), false, List.of());
             assertThat(result.problems()).as(example).isEmpty();
             assertThat(result.warnings()).as(example).isEmpty();
         }
@@ -1077,7 +1121,7 @@ class ControlPlaneTest {
     void budgetsAlertOnceForEachStepAndCanStop() throws Exception {
         var received = new java.util.concurrent.CopyOnWriteArrayList<String>();
         var hook = server(received, 200, "ok");
-        workspaces.create("spender", new MachineSettings("https://git.test/s.git", null, null, null, null, null));
+        workspaces.create("spender", new MachineSettings("https://git.test/s.git", null, null, null, null, null, null));
         UUID own = workspaces.id("spender");
         Run run = store.create(UUID.randomUUID(), "spender", "s", "workspace", "local", null, RESOURCES, null);
         store.setWorkspace(run.id(), own);
