@@ -52,7 +52,7 @@ class ConfigurationController {
     @GetMapping("/v1/configurations")
     List<View> all() {
         List<PrebuildStore.Prebuild> all = prebuildStore.all();
-        return db.sql("select * from configurations order by name").query(Configuration.class).stream()
+        return db.sql("select * from configurations order by name").query(Configuration.class).list().stream()
                 .map(each -> new View(each, all.stream().filter(one -> one.configuration().equals(each.name())).toList()))
                 .toList();
     }

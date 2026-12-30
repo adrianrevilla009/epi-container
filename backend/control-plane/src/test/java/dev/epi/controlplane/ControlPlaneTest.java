@@ -606,6 +606,9 @@ class ControlPlaneTest {
                 new MachineSettings("https://git.test/shop.git", "next", "local", 60L, true, null, List.of("grilling"), List.of("node:22")), false));
         assertThat(configurations.all()).extracting(ConfigurationController.View::configuration).containsExactly(new ConfigurationController.Configuration(
                 "shop", "https://git.test/shop.git", "next", "local", 60, true, "", List.of("grilling"), List.of("node:22"), false));
+        for (int i = 0; i < 20; i++) {
+            configurations.all(); // each gives its connection to the database back
+        }
         assertThatThrownBy(() -> configurations.put("Shop", configuration(saved, false))).isInstanceOf(BadRequestException.class);
         assertThatThrownBy(() -> configurations.put("shop",
                 configuration(new MachineSettings(saved.url(), null, "moon", null, null, null, null, null), false)))
