@@ -1,6 +1,7 @@
 package dev.epi.controlplane;
 
 import dev.epi.runner.RunnerException;
+import jakarta.servlet.DispatcherType;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -64,12 +65,20 @@ class PreviewFilter extends OncePerRequestFilter {
     }
 
     @Override
+    protected boolean shouldNotFilterErrorDispatch() {
+        return false;
+    }
+
+    @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
         String host = request.getServerName() == null ? "" : request.getServerName().toLowerCase(Locale.ROOT);
         if (!host.endsWith(DOMAIN) || internalPort.received(request)) {
             chain.doFilter(request, response);
             return;
+        }
+        if (request.getDispatcherType() == DispatcherType.ERROR) {
+            return; // or Epi's error page would follow the half of an answer that an app gave
         }
         Matcher address = NAME.matcher(host.substring(0, host.length() - DOMAIN.length()));
         if (!address.matches()) {

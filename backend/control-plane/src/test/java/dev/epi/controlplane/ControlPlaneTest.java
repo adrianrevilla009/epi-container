@@ -819,7 +819,7 @@ class ControlPlaneTest {
             done
             case $path in
               /socket) printf 'HTTP/1.1 101 Switching Protocols\\r\\nConnection: Upgrade\\r\\nUpgrade: websocket\\r\\n\\r\\n'; exec cat ;;
-              /broken) printf 'HTTP/1.1 200 OK\\r\\nContent-Length: 100\\r\\n\\r\\nhalf'; exit ;;
+              /broken) printf 'HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\nContent-Length: 100\\r\\n\\r\\nhalf'; exit ;;
               /empty) printf 'HTTP/1.1 404 Not Found\\r\\nContent-Length: 0\\r\\n\\r\\n'; exit ;;
             esac
             printf 'HTTP/1.1 200 OK\\r\\nSet-Cookie: epi-preview=evil\\r\\nSet-Cookie: theirs=1\\r\\nConnection: close\\r\\n\\r\\n'
