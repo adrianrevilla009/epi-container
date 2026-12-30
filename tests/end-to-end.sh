@@ -307,6 +307,19 @@ epi workspace start dev --approve >"$work/start.log" 2>&1 || { cat "$work/start.
 inside 'git log --oneline | grep -q "A demo project"' # a real clone, with its history
 inside 'echo kept >kept.txt'
 
+step "an app that runs inside opens with a link, and only with one"
+if epi preview dev 2>"$work/preview.log"; then fail "there is no app yet"; fi
+grep -q "Nothing listens" "$work/preview.log" || fail "it does not say what is missing"
+inside "printf '%s\n' 'while read -r line && [ \${#line} -gt 1 ]; do :; done' \
+  'printf \"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nfrom the app\"' >/tmp/app
+  nohup nc -lk -p 3000 -e sh /tmp/app >/dev/null 2>&1 &"
+retry 20 epi preview dev || fail "the app was not found"
+link=$(epi preview dev 2>/dev/null)
+page=${link%%/.epi*}/
+[ "$(curl -sL -c "$work/cookies" "$link")" = "from the app" ] || fail "the link does not open it"
+[ "$(curl -s -b "$work/cookies" "$page")" = "from the app" ] || fail "it opens only once"
+curl -s "$page" "$link" | grep "from the app" && fail "somebody else can open it"
+
 step "a secret is entered in Epi, kept encrypted, and only its name comes back"
 printf 'vault-secret-value' | epi secret set MCP_TOKEN --workspace dev >/dev/null
 [ "$(epi secret list --workspace dev)" = MCP_TOKEN ] || fail "the secret is not listed"

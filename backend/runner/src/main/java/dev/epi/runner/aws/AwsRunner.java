@@ -134,6 +134,7 @@ public final class AwsRunner extends AgentRunner {
         String path = switch (agentArguments.getFirst()) {
             case "ssh" -> "/v1/connect/ssh";
             case "attach" -> "/v1/connect/terminals/" + agentArguments.getLast();
+            case "preview" -> "/v1/connect/preview/" + agentArguments.getLast();
             default -> throw new IllegalArgumentException("Unknown: " + agentArguments);
         };
         Access access = access(id);

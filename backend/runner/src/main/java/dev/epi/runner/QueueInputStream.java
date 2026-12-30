@@ -1,13 +1,15 @@
-package dev.epi.runner.docker;
+package dev.epi.runner;
 
 import java.io.InputStream;
+import java.io.InterruptedIOException;
+import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
 
 /** An input stream that any thread can add to. A full one makes the sender wait. */
-final class QueueInputStream extends InputStream {
+public final class QueueInputStream extends InputStream {
 
     private static final int LIMIT = 4 << 20;
 
@@ -17,8 +19,19 @@ final class QueueInputStream extends InputStream {
     private int offset;
     private int size;
     private boolean closed;
+    private long patience = Long.MAX_VALUE;
 
-    void add(byte[] data) {
+    /** From now on, a read that gets nothing for this long fails. */
+    public void setPatience(Duration limit) {
+        lock.lock();
+        try {
+            patience = limit.toNanos();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    public void add(byte[] data) {
         lock.lock();
         try {
             while (size >= LIMIT && !closed) {
@@ -35,21 +48,25 @@ final class QueueInputStream extends InputStream {
     }
 
     @Override
-    public int read() {
+    public int read() throws InterruptedIOException {
         byte[] one = new byte[1];
         return read(one, 0, 1) < 0 ? -1 : one[0] & 0xff;
     }
 
     /** Waits for at least one byte, and returns -1 once this is closed and empty. */
     @Override
-    public int read(byte[] into, int from, int length) {
+    public int read(byte[] into, int from, int length) throws InterruptedIOException {
         lock.lock();
         try {
+            long left = patience;
             while (parts.isEmpty()) {
                 if (closed) {
                     return -1;
                 }
-                changed.awaitUninterruptibly();
+                if (left <= 0) {
+                    throw new InterruptedIOException("Nothing came for too long");
+                }
+                left = changed.awaitNanos(left);
             }
             byte[] part = parts.peek();
             int count = Math.min(length, part.length - offset);
@@ -62,6 +79,9 @@ final class QueueInputStream extends InputStream {
             }
             changed.signalAll();
             return count;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new InterruptedIOException("Interrupted while waiting");
         } finally {
             lock.unlock();
         }

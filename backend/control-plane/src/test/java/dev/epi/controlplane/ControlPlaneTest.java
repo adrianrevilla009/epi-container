@@ -772,6 +772,139 @@ class ControlPlaneTest {
         }
     }
 
+    /** Answers with what it was asked. At /socket it says back whatever comes, as an app with a WebSocket might. */
+    private static final String APP = """
+            cr=$(printf '\\r')
+            read -r method path version
+            asked="$method $path"
+            length=0
+            while read -r line && line=${line%"$cr"} && [ -n "$line" ]; do
+              asked="$asked
+            $line"
+              case $line in Content-Length:*) length=${line#*: } ;; esac
+            done
+            case $path in
+              /socket) printf 'HTTP/1.1 101 Switching Protocols\\r\\nConnection: Upgrade\\r\\nUpgrade: websocket\\r\\n\\r\\n'; exec cat ;;
+              /broken) printf 'HTTP/1.1 200 OK\\r\\nContent-Length: 100\\r\\n\\r\\nhalf'; exit ;;
+              /empty) printf 'HTTP/1.1 404 Not Found\\r\\nContent-Length: 0\\r\\n\\r\\n'; exit ;;
+            esac
+            printf 'HTTP/1.1 200 OK\\r\\nSet-Cookie: epi-preview=evil\\r\\nSet-Cookie: theirs=1\\r\\nConnection: close\\r\\n\\r\\n'
+            echo "$asked"
+            head -c "$length"
+            """;
+
+    /** Sends a request as it is, and reads the whole answer. */
+    private String raw(String host, String request, String... headers) throws IOException {
+        try (var socket = new java.net.Socket("127.0.0.1", port)) {
+            socket.setSoTimeout(20_000);
+            String[] parts = request.split("\n", 2);
+            String body = parts.length > 1 ? parts[1] : "";
+            String head = parts[0] + " HTTP/1.1\r\nHost: " + host + ":" + port + "\r\nConnection: close\r\n"
+                    + (body.isEmpty() ? "" : "Content-Length: " + body.length() + "\r\n")
+                    + List.of(headers).stream().map(line -> line + "\r\n").collect(Collectors.joining()) + "\r\n" + body;
+            socket.getOutputStream().write(head.getBytes(StandardCharsets.UTF_8));
+            return new String(socket.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        }
+    }
+
+    private String openPreview(String token, String name) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/v1/workspaces/" + name + "/previews"))
+                .header("Authorization", "Bearer " + token).header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("{\"port\": 8080}")).build();
+        try (var client = HttpClient.newHttpClient()) {
+            String answer = client.send(request, HttpResponse.BodyHandlers.ofString()).body();
+            String start = "{\"url\":\"http://8080-" + name + ".localhost:" + port;
+            assertThat(answer).startsWith(start);
+            return answer.substring(start.length(), answer.length() - 2);
+        }
+    }
+
+    private static String cookieOf(String answer) {
+        assertThat(answer).startsWith("HTTP/1.1 303").contains("Location: /\r\n", "; HttpOnly; SameSite=Lax");
+        return answer.replaceFirst("(?s).*Set-Cookie: (epi-preview=[0-9a-f]{64});.*", "Cookie: a=1; $1; b=2");
+    }
+
+    @Test
+    void anAppInAWorkspaceIsShownOnlyToWhoOpenedItFromEpi() throws Exception {
+        String host = "8080-fresh.localhost";
+        try (var setup = new PrebuildSetup()) {
+            setup.workspaces.create("fresh", setup.settings);
+            Run run = store.find(setup.workspaces.start("fresh").run()).orElseThrow();
+            waitFor(() -> stateOf(run) == RunState.RUNNING || stateOf(run) == RunState.DESTROYED);
+            String container = docker.find(run.id()).orElseThrow();
+            String token = Files.readString(home.resolve("token"));
+            assertThat(raw("127.0.0.1", "GET /v1/workspaces/fresh/ports", "Authorization: Bearer " + token)).endsWith("[]");
+
+            String session = sessions.create();
+            String link = openPreview(session, "fresh");
+            assertThat(raw("8081-fresh.localhost", "GET " + link)).startsWith("HTTP/1.1 401");
+            assertThat(raw(host, "GET " + link)).as("used up by the wrong address").startsWith("HTTP/1.1 401");
+            link = openPreview(session, "fresh");
+            String cookie = cookieOf(raw(host, "GET " + link));
+            assertThat(raw(host, "GET " + link)).startsWith("HTTP/1.1 401");
+            assertThat(raw(host, "GET /", cookie)).startsWith("HTTP/1.1 502").contains("No web app answers on port 8080");
+
+            docker.exec(container, dev.epi.runner.Command.shell("printf '%s' \"$APP\" >app.sh; "
+                    + "nc -lk -p 8080 -e sh app.sh >/dev/null 2>&1 &", Map.of("APP", APP), Duration.ofSeconds(20)), (stream, data) -> {});
+            waitFor(() -> docker.ports(container).equals(List.of(8080)));
+
+            String answer = raw(host, "POST /a%2Fb/v1/runs?x[]=1&y=%zz\na body", cookie, "X-Own: yes");
+            assertThat(answer).startsWith("HTTP/1.1 200").contains("POST /a%2Fb/v1/runs?x[]=1&y=%zz\n",
+                            "Host: " + host + ":" + port, "X-Own: yes", "Cookie: a=1; b=2\n", "Set-Cookie: theirs=1", "a body")
+                    .doesNotContain("evil", "epi-preview", "Content-Security-Policy");
+            assertThat(raw(host, "PUT /form\na=b", cookie, "Content-Type: application/x-www-form-urlencoded")).contains("a=b");
+            assertThat(raw(host, "GET /empty", cookie)).startsWith("HTTP/1.1 404").endsWith("\r\n\r\n");
+            assertThat(raw(host, "HEAD /", cookie)).startsWith("HTTP/1.1 200").endsWith("\r\n\r\n");
+            assertThat(raw(host, "GET /broken", cookie)).endsWith("half");
+
+            // Nobody else gets in, and what lets one in opens nothing else.
+            assertThat(raw(host, "GET /")).startsWith("HTTP/1.1 401").doesNotContain("Host:");
+            assertThat(raw(host, "GET /", "Authorization: Bearer " + token)).startsWith("HTTP/1.1 401");
+            assertThat(raw(host, "GET /", "Cookie: epi-preview=" + "0".repeat(64))).startsWith("HTTP/1.1 401");
+            assertThat(raw("8081-fresh.localhost", "GET /", cookie)).startsWith("HTTP/1.1 401");
+            assertThat(raw("8080-other.localhost", "GET /", cookie)).startsWith("HTTP/1.1 401");
+            for (String none : List.of("fresh.localhost", "a.8080-fresh.localhost", "0-fresh.localhost", "x.LOCALHOST")) {
+                assertThat(raw(none, "GET /", "Authorization: Bearer " + token)).as(none).startsWith("HTTP/1.1 404");
+            }
+            assertThat(raw("127.0.0.1", "GET /v1/runs", cookie)).startsWith("HTTP/1.1 401");
+            assertThat(raw("127.0.0.1", "POST /v1/workspaces/fresh/previews\n{\"port\": 7070}",
+                    "Authorization: Bearer " + token, "Content-Type: application/json"))
+                    .startsWith("HTTP/1.1 400").contains("can't be previewed");
+
+            try (var socket = new java.net.Socket("127.0.0.1", port)) {
+                socket.setSoTimeout(20_000);
+                socket.getOutputStream().write(("GET /socket HTTP/1.1\r\nHost: " + host + ":" + port + "\r\n" + cookie
+                        + "\r\nConnection: keep-alive, Upgrade\r\nUpgrade: websocket\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+                var received = new StringBuilder();
+                while (!received.toString().endsWith("\r\n\r\n")) {
+                    received.append((char) socket.getInputStream().read());
+                }
+                assertThat(received).startsWith("HTTP/1.1 101").containsIgnoringCase("Upgrade: websocket");
+                for (String text : List.of("one", "two")) {
+                    socket.getOutputStream().write(text.getBytes(StandardCharsets.UTF_8));
+                    assertThat(socket.getInputStream().readNBytes(3)).asString().isEqualTo(text);
+                }
+                docker.exec(container, dev.epi.runner.Command.shell("pkill cat", Map.of(), Duration.ofSeconds(20)),
+                        (stream, data) -> {});
+                assertThat(socket.getInputStream().read()).as("the app has ended it").isEqualTo(-1);
+            }
+
+            // It ends with the session that opened it.
+            sessions.end(session);
+            assertThat(raw(host, "GET /", cookie)).startsWith("HTTP/1.1 401");
+            cookie = cookieOf(raw(host, "GET " + openPreview(token, "fresh")));
+            assertThat(raw(host, "GET /", cookie)).startsWith("HTTP/1.1 200");
+
+            setup.workspaces.stop("fresh");
+            waitUntilOver(run);
+            assertThat(raw(host, "GET /", cookie)).startsWith("HTTP/1.1 503").contains("not running");
+            setup.workspaces.delete("fresh");
+            setup.workspaces.create("fresh", setup.settings);
+            assertThat(raw(host, "GET /", cookie)).as("another workspace with the name").startsWith("HTTP/1.1 401");
+            setup.workspaces.delete("fresh");
+        }
+    }
+
     @Test
     void aPrebuiltFolderIsRenewedBeforeItIsTooOldAndRemovedWhenNobodyWantsIt() throws Exception {
         try (var setup = new PrebuildSetup()) {

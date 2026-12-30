@@ -303,6 +303,11 @@ class Workspaces {
         return required(name).id();
     }
 
+    /** @return whether the workspace of this name is the one with this id */
+    boolean isStill(String name, UUID id) {
+        return store.find(name).filter(workspace -> workspace.id().equals(id)).isPresent();
+    }
+
     /** @return the machine of a running workspace */
     RunService.Machine machine(String name) {
         View now = view(name);

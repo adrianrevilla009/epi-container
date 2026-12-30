@@ -26,6 +26,7 @@ import dev.epi.runner.Connection;
 import dev.epi.runner.ContainerSpec;
 import dev.epi.runner.ImageBuild;
 import dev.epi.runner.OutputListener;
+import dev.epi.runner.QueueInputStream;
 import dev.epi.runner.RunnerException;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;

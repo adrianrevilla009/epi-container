@@ -26,6 +26,8 @@ func newHandler(workspace string) http.Handler {
 	mux.HandleFunc("GET /v1/activity", open.activity)
 	mux.HandleFunc("GET /v1/connect/ssh", connectSSH(workspace))
 	mux.HandleFunc("GET /v1/connect/terminals/{name}", open.socket)
+	mux.HandleFunc("GET /v1/connect/preview/{port}", connectPreview)
+	mux.HandleFunc("GET /v1/ports", portsHandler)
 	return mux
 }
 

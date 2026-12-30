@@ -114,6 +114,32 @@ class DockerRunnerTest extends RunnerContract {
         }
     }
 
+    @Test
+    void passesRequestsOnToAnAppInTheContainer() throws Exception {
+        String container = create(LIFETIME);
+        assertThat(runner().ports(container)).isEmpty();
+        sh(container, "printf 'cat >/dev/null & printf \"HTTP/1.0 200 OK\\r\\n\\r\\nfrom-the-app\"' >app; "
+                + "nc -lk -p 8080 -e sh app >/dev/null 2>&1 &");
+        for (int i = 0; i < 100 && runner().ports(container).isEmpty(); i++) {
+            Thread.sleep(50);
+        }
+        assertThat(runner().ports(container)).containsExactly(8080);
+        var shown = new StringBuffer();
+        var listener = new Connection.Listener() {
+            @Override
+            public void received(byte[] data) {
+                shown.append(new String(data, StandardCharsets.UTF_8));
+            }
+
+            @Override
+            public void ended() {}
+        };
+        try (Connection preview = runner().connect(container, List.of("preview", "8080"), listener)) {
+            preview.send("GET / HTTP/1.1\r\nHost: x\r\n\r\n".getBytes(StandardCharsets.UTF_8));
+            waitFor(shown, "from-the-app");
+        }
+    }
+
     private static byte[] frame(String text) {
         byte[] content = text.getBytes(StandardCharsets.UTF_8);
         return java.nio.ByteBuffer.allocate(content.length + 3).put((byte) 0).putShort((short) content.length)

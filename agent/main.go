@@ -33,6 +33,15 @@ func main() {
 		if err := serveSSH("/workspace", os.Stdin, os.Stdout); err != nil {
 			log.Fatal(err)
 		}
+	case "preview": // of a port, on stdin and stdout
+		if len(os.Args) != 3 {
+			usage()
+		}
+		port, err := previewPort(os.Args[2])
+		if err != nil {
+			log.Fatal(err)
+		}
+		servePreview(port, os.Stdin, os.Stdout)
 	case "attach": // to a terminal, on stdin and stdout
 		flags := flag.NewFlagSet("attach", flag.ExitOnError)
 		tty := flags.Bool("tty", false, "for a person, and not for a program that sends frames")
@@ -55,7 +64,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: epi-agent serve|call|ssh|attach")
+	fmt.Fprintln(os.Stderr, "usage: epi-agent serve|call|ssh|attach|preview")
 	os.Exit(2)
 }
 

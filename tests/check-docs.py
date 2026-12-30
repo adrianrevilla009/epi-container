@@ -28,7 +28,7 @@ for file in (root / "backend/cli/src/main/java").rglob("*.java"):
         if not name or "hidden = true" in annotation or name[1] in ("epi", "secret", "workspace", "config", "model", "budget",
                                                                          "trigger"):
             continue
-        command = name[1] if name[1] in ("shell", "ssh", "ssh-config") else group + name[1]
+        command = name[1] if name[1] in ("shell", "preview", "ssh", "ssh-config") else group + name[1]
         need("command", f"epi {command}", re.search(rf"`epi {command}[` ]", guide) is not None)
 
 

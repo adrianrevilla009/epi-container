@@ -3,7 +3,7 @@ import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
-import { ErrorNote, usePolling } from "./shared";
+import { ErrorNote, useAction, usePolling } from "./shared";
 
 export function TerminalPage({ name }: { name: string }) {
   const { value: workspace, error } = usePolling(useCallback(() => api.workspace(name), [name]), 2000);
@@ -26,6 +26,7 @@ export function TerminalPage({ name }: { name: string }) {
       {workspace && workspace.state !== "RUNNING" && <p>This workspace is {workspace.state.toLowerCase()}.</p>}
       {workspace?.state === "RUNNING" && (
         <>
+          <Previews workspace={name} />
           <div className="actions tabs">
             {terminals.map((each) => (
               <button key={each} className={each === shown ? "" : "second"} onClick={() => setShown(each)}>{each}</button>
@@ -40,6 +41,44 @@ export function TerminalPage({ name }: { name: string }) {
         </>
       )}
     </>
+  );
+}
+
+/** Links to the web apps that run in the workspace. */
+function Previews({ workspace }: { workspace: string }) {
+  const { value: ports, error: unknown } = usePolling(useCallback(() => api.ports(workspace), [workspace]), 5000);
+  const { busy, error, act } = useAction();
+
+  function open(port: number) {
+    // Browsers only allow a new tab right at the click, so it opens before its address is known.
+    const tab = window.open("about:blank");
+    if (tab) tab.opener = null; // what an AI wrote gets no hold of this page
+    void act(async () => {
+      try {
+        const url = await api.preview(workspace, port);
+        if (!tab) throw new Error("Your browser blocked the new tab. Allow it for this page and try again");
+        tab.location.replace(url);
+      } catch (e) {
+        tab?.close();
+        throw e;
+      }
+    });
+  }
+
+  return (
+    <section aria-label="App preview">
+      <h2>App preview</h2>
+      {ports?.length === 0 && <p>Nothing listens on a port yet. Start your web app in a terminal, and it appears here.</p>}
+      {ports !== null && ports.length > 0 && (
+        <div className="actions">
+          {ports.map((port) => (
+            <button key={port} className="second" disabled={busy} onClick={() => open(port)}>Open port {port}</button>
+          ))}
+          <small>Only you can open it, from here.</small>
+        </div>
+      )}
+      <ErrorNote text={error ?? unknown} />
+    </section>
   );
 }
 
