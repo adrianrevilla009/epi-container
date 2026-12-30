@@ -5,6 +5,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Callable;
@@ -44,6 +45,14 @@ final class WorkspaceCommands {
                 + " only those can be used, or one of Claude's. Empty: their own default")
         String model;
 
+        @Option(names = "--skills", split = ",", paramLabel = "NAME", description = "Public skills for the AI programs, with"
+                + " commas between them. See: epi skills. They replace the ones before. Empty: none")
+        List<String> skills;
+
+        @Option(names = "--tools", split = ",", paramLabel = "NAME", description = "Programs to install, such as github,java:21."
+                + " See: epi tools. It lists the hosts that you allow with each. They replace the ones before. Empty: none")
+        List<String> tools;
+
         Map<String, Object> given() {
             var given = new HashMap<String, Object>();
             if (branch != null) {
@@ -61,7 +70,17 @@ final class WorkspaceCommands {
             if (model != null) {
                 given.put("model", model);
             }
+            if (skills != null) {
+                given.put("skills", names(skills));
+            }
+            if (tools != null) {
+                given.put("tools", names(tools));
+            }
             return given;
+        }
+
+        private static List<String> names(List<String> given) {
+            return given.stream().map(String::strip).filter(name -> !name.isEmpty()).toList();
         }
     }
 
@@ -115,7 +134,7 @@ final class WorkspaceCommands {
         @Override
         public Integer call() throws Exception {
             if (settings.given().isEmpty()) {
-                throw new IllegalArgumentException("Say what to change: --branch, --on, --idle, --model, --root or --no-root");
+                throw new IllegalArgumentException("Say what to change: --branch, --on, --idle, --model, --skills, --tools, --root or --no-root");
             }
             Backend.connect().changeWorkspace(name, settings.given());
             System.out.println("Changed. It applies when you start it.");
@@ -125,6 +144,20 @@ final class WorkspaceCommands {
 
     static String idle(JsonNode settings) {
         return Duration.ofSeconds(settings.path("idleSeconds").asLong()).toString().substring(2).toLowerCase();
+    }
+
+    /** On a line of its own, because there can be many. */
+    static void printTicks(JsonNode settings) {
+        for (String kind : List.of("Tools", "Skills")) {
+            List<String> ticked = texts(settings.path(kind.toLowerCase(Locale.ROOT)));
+            if (!ticked.isEmpty()) {
+                System.out.println("  " + kind + ": " + String.join(",", ticked));
+            }
+        }
+    }
+
+    static List<String> texts(JsonNode list) {
+        return list.valueStream().map(JsonNode::asString).toList();
     }
 
     static long seconds(String text) {
@@ -150,6 +183,7 @@ final class WorkspaceCommands {
                 System.out.printf("%-20s  %-8s  %-6s  %-6s  %s%n", each.path("name").asString(),
                         each.path("state").asString(), each.path("runner").asString(), idle(each),
                         LogPrinter.withoutControlCharacters(each.path("url").asString()));
+                printTicks(each);
             }
             return 0;
         }

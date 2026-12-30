@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"log"
 	"net/http"
 	"os"
@@ -10,6 +11,9 @@ import (
 )
 
 const filesDirectory = "/epi/files"
+
+// maxSetup leaves room for all the skills that Epi offers.
+const maxSetup = 32 << 20
 
 type setupRequest struct {
 	Env                map[string]string `json:"env"`
@@ -48,7 +52,7 @@ func (s *lateSetup) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (s *lateSetup) setUp(w http.ResponseWriter, r *http.Request) {
 	var request setupRequest
-	if !decode(w, r, &request) {
+	if !decodeUpTo(maxSetup, w, r, &request) {
 		return
 	}
 	s.mu.Lock()
@@ -58,11 +62,11 @@ func (s *lateSetup) setUp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for name, content := range request.Files {
-		if name != filepath.Base(name) {
+		if !filepath.IsLocal(name) {
 			http.Error(w, "invalid file name", http.StatusBadRequest)
 			return
 		}
-		if err := os.WriteFile(filepath.Join(s.files, name), content, 0o444); err != nil {
+		if err := writeReadOnly(filepath.Join(s.files, name), content); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
@@ -81,4 +85,16 @@ func (s *lateSetup) setUp(w http.ResponseWriter, r *http.Request) {
 	s.done = true
 	log.Print("set up")
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// writeReadOnly makes the folders above the file too. A script can be carried out.
+func writeReadOnly(name string, content []byte) error {
+	if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+		return err
+	}
+	mode := os.FileMode(0o444)
+	if bytes.HasPrefix(content, []byte("#!")) {
+		mode = 0o555
+	}
+	return os.WriteFile(name, content, mode)
 }

@@ -146,6 +146,14 @@ final class Backend {
                 .method("PATCH", BodyPublishers.ofString(JSON.writeValueAsString(change))));
     }
 
+    JsonNode tools() throws IOException, InterruptedException {
+        return json(send(request("/v1/tools")));
+    }
+
+    JsonNode skills() throws IOException, InterruptedException {
+        return json(send(request("/v1/skills")));
+    }
+
     JsonNode configurations() throws IOException, InterruptedException {
         return json(send(request("/v1/configurations")));
     }

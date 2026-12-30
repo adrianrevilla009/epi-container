@@ -28,8 +28,8 @@ class Workspaces {
     enum State { STOPPED, STARTING, RUNNING, STOPPING }
 
     /** @param run the newest start, or null; {@code problem} says why that one failed */
-    record View(String name, String url, String branch, String runner, long idleSeconds, boolean root, String model, State state, UUID run,
-            String problem) {}
+    record View(String name, String url, String branch, String runner, long idleSeconds, boolean root, String model,
+            List<String> skills, List<String> tools, State state, UUID run, String problem) {}
 
     private final WorkspaceStore store;
     private final RunStore runStore;
@@ -39,12 +39,15 @@ class Workspaces {
     private final EpiProperties.Gateway gateway;
     private final ConfigurationCheck check;
     private final Models models;
+    private final Skills skills;
+    private final Tools tools;
     private final PrebuildStore prebuilds;
     /** Names that are being started or removed right now. */
     private final Set<String> busy = ConcurrentHashMap.newKeySet();
 
     Workspaces(WorkspaceStore store, RunStore runStore, RunService runs, GitServer git, Secrets secrets,
-            EpiProperties properties, ConfigurationCheck check, Models models, PrebuildStore prebuilds) {
+            EpiProperties properties, ConfigurationCheck check, Models models, Skills skills,
+            Tools tools, PrebuildStore prebuilds) {
         this.store = store;
         this.runStore = runStore;
         this.runs = runs;
@@ -53,17 +56,19 @@ class Workspaces {
         this.gateway = properties.gateway();
         this.check = check;
         this.models = models;
+        this.skills = skills;
+        this.tools = tools;
         this.prebuilds = prebuilds;
     }
 
     View create(String name, MachineSettings request) {
         MachineSettings.checkedName(name);
-        MachineSettings settings = request.checked(runs.runners().keySet(), models);
+        MachineSettings settings = request.checked(runs.runners().keySet(), models, skills, tools);
         if (store.find(name).isPresent()) {
             throw new BadRequestException("There is a workspace '" + name + "' already");
         }
         var workspace = new Workspace(UUID.randomUUID(), name, settings.url(), settings.branch(), settings.runner(),
-                settings.idleSeconds(), settings.root(), settings.model(), null);
+                settings.idleSeconds(), settings.root(), settings.model(), settings.skills(), settings.tools(), null);
         store.create(workspace);
         return view(workspace);
     }
@@ -79,7 +84,10 @@ class Workspaces {
                     change.runner() == null ? before.runner() : change.runner(),
                     change.idleSeconds() == null ? before.idleSeconds() : change.idleSeconds(),
                     change.root() == null ? before.root() : change.root(),
-                    change.model() == null ? before.model() : change.model()).checked(runs.runners().keySet(), models);
+                    change.model() == null ? before.model() : change.model(),
+                    change.skills() == null ? before.skills() : change.skills(),
+                    change.tools() == null ? before.tools() : change.tools())
+                    .checked(runs.runners().keySet(), models, skills, tools);
             store.change(before.id(), settings);
             return view(name);
         });
@@ -102,7 +110,7 @@ class Workspaces {
             case DESTROYED -> State.STOPPED;
         };
         return new View(workspace.name(), workspace.url(), workspace.branch(), workspace.runner(), workspace.idleSeconds(),
-                workspace.root(), workspace.model(), state, run == null ? null : run.id(),
+                workspace.root(), workspace.model(), workspace.skills(), workspace.tools(), state, run == null ? null : run.id(),
                 run != null && run.outcome() != null && run.outcome() != Outcome.SUCCEEDED ? run.reason() : null);
     }
 
@@ -128,7 +136,7 @@ class Workspaces {
 
     private void launch(Workspace workspace) throws IOException {
         Prepared ready = prepare(workspace.id(), workspace.url(), workspace.branch(), workspace.root(),
-                workspace.model());
+                workspace.model(), workspace.skills(), workspace.tools());
         Path content;
         boolean isNew;
         String note = null;
@@ -137,7 +145,7 @@ class Workspaces {
             isNew = saved == null;
             if (isNew) {
                 var settings = new MachineSettings(workspace.url(), workspace.branch(), workspace.runner(),
-                        workspace.idleSeconds(), workspace.root(), workspace.model());
+                        workspace.idleSeconds(), workspace.root(), workspace.model(), workspace.skills(), workspace.tools());
                 String commit = ready.origin().commit();
                 PrebuildStore.Taken prebuilt = prebuilds.take(settings, commit).orElse(null);
                 content = prebuilt == null ? copy(workspace.id(), workspace.url(), workspace.branch()) : prebuilt.file();
@@ -163,12 +171,13 @@ class Workspaces {
         // Where a machine would run matters only for the build.
         String runner = request.runner() == null ? runs.runners().keySet().iterator().next() : request.runner();
         MachineSettings settings = new MachineSettings(request.url(), request.branch(), runner, request.idleSeconds(),
-                request.root(), request.model()).checked(runs.runners().keySet(), models);
+                request.root(), request.model(), request.skills(), request.tools())
+                .checked(runs.runners().keySet(), models, skills, tools);
         String commit = git.newestCommit(settings.url(), settings.branch(), null);
         Path project = Files.createTempFile("epi-project-", ".tar.gz");
         try {
             git.download(settings.url(), commit, project, null);
-            return check.check(commit, project, models.isOwn(settings.model()));
+            return check.check(commit, project, models.isOwn(settings.model()), settings.skills(), settings.tools());
         } finally {
             RunService.delete(project);
         }
@@ -176,7 +185,7 @@ class Workspaces {
 
     /** Builds the image and carries out the setup like the start of a workspace, and then destroys the machine. */
     Run tryOut(MachineSettings request) throws IOException {
-        MachineSettings settings = request.checked(runs.runners().keySet(), models);
+        MachineSettings settings = request.checked(runs.runners().keySet(), models, skills, tools);
         Prepared ready = prepare(settings);
         return runs.startTrial("check", settings.runner(), content(settings, ready), ready, null);
     }
@@ -211,7 +220,8 @@ class Workspaces {
     }
 
     private Prepared prepare(MachineSettings settings) throws IOException {
-        return prepare(null, settings.url(), settings.branch(), settings.root(), settings.model());
+        return prepare(null, settings.url(), settings.branch(), settings.root(), settings.model(), settings.skills(),
+                settings.tools());
     }
 
     private Path content(MachineSettings settings, Prepared ready) throws IOException {
@@ -224,7 +234,8 @@ class Workspaces {
     }
 
     /** @param workspace null for a trial, which has only the secrets that are for all */
-    private Prepared prepare(UUID workspace, String url, String branch, boolean root, String model) throws IOException {
+    private Prepared prepare(UUID workspace, String url, String branch, boolean root, String model, List<String> skills,
+            List<String> tools) throws IOException {
         String commit = git.newestCommit(url, branch, workspace);
         String source = url.replaceFirst("\\.git$", "");
         Path project = Files.createTempFile("epi-project-", ".tar.gz");
@@ -234,7 +245,7 @@ class Workspaces {
             String token = GitServer.tokenName(host);
             // With a token for its server, the machine can fetch and push, through the proxy.
             boolean withToken = gateway.enabled() && secrets.find(token, workspace).isPresent();
-            RunPlan plan = runs.planWorkspace(workspace, source, project, root, model,
+            RunPlan plan = runs.planWorkspace(workspace, source, project, root, model, skills, tools,
                     requests -> withToken ? allow(requests, token, host) : requests);
             if (withToken) {
                 plan = plan.withEnvironment(Map.of(

@@ -22,6 +22,7 @@ import java.util.regex.Pattern;
  * @param beforeCollect runs even if a step failed; can be null. A workspace's runs before its machine stops
  * @param root whether the machine has root and Docker
  * @param ai which model the AI programs start with; a step can name another one
+ * @param tools what a person ticked, for a workspace
  * @param branch what the run's changes should be called, where {@code *} stands for the run; or null
  */
 record RunPlan(
@@ -35,7 +36,8 @@ record RunPlan(
         String branch,
         EpiConfig.Requests requests,
         boolean root,
-        Gateway.Ai ai) {
+        Gateway.Ai ai,
+        List<Tools.Installed> tools) {
 
     /**
      * Starts Docker in a machine that has it. The first part is what Docker's own image does, so that
@@ -78,16 +80,17 @@ record RunPlan(
         Task preDestroy = config.hooks().preDestroy() == null ? null
                 : Task.shell("pre_destroy", config.hooks().preDestroy(), limits.maxHookDuration());
         return new RunPlan(container, config.resources(), setup, List.of(), preDestroy,
-                new TreeMap<>(container.environment()), List.of(), null, config.requests(), root, ai);
+                new TreeMap<>(container.environment()), List.of(), null, config.requests(), root, ai, List.of());
     }
 
-    RunPlan withRequests(EpiConfig.Requests changed) {
-        return new RunPlan(container, resources, setup, steps, beforeCollect, environment, keepFiles, branch, changed, root, ai);
+    RunPlan withTools(List<Tools.Installed> added, EpiConfig.Requests changed) {
+        return new RunPlan(container, resources, setup, steps, beforeCollect, environment, keepFiles, branch, changed, root, ai,
+                added);
     }
 
     RunPlan withAi(Gateway.Ai changed) {
         return new RunPlan(container, resources, setup, steps, beforeCollect, environment, keepFiles, branch, requests, root,
-                changed);
+                changed, tools);
     }
 
     /** The model of each step that names one. */
@@ -105,7 +108,7 @@ record RunPlan(
     RunPlan withEnvironment(Map<String, String> added) {
         var all = new TreeMap<>(environment);
         all.putAll(added);
-        return new RunPlan(container, resources, setup, steps, beforeCollect, all, keepFiles, branch, requests, root, ai);
+        return new RunPlan(container, resources, setup, steps, beforeCollect, all, keepFiles, branch, requests, root, ai, tools);
     }
 
     private static List<Task> setup(EpiConfig config, DevContainer container, EpiProperties.Limits limits) {
@@ -162,7 +165,7 @@ record RunPlan(
         return new RunPlan(container, config.resources(), setup,
                 workflow.steps().stream().map(step -> Task.of(step, inputs)).toList(), beforeCollect,
                 environment(container, workflow, inputs), workflow.keep().files(), workflow.keep().branch(), config.requests(), false,
-                new Gateway.Ai("", false));
+                new Gateway.Ai("", false), List.of());
     }
 
     static void checkBranch(EpiConfig.Workflow workflow) {

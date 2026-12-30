@@ -65,6 +65,8 @@ class Features {
                 && chmod 440 /etc/sudoers.d/epi
             """;
 
+    /** What an install.sh gets as its variables. */
+    private static final String OPTIONS = "devcontainer-features.env";
     private static final int LARGEST = 20 * 1024 * 1024;
     private static final int MOST = 30;
     private static final Pattern REFERENCE = Pattern.compile(
@@ -98,10 +100,11 @@ class Features {
      * @param project the project's files, as a {@code .tar.gz}, for features that are part of it
      * @param image the image to start from, or null to continue the Dockerfile
      * @param dockerfile the project's Dockerfile in the context, or null if there is an image
+     * @param tools what a person ticked, which comes last, so that it wins over the image's own
      * @return the name of the new Dockerfile in the context, and a hash of everything that was added
      */
     Added add(List<DevContainer.Feature> features, Path context, Path project, String image, String dockerfile,
-            String target, boolean root) {
+            String target, boolean root, List<Tools.Installed> tools) {
         var all = new LinkedHashMap<String, Fetched>();
         features.forEach(feature -> fetch(feature, project, all, new ArrayList<>()));
         List<Fetched> ordered = inOrder(all);
@@ -127,16 +130,20 @@ class Features {
             }
             for (int i = 0; i < ordered.size(); i++) {
                 Fetched feature = ordered.get(i);
+                String number = String.valueOf(i);
                 for (var variable : feature.metadata().path("containerEnv").properties()) {
                     text.append(environment(variable.getKey(), variable.getValue().asString("")));
                 }
-                String folder = FOLDER + i + "/";
-                feature.files().forEach((name, file) -> added.put(folder + name, file));
-                added.put(folder + "devcontainer-features.env", new File(options(feature), 0600));
-                text.append("COPY ").append(folder).append(" /tmp/epi-features/").append(i).append("/\n");
-                text.append("RUN cd /tmp/epi-features/").append(i)
-                        .append(" && chmod +x install.sh && set -a && . ./devcontainer-features.env && set +a")
-                        .append(" && ./install.sh && rm -rf /tmp/epi-features/").append(i).append('\n');
+                feature.files().forEach((name, file) -> added.put(FOLDER + number + "/" + name, file));
+                added.put(FOLDER + number + "/" + OPTIONS, new File(options(feature), 0600));
+                text.append(install(number));
+            }
+            for (int i = 0; i < tools.size(); i++) {
+                String number = "tool-" + i;
+                tools.get(i).environment().forEach((name, value) -> text.append(environment(name, value)));
+                tools.get(i).files().forEach((name, content) ->
+                        added.put(FOLDER + number + "/" + name, new File(content, 0644)));
+                text.append(install(number));
             }
             String name = FOLDER + "Dockerfile";
             added.put(name, new File(text.toString().getBytes(StandardCharsets.UTF_8), 0644));
@@ -156,6 +163,13 @@ class Features {
         } catch (IOException e) {
             throw new RunnerException("Could not add the features to the image", e);
         }
+    }
+
+    /** The lines that install what is in one folder. */
+    private static String install(String number) {
+        String place = "/tmp/epi-features/" + number;
+        return "COPY " + FOLDER + number + "/ " + place + "/\nRUN cd " + place + " && chmod +x install.sh && set -a && . ./"
+                + OPTIONS + " && set +a && ./install.sh && rm -rf " + place + "\n";
     }
 
     record Added(String dockerfile, String hash) {}

@@ -43,6 +43,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -268,6 +269,7 @@ public final class DockerRunner extends AgentRunner implements Closeable {
         var bytes = new ByteArrayOutputStream();
         try (InputStream agent = DockerRunner.class.getResourceAsStream("/epi-agent/" + architecture);
                 var tar = new TarArchiveOutputStream(bytes)) {
+            tar.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX);
             if (agent == null) {
                 throw new RunnerException("Images for " + architecture + " are not supported");
             }
@@ -276,8 +278,16 @@ public final class DockerRunner extends AgentRunner implements Closeable {
             addEntry(tar, "epi/agent", 0, 0755, program);
             String directory = ContainerSpec.FILES.substring(1);
             addEntry(tar, directory, 0, 0755, new byte[0]);
-            for (var file : files.entrySet()) {
-                addEntry(tar, directory + file.getKey(), 0, 0644, file.getValue());
+            Set<String> folders = new HashSet<>();
+            for (var file : new TreeMap<>(files).entrySet()) {
+                for (int slash = file.getKey().indexOf('/'); slash > 0; slash = file.getKey().indexOf('/', slash + 1)) {
+                    String folder = file.getKey().substring(0, slash + 1);
+                    if (folders.add(folder)) {
+                        addEntry(tar, directory + folder, 0, 0755, new byte[0]);
+                    }
+                }
+                boolean isScript = file.getValue().length > 1 && file.getValue()[0] == '#' && file.getValue()[1] == '!';
+                addEntry(tar, directory + file.getKey(), 0, isScript ? 0755 : 0644, file.getValue());
             }
             addEntry(tar, "home/epi/", USER, 0755, new byte[0]);
             addEntry(tar, "workspace/", USER, 0755, new byte[0]);

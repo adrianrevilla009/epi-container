@@ -63,7 +63,8 @@ class Gateway {
     /** Java wants one, although the file has only public certificates in it. */
     private static final String JAVA_FILE_PASSWORD = "changeit";
 
-    private record Grant(UUID runId, UUID workspaceId, boolean ai, List<String> hosts) {}
+    /** @param building whether its image is still being built */
+    private record Grant(UUID runId, UUID workspaceId, boolean ai, List<String> hosts, boolean building) {}
 
     private final JdbcClient db;
     private final Secrets secrets;
@@ -122,8 +123,14 @@ class Gateway {
     /**
      * @param model what the AI programs start with; empty for their own default
      * @param localOnly whether only the person's own models can be used
+     * @param skills public ones, for a workspace
      */
-    record Ai(String model, boolean localOnly) {}
+    record Ai(String model, boolean localOnly, Skills.Ticked skills) {
+
+        Ai(String model, boolean localOnly) {
+            this(model, localOnly, Skills.Ticked.NONE);
+        }
+    }
 
     @Transactional
     Access open(UUID run, EpiConfig.Requests requests, Ai ai) {
@@ -165,8 +172,9 @@ class Gateway {
                 "-Dhttp.nonProxyHosts=localhost|127.0.0.1",
                 "-Djavax.net.ssl.trustStore=" + ContainerSpec.FILES + JAVA_FILE,
                 "-Djavax.net.ssl.trustStorePassword=" + JAVA_FILE_PASSWORD));
-        // Maven ignores the settings above unless it is told not to.
-        environment.put("MAVEN_ARGS", "-Daether.connector.http.useSystemProperties=true");
+        // Maven ignores the settings above unless it is told not to. The second name is for 3.10 and newer.
+        environment.put("MAVEN_ARGS", "-Daether.connector.http.useSystemProperties=true"
+                + " -Daether.transport.apache.useSystemProperties=true");
         if (requests.ai()) {
             environment.put("ANTHROPIC_BASE_URL", "http://" + aiAddress);
             environment.put("ANTHROPIC_AUTH_TOKEN", token);
@@ -179,7 +187,7 @@ class Gateway {
 
     /** The variables that say which model to use, for a machine or for one step. */
     Map<String, String> aiPrograms(Ai ai) {
-        return AiPrograms.environment("http://" + aiAddress, ai.model(), models.all(), ai.localOnly());
+        return AiPrograms.environment("http://" + aiAddress, ai.model(), models.all(), ai.localOnly(), ai.skills());
     }
 
     HostDecision authorizeHost(String token, String host, int port) {
@@ -191,6 +199,11 @@ class Gateway {
         audit.record(grant.runId(), Audit.Kind.HOST, host + ":" + port, allowed);
         if (!allowed) {
             return new HostDecision(false, host + " is not in this project's approved 'requests'", Map.of());
+        }
+        if (grant.building()) {
+            // A build has no placeholders. With a secret, the proxy would sign the host's certificate itself, and
+            // the programs in an image that is not finished don't trust it.
+            return new HostDecision(true, null, Map.of());
         }
         Map<String, String> values = new TreeMap<>();
         db.sql("select name, placeholder from run_grant_secrets where run_id = ? and host = ?")
@@ -228,13 +241,14 @@ class Gateway {
 
     private Optional<Grant> find(String token) {
         return db.sql("""
-                select run_id, workspace_id, ai, hosts from run_grants join runs on runs.id = run_id
+                select run_id, workspace_id, ai, hosts, state = 'PROVISIONING' as building
+                  from run_grants join runs on runs.id = run_id
                  where token_hash = ? and state in ('PROVISIONING', 'PREPARING', 'RUNNING')
                 """)
                 .param(hash(token))
                 .query((row, n) -> new Grant(row.getObject("run_id", UUID.class), row.getObject("workspace_id", UUID.class),
                         row.getBoolean("ai"),
-                        List.of((String[]) row.getArray("hosts").getArray())))
+                        List.of((String[]) row.getArray("hosts").getArray()), row.getBoolean("building")))
                 .optional();
     }
 

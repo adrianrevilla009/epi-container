@@ -110,11 +110,13 @@ public abstract class RunnerContract {
         output.reset();
         assertThat(runner().build(build, (stream, data) -> output.writeBytes(data))).isEqualTo(image);
         assertThat(output.size()).isZero();
+        String script = "folder/" + "long".repeat(30) + "/script";
         String container = runner().create(new ContainerSpec(
                 UUID.randomUUID(), image, 1, 256L << 20, LIFETIME, false, Map.of("COLOUR", "blue"),
-                Map.of("note", "read me".getBytes(StandardCharsets.UTF_8))));
-        assertThat(sh(container, "cat /built; echo $COLOUR; cat " + ContainerSpec.FILES + "note").stdout())
-                .isEqualTo("hello\nblue\nread me");
+                Map.of("note", "read me".getBytes(StandardCharsets.UTF_8),
+                        script, "#!/bin/sh\necho; echo in a folder".getBytes(StandardCharsets.UTF_8))));
+        assertThat(sh(container, "cat /built; echo $COLOUR; cd " + ContainerSpec.FILES + "; cat note; ./" + script).stdout())
+                .isEqualTo("hello\nblue\nread me\nin a folder\n");
     }
 
     @Test

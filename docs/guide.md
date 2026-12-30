@@ -5,6 +5,7 @@ Everything about using, configuring and changing Epi. Change this guide in the s
 - [What Epi is](#what-epi-is)
 - [Install and start](#install-and-start)
 - [Your first workspace](#workspaces), its [editor](#editor-in-the-browser), the [preview of a web app](#preview-of-a-web-app) in it, and [prebuilt ones](#prebuilt-workspaces) that start sooner
+- [Tools](#tools) to install, and [skills](#skills-for-the-ai): instructions of others for the AI in your workspace
 - [A project's files](#a-projects-files) and [features](#features)
 - [Runs](#runs), and [triggers](#triggers) that start them
 - [Secrets](#network-and-secrets)
@@ -70,12 +71,12 @@ To change files in the browser, use the [editor](#editor-in-the-browser).
 
 **VS Code** itself (or another editor that connects over SSH): add the output of `bin/epi ssh-config demo` to `~/.ssh/config`, then connect to the host it names with the *Remote - SSH* extension. Connecting starts a stopped workspace. Set `remote.SSH.localServerDownload` to `always`, so VS Code's server is copied from your computer and not downloaded from inside. The image needs glibc and git, so not an Alpine image.
 
-**Saved configurations.** Under **Configurations** you save a repository once, with its branch, its idle time and whether it gets root and Docker. Then choose it for each new workspace. In a terminal: `bin/epi config save shop https://github.com/you/shop-machine --idle 1h`, and then `bin/epi workspace create demo --config shop`. A workspace copies the settings when you create it, so changing or deleting a configuration does not change workspaces that exist.
+**Saved configurations.** Under **Configurations** you save a repository once, with its branch, its idle time, its [skills](#skills-for-the-ai) and whether it gets root and Docker. Then choose it for each new workspace. In a terminal: `bin/epi config save shop https://github.com/you/shop-machine --idle 1h`, and then `bin/epi workspace create demo --config shop`. A workspace copies the settings when you create it, so changing or deleting a configuration does not change workspaces that exist.
 
 **Check a configuration** before you use it, with **Check** on its card or `bin/epi config check shop` (a git address works too). It reads the newest commit, starts nothing, and lists everything at once:
 
 - **Problems**, with which nothing would start: mistakes in the project's files, a missing Dockerfile or spec, a model that you don't have, invalid JSON in `.mcp.json` or `.claude/settings.json`, more than this Epi allows.
-- **Warnings**: secrets that you have not entered, settings without effect, and MCP servers whose host is not under `requests`.
+- **Warnings**: secrets that you have not entered, settings without effect, [skills](#skills-for-the-ai) that the project has under the same name, and MCP servers whose host is not under `requests`.
 - What it will ask you to approve, and its workflows.
 
 **Test the build too** (`--build`) then builds the image, carries out the hooks and setup commands in a machine like a new workspace's, and destroys it. That is a run called `check`, with a log to read. It needs your approval like a workspace, uses only the secrets for all, and costs the machine's time on AWS.
@@ -110,6 +111,87 @@ A workspace needs only `.devcontainer/devcontainer.json`. Add `.epi/epi.yaml` fo
 - **Typing keeps the workspace running**, like saving and searching. Only looking at a file does not.
 - **Limits.** It opens text in UTF-8 up to 2 MB, and nothing outside `/workspace`. Search skips files over 1 MB, stops after 500 lines, and, like finding files by name, leaves out what `.gitignore` names. Repositories are found up to 4 folders deep.
 - It has no VS Code extensions, no debugger, and no knowledge of a language beyond its colours (JSON is also checked). For those, connect VS Code itself, as above.
+
+### Tools
+
+Epi can install programs in a workspace, so that your project's files don't have to. Tick them under **Tools**, when you save a configuration or a workspace. In a terminal:
+
+```sh
+bin/epi tools                                      # all of them, with their versions and what each may reach
+bin/epi config save shop https://github.com/you/shop-machine --tools claude-code,github,java:21
+bin/epi workspace edit demo --tools node:22        # replaces the list. --tools "" removes all
+```
+
+| Name | What you get | Secret |
+| --- | --- | --- |
+| `claude-code`, `opencode` | `claude` or `opencode`, and the [AI](#choosing-the-ai), as with `ai: true` in the requests | `ANTHROPIC_API_KEY`, unless the workspace uses [your own models](#your-own-models) |
+| `github` | `gh`, and git with your repositories on GitHub | `GH_TOKEN` |
+| `java:25`, `java:21`, `java:17` | The JDK (Eclipse Temurin), Maven, and Maven Central | |
+| `node:24`, `node:26`, `node:22` | Node.js, npm and its registry | |
+| `python:3.14`, `python:3.15`, `python:3.13`, `python:3.12` | Python, pip and PyPI | |
+| `go` | Go and the servers for its modules | |
+| `terraform` | Terraform and the registry of its providers | |
+| `aws` | The AWS CLI, such as for LocalStack | |
+| `kubectl` | `kubectl`. Add your cluster's address to `requests` | |
+| `browser` | Chrome for Testing as `chromium`, with what it needs from the system. Playwright finds it with `channel: "chrome"`, and Puppeteer by itself | |
+
+- **A tick is also your approval.** The app and `epi tools` show the hosts of each tool, and the workspace may reach them without another question. Only you can tick, never the repository. What the project itself asks for still needs [your approval](#network-and-secrets).
+- **Secrets.** Enter `GH_TOKEN` under [Secrets](#secrets-in-the-app), for all or for one workspace. The workspace only has a placeholder, and the real token goes to GitHub alone. What runs in the workspace can do with it what the token allows, so give a fine-grained token for only the repositories and rights that you need. Without the secret the workspace does not start, and says so.
+- **Versions.** Without one, such as `java`, you get the first of the table. Epi names the exact release and the checksum of every file, and refuses a file that is another one. New releases come with new versions of Epi.
+- **The image** must be based on Debian, Ubuntu or another Linux with glibc, so not on Alpine. It needs `curl` or `wget` with `ca-certificates`, and `unzip` for `go`, `terraform`, `aws` and `browser`. If one is missing, Epi installs it with `apt-get`, which only works if `requests.network` has your distribution's package servers. The image `mcr.microsoft.com/devcontainers/base:noble` has all of it.
+- **They win over the image's own.** The files are in `/opt/epi-tools`, with links in `/usr/local/bin`.
+- **The first start takes longer**, because the image is built with them. After that it is reused.
+- **AWS.** `aws` and Terraform can't use Epi's secrets to sign in to an AWS account: they compute a signature from the key itself, and the workspace only has a placeholder.
+- **Only workspaces get them**, not [runs](#runs). For those, use [features](#features) or a Dockerfile.
+
+### Skills for the AI
+
+A skill is a set of instructions that an AI program reads when a task fits it, such as how to look for the cause of a bug or how to write a Spring test. Epi brings copies of almost 800 from 46 public repositories, most of them popular ones or those of the maker of a product. Tick those you want under **Skills for the AI**, when you save a configuration or a workspace. In a terminal:
+
+```sh
+bin/epi skills spring security                      # those with these words. Without words, all of them
+bin/epi config save shop https://github.com/you/shop-machine --skills java-junit,find-bugs
+bin/epi workspace edit demo --skills java-junit     # replaces the list. --skills "" removes all
+```
+
+| Group | For example |
+| --- | --- |
+| Working method | `systematic-debugging`, `diagnosing-bugs`, `test-driven-development` |
+| Planning and design | `grilling`, `prd`, `cqrs-implementation` |
+| Git and GitHub | `git-advanced-workflows`, `github-actions-hardening`, `changelog-generator` |
+| Testing | `playwright-expert`, `k6-trend-analysis`, `testing-strategy` |
+| Writing | `documentation-and-adrs`, `doc-coauthoring`, `pr-writer` |
+| Java and Spring | `java-junit`, `spring-boot-testing`, `spring-boot-4-migration` |
+| Quarkus and Micronaut | `401-frameworks-quarkus-core`, `402-frameworks-quarkus-rest`, `404-frameworks-quarkus-security` |
+| Databases | `postgresql-table-design`, `elasticsearch-esql`, `redis-core` |
+| Web | `frontend-design`, `react-best-practices`, `vue` |
+| Infrastructure | `multi-stage-dockerfile`, `helm-charts`, `terraform-style-guide` |
+| AWS | `aws-cdk`, `aws-compute`, `aws-messaging-and-streaming` |
+| Google Cloud and Azure | `cloud-run-basics`, `gke-networking`, `azure-static-web-apps` |
+| Monitoring | `observability-and-instrumentation`, `prometheus-configuration`, `grafana-dashboards` |
+| Security | `security-threat-model`, `secret-scanning`, `semgrep-rule-creator` |
+| Python | `async-python-patterns`, `fastapi-templates`, `python-anti-patterns` |
+| Go | `golang-code-style`, `golang-concurrency`, `golang-data-structures` |
+| .NET | `dotnet-webapi`, `optimizing-ef-core-queries`, `analyzing-dotnet-performance` |
+| Mobile and Kotlin | `kotlin-patterns`, `swiftui`, `expo-router` |
+| Other languages | `bash-defensive-patterns`, `rust-async-patterns`, `shellcheck-configuration` |
+| Data | `airflow-dag-patterns`, `data-quality-frameworks`, `dbt-transformation-patterns` |
+| AI tools | `mcp-builder`, `rag-implementation`, `llm-evaluation` |
+| Product and business | `write-spec`, `sprint-planning`, `roadmap-update` |
+| Games | `game-ai`, `game-feel`, `game-ui-ux` |
+
+- **Nothing is ticked** until you do it. A workspace copies the ticks of its configuration, and a change applies at the next start.
+- **Your project stays as it is.** The skills are in `/epi/files/skills`, read-only and outside of `/workspace`, so git never sees them. The skills in the project's own `.claude/skills` keep working beside them.
+- **In Claude Code** a skill is called `/<source>:<name>`, such as `/superpowers:systematic-debugging`, and Claude also uses it by itself when it fits. The image needs Claude Code 2.1.280 or newer; older ones ignore the skills. Epi passes them in `CLAUDE_CODE_PLUGIN_DIRS` and keeps what your project sets there.
+- **In OpenCode** it has only its name. If the project has a skill of the same name, OpenCode takes the ticked one. **Check** warns about that.
+- **They cost tokens.** The description of each ticked skill is part of every conversation, and its text is added when the AI uses it. The app shows about how many. Many skills also make it harder for the AI to choose, so tick the few that fit the project.
+- **Some have a note**, such as "For Spring Boot 3", when they don't fit every project.
+- **Only workspaces get them**, not the agent steps of [runs](#runs).
+- **What a skill needs is not added**: a program must be in the image or [ticked](#tools), and a host under `requests.network`. Nothing in a skill can widen what the workspace may reach.
+
+**Can they be trusted?** A skill can tell the AI to do anything that the AI can do in that workspace, so treat it like code of others. Epi never downloads one while you work: they are part of Epi, each from a fixed commit with a checksum, and an update is a pull request that shows every changed line. Before they were added, all their scripts were read, most have none, and every file was searched for uploads, tracking, use of secrets, hidden characters and orders to hide something from you. The texts themselves were only searched, not all read from start to end, so read a skill (its link is beside it) before you use it for something important. Epi refuses to start with a skill that has hooks, gives itself permission for tools, runs commands when it is loaded, has files that are not text, or doesn't match its checksum.
+
+**Where they are from:** [obra/superpowers](https://github.com/obra/superpowers) (MIT), [mattpocock/skills](https://github.com/mattpocock/skills) (MIT), [anthropics/skills](https://github.com/anthropics/skills) (Apache-2.0), [addyosmani/agent-skills](https://github.com/addyosmani/agent-skills) (MIT), [getsentry/skills](https://github.com/getsentry/skills) (Apache-2.0), [hashicorp/agent-skills](https://github.com/hashicorp/agent-skills) (MPL-2.0), [sivaprasadreddy/sivalabs-agent-skills](https://github.com/sivaprasadreddy/sivalabs-agent-skills) (MIT), [rrezartprebreza/spring-boot-skills](https://github.com/rrezartprebreza/spring-boot-skills) (MIT), [vercel-labs/agent-skills](https://github.com/vercel-labs/agent-skills) (MIT), [wshobson/agents](https://github.com/wshobson/agents) (MIT), [trailofbits/skills](https://github.com/trailofbits/skills) (CC-BY-SA-4.0), [openai/skills](https://github.com/openai/skills) (Apache-2.0), [github/awesome-copilot](https://github.com/github/awesome-copilot) (MIT), [Jeffallan/claude-skills](https://github.com/Jeffallan/claude-skills) (MIT), [affaan-m/ECC](https://github.com/affaan-m/ECC) (MIT), [jabrena/plinth](https://github.com/jabrena/plinth) (Apache-2.0), [apollographql/skills](https://github.com/apollographql/skills) (MIT), [BagelHole/DevOps-Security-Agent-Skills](https://github.com/BagelHole/DevOps-Security-Agent-Skills) (MIT), [decebals/claude-code-java](https://github.com/decebals/claude-code-java) (MIT), [grafana/skills](https://github.com/grafana/skills) (Apache-2.0), [callstackincubator/agent-skills](https://github.com/callstackincubator/agent-skills) (MIT), [anthropics/knowledge-work-plugins](https://github.com/anthropics/knowledge-work-plugins) (Apache-2.0), [supabase/agent-skills](https://github.com/supabase/agent-skills) (MIT), [timescale/pg-aiguide](https://github.com/timescale/pg-aiguide) (Apache-2.0), [redis/agent-skills](https://github.com/redis/agent-skills) (MIT), [ClickHouse/agent-skills](https://github.com/ClickHouse/agent-skills) (Apache-2.0), [elastic/agent-skills](https://github.com/elastic/agent-skills) (Apache-2.0), [mongodb/agent-skills](https://github.com/mongodb/agent-skills) (Apache-2.0), [antfu/skills](https://github.com/antfu/skills) (MIT), [vuejs-ai/skills](https://github.com/vuejs-ai/skills) (MIT), [addyosmani/web-quality-skills](https://github.com/addyosmani/web-quality-skills) (MIT), [stripe/ai](https://github.com/stripe/ai) (MIT), [firebase/agent-skills](https://github.com/firebase/agent-skills) (Apache-2.0), [pulumi/agent-skills](https://github.com/pulumi/agent-skills) (Apache-2.0), [cloudflare/skills](https://github.com/cloudflare/skills) (Apache-2.0), [aws/agent-toolkit-for-aws](https://github.com/aws/agent-toolkit-for-aws) (Apache-2.0), [google/skills](https://github.com/google/skills) (Apache-2.0), [microsoft/azure-skills](https://github.com/microsoft/azure-skills) (MIT), [samber/cc-skills-golang](https://github.com/samber/cc-skills-golang) (MIT), [dotnet/skills](https://github.com/dotnet/skills) (MIT), [Kotlin/kotlin-agent-skills](https://github.com/Kotlin/kotlin-agent-skills) (Apache-2.0), [expo/skills](https://github.com/expo/skills) (MIT), [astronomer/agents](https://github.com/astronomer/agents) (Apache-2.0), [huggingface/skills](https://github.com/huggingface/skills) (Apache-2.0), [coreyhaines31/marketingskills](https://github.com/coreyhaines31/marketingskills) (MIT), [gamedev-skills/awesome-gamedev-agent-skills](https://github.com/gamedev-skills/awesome-gamedev-agent-skills) (Apache-2.0). Each source's licence is next to its skills. Epi changes two things in the copies: `allowed-tools` is removed, so that a skill can't skip the AI program's questions, and `name` is always the name of its folder.
 
 ### Preview of a web app
 
@@ -235,7 +317,7 @@ The [schema](../backend/schema/src/main/resources/dev/epi/schema/epi-v1.schema.j
 
 ## Features
 
-Dev container [`features`](https://containers.dev/features) add tools to the image without a Dockerfile:
+Dev container [`features`](https://containers.dev/features) add tools to the image without a Dockerfile. For a workspace, [ticking a tool](#tools) is easier if it is in that list. Features also work for runs, and there are many more of them:
 
 ```json
 {
@@ -410,14 +492,16 @@ It misses what is new or worded differently: when it knew the fingerprints of on
 | `epi pause <run>` | Pauses a run after its current step |
 | `epi resume <run>` | Continues a paused run |
 | `epi destroy <run>` | Stops a run and destroys its container |
-| `epi config save <name> <git address>` | Adds or replaces a configuration. `--branch`, `--on`, `--idle 30m`, `--model`, `--root`. `--prebuild` keeps [prebuilt workspaces](#prebuilt-workspaces) ready, `--approve` approves for it without asking |
+| `epi config save <name> <git address>` | Adds or replaces a configuration. `--branch`, `--on`, `--idle 30m`, `--model`, `--root`, `--skills a,b`, `--tools a,b`. `--prebuild` keeps [prebuilt workspaces](#prebuilt-workspaces) ready, `--approve` approves for it without asking |
+| `epi tools` | Shows the [tools](#tools) that Epi can install in a workspace |
+| `epi skills [words]` | Shows the [skills](#skills-for-the-ai) that a workspace can get, or those with all of the words |
 | `epi config list` | Shows your configurations |
 | `epi config check <name or git address>` | Says what is wrong with its files. `--build` also tries to make the machine, `--approve` approves without asking. Options of `config save` win over the saved ones |
 | `epi config prebuild <name>` | Makes a new prebuilt project folder now. `--approve` approves without asking |
 | `epi config delete <name>` | Removes one. Workspaces made from it stay |
 | `epi preview <workspace> [port]` | Prints a link that opens a [web app](#preview-of-a-web-app) of a running workspace |
-| `epi workspace create <name> <git address>` | Saves a workspace. `--branch`, `--on`, `--idle 30m`, `--model`, `--root`. `--config <name>` instead of the address takes a configuration, and the other options win over it |
-| `epi workspace edit <name>` | Changes a stopped workspace. `--branch`, `--on`, `--idle`, `--model`, `--root` or `--no-root` |
+| `epi workspace create <name> <git address>` | Saves a workspace. `--branch`, `--on`, `--idle 30m`, `--model`, `--root`, `--skills a,b`, `--tools a,b`. `--config <name>` instead of the address takes a configuration, and the other options win over it |
+| `epi workspace edit <name>` | Changes a stopped workspace. `--branch`, `--on`, `--idle`, `--model`, `--skills a,b`, `--tools a,b`, `--root` or `--no-root` |
 | `epi workspace list` | Shows your workspaces |
 | `epi workspace start <name>` | Starts its machine. `--approve` approves without asking |
 | `epi workspace stop <name>` | Saves the project folder and removes the machine |
@@ -530,7 +614,9 @@ The app and CLI use this API on `http://127.0.0.1:7600`. Send `Authorization: Be
 | `GET`, `PUT`, `DELETE /v1/approvals` | What projects may reach |
 | `GET /v1/runners` | Where containers can run |
 | `GET`, `POST /v1/workspaces` | List and save workspaces |
-| `GET`, `PATCH`, `DELETE /v1/workspaces/{name}` | One workspace. `PATCH` changes `branch`, `runner`, `idleSeconds`, `model` and `root` while it is stopped |
+| `GET`, `PATCH`, `DELETE /v1/workspaces/{name}` | One workspace. `PATCH` changes `branch`, `runner`, `idleSeconds`, `model`, `root`, `skills` and `tools` (lists of names, a tool with its version as `java:21`) while it is stopped |
+| `GET /v1/tools` | The tools to choose from, with their versions, hosts and secrets |
+| `GET /v1/skills` | The skills to choose from, with their source and about how many tokens they cost |
 | `GET /v1/configurations` | Saved configurations, with their `prebuilds` |
 | `PUT`, `DELETE /v1/configurations/{name}` | Add or replace one, and remove it. `prebuild` keeps prebuilt workspaces ready |
 | `POST /v1/configurations/{name}/prebuild` | Make a new prebuilt project folder now, as a run |
@@ -606,6 +692,7 @@ Runs then go on while your computer is off. `connect` needs [AWS's plugin for tu
 | `was started by an older Epi, without the editor` | Stop the workspace and start it again |
 | `No web app answers on port` in a preview | The app has stopped, or is still starting. Look at its terminal, then reload |
 | `This preview is private` | Open it from the workspace's page again: the 12 hours are over, you logged out, or Epi restarted |
+| `There is no skill 'NAME' in this version of Epi` | This version of Epi doesn't have it. Edit the workspace or configuration and save it with the skills that are listed |
 | The app does not open | `bin/epi-server logs`, and use a fresh link from `bin/epi app` |
 
 ## Working on Epi
@@ -622,6 +709,9 @@ Runs then go on while your computer is off. `connect` needs [AWS's plugin for tu
 | `gateway/` | The outbound proxy and the AI route |
 | `infra/local/` | What `bin/epi-server` starts |
 | `infra/aws/` | What `bin/epi-aws` creates |
+| `backend/control-plane/src/main/resources/skills/` | The copies of public [skills](#skills-for-the-ai), and `skills.json`, which lists them |
+| `tools/skills.py` | Updates those copies |
+| `tools/tools.py` | Updates the list of [tools](#tools) to their newest releases |
 | `tests/hostile/` | A project that tries to get out, run on every change |
 | `tests/ai/` | A project that Claude Code and OpenCode work on, with stand-ins for the AI and for Ollama |
 | `tests/real/` | The project files for two projects made by others, in Python and Go |
@@ -629,3 +719,6 @@ Runs then go on while your computer is off. `connect` needs [AWS's plugin for tu
 
 Run the tests with `go test ./...` in `agent/`, `mvn verify` in `backend/`, and then `tests/end-to-end.sh` and `tests/end-to-end.sh aws`. The second needs Python with PyYAML. `AwsAccountTest` runs only if the variables from `~/.epi/aws` are set, and costs a little money.
 
+**Tools** are updated with `tools/tools.py`, or `tools/tools.py node go` for some. It writes the newest releases and their checksums to `tools.json`, for Intel and ARM processors, and compares them with what the maker publishes. The AWS CLI, Go and the browser have no published checksum that it can compare, so for those it is the one of what was downloaded. Try the changed ones in a workspace. To add one, give it an entry in `tools.json` and a function in `tools/tools.py`.
+
+**Skills** are updated with `tools/skills.py news <source>`, which shows what changed in its repository, and `tools/skills.py copy <source>`, which takes it over with new checksums. Read every changed line before you open the pull request: it is what an AI will do in somebody's workspace. To add one, put it into `skills.json` with its group and description, and run `tools/skills.py copy`.

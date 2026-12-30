@@ -181,8 +181,16 @@ test("a workspace with a terminal and the preview of an app", async ({ page, bro
   await page.getByLabel("Name").fill("demo-machine");
   await page.getByLabel("Git address").fill("https://git.test/demo.git");
   await page.getByLabel(/^Stop after/).fill("45");
+  await page.getByText("Skills for the AI").click();
+  await page.getByText("Java and Spring").click();
+  await page.getByLabel("java-junit").check();
+  await page.getByLabel("Search the skills").fill("cause of a bug");
+  await expect(page.getByLabel("java-junit")).toHaveCount(0);
+  await page.getByLabel("systematic-debugging").check();
+  await expect(page.getByText("2 ticked, about")).toBeVisible();
   await page.getByRole("button", { name: "Save" }).click();
 
+  await expect(page.locator(".facts")).toContainText("2 skills");
   await page.getByRole("button", { name: "Edit" }).click();
   await page.getByLabel("Prebuilt workspaces").check();
   await page.getByRole("button", { name: "Save" }).click();
@@ -199,15 +207,32 @@ test("a workspace with a terminal and the preview of an app", async ({ page, bro
   await expect(page.getByLabel("Git address")).toHaveValue("https://git.test/demo.git");
   await page.getByLabel("Name").fill("in-browser");
   await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.locator(".facts")).toContainText("2 skills");
   await expect(page.locator(".facts")).toContainText("Stops after 45 min");
 
   // Only what is changed changes, and the address can't.
   await page.getByRole("button", { name: "Edit" }).click();
   await expect(page.getByLabel("Git address")).toBeDisabled();
   await page.getByLabel(/^Stop after/).fill("50");
+  await page.getByText("Skills for the AI").click();
+  await page.getByLabel("java-junit").uncheck();
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.locator(".facts")).toContainText("https://git.test/demo.git");
   await expect(page.locator(".facts")).toContainText("Stops after 50 min");
+  await expect(page.locator(".facts")).toContainText("1 skill");
+
+  await page.getByRole("button", { name: "Edit" }).click();
+  await page.locator("summary", { hasText: /^Tools/ }).click();
+  await expect(page.getByText("Needs the secret GH_TOKEN")).toBeVisible();
+  await page.getByLabel("Version of Node.js").selectOption("22");
+  await expect(page.getByLabel("Node.js", { exact: true })).toBeChecked();
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.locator(".facts")).toContainText("node:22");
+  await page.getByRole("button", { name: "Edit" }).click();
+  await page.locator("summary", { hasText: /^Tools/ }).click();
+  await page.getByLabel("Node.js", { exact: true }).uncheck();
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.locator(".facts")).not.toContainText("node:22");
 
   await page.getByRole("button", { name: "Secrets" }).click();
   await page.getByLabel("Secret's name").fill("MCP_TOKEN");
@@ -225,6 +250,8 @@ test("a workspace with a terminal and the preview of an app", async ({ page, bro
   await page.keyboard.type("echo shown-$((6*7)); pwd\n");
   await expect(screen).toContainText("shown-42");
   await expect(screen).toContainText("/workspace");
+  await page.keyboard.type("ls /epi/files/skills/*/skills\n");
+  await expect(screen).toContainText("systematic-debugging");
 
   // The terminal goes on without the page.
   await whenNetworkIsStill(() => page.reload());

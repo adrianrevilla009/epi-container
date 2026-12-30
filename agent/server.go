@@ -33,7 +33,11 @@ func newHandler(workspace string) http.Handler {
 }
 
 func decode(w http.ResponseWriter, r *http.Request, into any) bool {
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+	return decodeUpTo(1<<20, w, r, into)
+}
+
+func decodeUpTo(maxBytes int64, w http.ResponseWriter, r *http.Request, into any) bool {
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBytes))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(into); err != nil {
 		http.Error(w, "invalid request: "+err.Error(), http.StatusBadRequest)
