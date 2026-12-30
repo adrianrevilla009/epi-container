@@ -48,6 +48,11 @@ class Alerts {
                 """).param("scope", scope).param("text", text).update();
     }
 
+    /** Only for the web address: in the app, good news would be one more thing to click away. */
+    void mention(String scope, String text) {
+        db.sql("insert into alerts (scope, text, seen) values (?, ?, true)").params(scope, text).update();
+    }
+
     /** What was said about it is no longer true. */
     void settle(String scope) {
         db.sql("update alerts set seen = true where scope = ?").param(scope).update();

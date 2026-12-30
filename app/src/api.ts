@@ -155,6 +155,53 @@ export interface Alert {
   problem: string | null;
 }
 
+/** How a part of Epi was when it was last tried. */
+export interface HealthPart {
+  name: string;
+  title: string;
+  /** What does not work without it. */
+  effect: string;
+  /** Nothing if it works. */
+  problem: string | null;
+  since: string | null;
+  milliseconds: number;
+}
+
+export interface HealthReport {
+  ok: boolean;
+  /** Nothing right after the start. */
+  checkedAt: string | null;
+  parts: HealthPart[];
+}
+
+/** An hour or a day. */
+export interface HealthSlot {
+  from: string;
+  to: string;
+  succeeded: number;
+  failed: number;
+  cancelled: number;
+  startSeconds: number | null;
+  atOnce: number;
+}
+
+export interface Outage {
+  /** "epi" for the time in which Epi was not running. */
+  part: string;
+  startedAt: string;
+  endedAt: string | null;
+  problem: string;
+}
+
+export interface HealthHistory {
+  since: string;
+  checkedSince: string | null;
+  slots: HealthSlot[];
+  startSeconds: number | null;
+  outages: Outage[];
+  failures: { run: string; project: string; workflow: string; reason: string | null; at: string }[];
+}
+
 export type TriggerEvent = "SCHEDULE" | "ISSUE" | "PULL_REQUEST";
 
 /** What starts a workflow without a person. */
@@ -403,5 +450,8 @@ export const api = {
     return socket;
   },
 
+  health: () => get<HealthReport>("/v1/health"),
+  healthHistory: (days: number) => get<HealthHistory>(
+    `/v1/health/history?days=${days}&zone=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}`),
   costs: (days: number) => get<ProjectCost[]>(`/v1/costs?days=${days}`),
 };

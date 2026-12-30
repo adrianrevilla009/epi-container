@@ -184,6 +184,10 @@ final class Backend {
                 .POST(BodyPublishers.ofString(JSON.writeValueAsString(settings)))));
     }
 
+    JsonNode health() throws IOException, InterruptedException {
+        return json(send(request("/v1/health")));
+    }
+
     JsonNode budgets() throws IOException, InterruptedException {
         return json(send(request("/v1/budgets")));
     }

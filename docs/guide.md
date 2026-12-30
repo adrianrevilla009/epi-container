@@ -11,6 +11,7 @@ Everything about using, configuring and changing Epi. Change this guide in the s
 - [Secrets](#network-and-secrets)
 - [Choosing the AI: programs and models](#choosing-the-ai), also [your own](#your-own-models)
 - [The AI: privacy, costs and warnings](#costs-metrics-and-warnings), and [budgets](#budgets-and-alerts)
+- [Health](#health): whether Epi itself works, and how it was
 - [Command reference](#command-reference)
 - [Settings reference](#settings-reference)
 - [HTTP API](#http-api)
@@ -455,14 +456,14 @@ The key that encrypts them is `~/.epi/vault-key`, or a secret in AWS Secrets Man
 
 ## Costs, metrics and warnings
 
-The gateway counts the tokens of every AI request, of runs and of workspaces, and prices them with the list in `application.yaml`. It is an estimate: check it against your provider's bill. `GET /v1/metrics`, with the backend's token, gives runs, tokens, cost, connections and warnings in Prometheus's format.
+The gateway counts the tokens of every AI request, of runs and of workspaces, and prices them with the list in `application.yaml`. It is an estimate: check it against your provider's bill. `GET /v1/metrics`, with the backend's token, gives runs, tokens, cost, connections, warnings and [health](#health) in Prometheus's format.
 
 ### Budgets and alerts
 
 On the page **Costs**, or with `bin/epi budget set 50`, you say what you want to spend in a calendar month (in UTC), for everything or for one workspace. It counts the same estimate: containers and AI, without AWS's fixed costs. Epi looks every 30 seconds, and raises an alert at **50, 80 and 100%**, each once a month. If you change the budget, they start again.
 
 - **Where alerts go.** They show at the top of the app until you press **OK** or change the budget. To get them elsewhere, save a web address as the secret `EPI_ALERT_WEBHOOK`, on the page **Secrets**. Epi posts `{"text": "..."}` to it, which Slack, Mattermost and Google Chat accept, and Discord if you add `/slack` to its address. `bin/epi budget test` sends a test. What can't be sent is tried again for a day.
-- [Triggers](#triggers) that could not start something raise alerts too.
+- [Triggers](#triggers) that could not start something raise alerts too, and so do [parts of Epi](#health) that stop working.
 - **Stop at 100%** (`--stop`) also refuses new runs and starts of workspaces, and AI requests that cost money. Machines that already run go on, as do your own models, so a little more than the budget can be spent.
 - `EPI_MONTHLY_SPEND`, the limit that AWS needs, raises the same alerts. Nothing new starts once it is reached, but AI requests of what runs go on.
 
@@ -473,6 +474,30 @@ The gateway also looks at what is new in each AI request for signs of a **prompt
 By default it only warns. Start Epi with `EPI_GUARD=block` to refuse such requests. Blocking looks at the whole conversation, so a session that was refused once stays refused until you start a new one, and a project file that merely quotes an attack is refused too.
 
 It misses what is new or worded differently: when it knew the fingerprints of only half of the published prompts, it found about 7 in 10 of the other half. No filter makes an AI safe against this. What protects you is what the machine can reach: approve few hosts and give secrets that can do little.
+
+## Health
+
+The page **Health** shows whether Epi itself works, and how it was in the last 24 hours, 7 or 30 days. In a terminal, `bin/epi health` shows the parts, and ends with code 1 if one has a problem, for use in scripts.
+
+Epi tries each of its parts every 30 seconds:
+
+| Part | It has a problem when |
+| --- | --- |
+| Database | it does not answer |
+| Docker, AWS | Epi can't ask it which containers exist |
+| Network proxy | it does not answer, or can't reach the backend |
+| AI route | a request to it does not get to the backend and back |
+| Hiding of secrets and personal data | the service does not answer. No AI request goes out then |
+| Disk space | less than 2 GB are free where Epi saves project folders. On your computer, that is Docker's disk |
+| Starts of runs and workspaces | the last 3 that ended within a day failed before they could begin |
+
+- **Alerts.** After two failed attempts in a row you get one [alert](#budgets-and-alerts), at the top of the app and at your web address. When the part works again, the alert leaves the app, and the web address gets a message.
+- **If the database is gone**, there is nowhere to look up your web address, and the app can't check your login. `bin/epi health` still works then. The alert comes once the database is back.
+- **If the backend itself is gone**, nobody is there to tell you. The strips on the page show such times in grey later, if they were longer than about 100 seconds, and they don't count as time in which a part worked. To be told, let something outside of Epi ask `GET /v1/health`.
+- **The AI provider** is not tried, because that would need your key.
+- **The graphs** show how runs and workspaces ended, how long they took from your click until they were ready (the median, with the time to build an image or to wait for a free place), and how many containers existed at once. Outages are kept for 90 days.
+
+`GET /v1/metrics` has the same for Prometheus: `epi_part_up` is 1 or 0 for each `part`, `epi_outages` counts what the last 90 days had, and `epi_runs_ended_total`, `epi_starts_total` and `epi_start_seconds_total` are for the graphs.
 
 ## Command reference
 
@@ -526,6 +551,7 @@ It misses what is new or worded differently: when it knew the fingerprints of on
 | `epi budget list` | Shows your budgets, what is used, and the newest alerts |
 | `epi budget remove` | Removes the budget for everything, or that of `--workspace` |
 | `epi budget test` | Sends a test alert |
+| `epi health` | Shows whether each [part of Epi](#health) works. Ends with code 1 if one has a problem |
 
 The CLI finds the backend through `EPI_URL` and the login token through `EPI_TOKEN_FILE` or `EPI_TOKEN`.
 
@@ -594,6 +620,7 @@ More settings are in [application.yaml](../backend/control-plane/src/main/resour
 | `epi.limits.max-result-size`, `max-log-size` | 50MB, 10MB |
 | `epi.ai-prices`, `epi.prices` | Prices for the cost estimates |
 | `epi.alert-interval` | 30s, how often budgets are looked at |
+| `epi.health.interval`, `min-free-disk` | 30s and 2GB: how often Epi tries its [parts](#health), and how much disk space must be free |
 | `epi.triggers.interval`, `github-interval` | 10s and 60s: how often schedules are looked at, and GitHub is asked |
 | `epi.triggers.max-per-day` | 50 runs of one trigger within 24 hours |
 | `epi.prebuilds.interval` | 60s, how often repositories are asked for a new commit |
@@ -635,6 +662,8 @@ The app and CLI use this API on `http://127.0.0.1:7600`. Send `Authorization: Be
 | `POST /v1/workspaces/{name}/previews` | A link that opens the web app on a `port` once |
 | `GET`, `PUT`, `DELETE /v1/secrets` | Names of secrets, set and remove. Values are never returned |
 | `GET /v1/costs` | Estimated costs by project |
+| `GET /v1/health` | Whether each part of Epi works: `ok`, and the `problem` of each of the `parts`. It works without the database, with the token |
+| `GET /v1/health/history` | How it was: `?days=` up to 90, and `&zone=Europe/Madrid` for where a day begins |
 | `GET /v1/metrics` | Metrics in Prometheus's format |
 | `POST /login`, `POST /v1/login-codes`, `POST`, `DELETE /v1/session` | Logging in the app |
 
