@@ -211,9 +211,9 @@ dialog.find .scrolling { max-height: 50vh; margin-top: 0.4rem; }
 .line.second path { stroke: var(--chart-second); }
 .line i { position: absolute; width: 8px; height: 8px; margin: 0 0 -4px -4px; border-radius: 50%; background: var(--chart-main); box-shadow: 0 0 0 2px var(--surface); }
 .line.second i { background: var(--chart-second); }
-.tabs { display: flex; gap: 1.2rem; margin-bottom: 1rem; border-bottom: 1px solid var(--line); }
-.tabs a { padding-bottom: 0.4rem; margin-bottom: -1px; color: var(--quiet); text-decoration: none; border-bottom: 2px solid transparent; }
-.tabs a[aria-current] { color: var(--text); font-weight: 600; border-color: var(--accent); }
+.sections { display: flex; gap: 1.2rem; margin-bottom: 1rem; border-bottom: 1px solid var(--line); }
+.sections a { padding-bottom: 0.4rem; margin-bottom: -1px; color: var(--quiet); text-decoration: none; border-bottom: 2px solid transparent; }
+.sections a[aria-current] { color: var(--text); font-weight: 600; border-color: var(--accent); }
 .legend .off { background: var(--line); }
 .tip {
   position: absolute; top: 0; z-index: 1; margin: 0 0.4rem; padding: 0.4rem 0.6rem; pointer-events: none; white-space: nowrap;

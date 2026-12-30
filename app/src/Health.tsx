@@ -18,7 +18,7 @@ export function Health({ middleware }: { middleware: boolean }) {
           </select>
         </label>
       </div>
-      <nav className="tabs">
+      <nav className="sections">
         <a href="#/health" aria-current={middleware ? undefined : "page"}>Epi</a>
         <a href="#/health/middleware" aria-current={middleware ? "page" : undefined}>Middleware</a>
       </nav>
