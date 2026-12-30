@@ -281,10 +281,15 @@ final class RunWork {
         }
         output.note("Creating a container from " + image);
         Map<String, String> environment = new HashMap<>(plan.environment());
+        // The project's own plugins stay, and its own configuration of OpenCode wins, unless it uses Epi's AI route.
+        AiPrograms.forSkills(plan.ai().skills()).forEach((name, value) -> environment.merge(name, value,
+                (projects, epis) -> name.equals(AiPrograms.CLAUDE_PLUGINS) ? projects + ":" + epis : projects));
         environment.putAll(access.environment());
+        Map<String, byte[]> files = new HashMap<>(access.files());
+        files.putAll(plan.ai().skills().files());
         container = runner.create(new ContainerSpec(id, image, plan.resources().cpu(), plan.resources().memoryBytes(),
                 time.plus(limits.keepPaused()).plus(SELF_DESTRUCT_MARGIN),
-                access.proxy() != null, environment, access.files(), plan.root()));
+                access.proxy() != null, environment, files, plan.root()));
     }
 
     /**

@@ -76,6 +76,24 @@ export interface MachineSettings {
   root: boolean;
   /** Empty for the AI programs' own default. */
   model: string;
+  /** Names of public skills for the AI programs. */
+  skills: string[];
+}
+
+/** A public skill that Epi has a copy of. */
+export interface Skill {
+  name: string;
+  group: string;
+  description: string;
+  /** What to know before ticking it. */
+  note: string | null;
+  source: string;
+  url: string;
+  licence: string;
+  /** About how many it adds to each conversation. */
+  tokens: number;
+  /** And how many more once the AI uses it. */
+  tokensInUse: number;
 }
 
 /** What is wrong with a repository's files, and what they ask for. */
@@ -285,6 +303,7 @@ export const api = {
   startTrigger: async (name: string, number: number | null): Promise<Run> =>
     (await call("POST", `/v1/triggers/${name}/start`, { number })).json(),
 
+  skills: () => get<Skill[]>("/v1/skills"),
   models: () => get<Model[]>("/v1/models"),
   claudeModels: () => get<string[]>("/v1/models/claude"),
   saveModel: ({ name, ...settings }: Model) => call("PUT", `/v1/models/${name}`, settings),

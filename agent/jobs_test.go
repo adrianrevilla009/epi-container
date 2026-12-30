@@ -91,10 +91,15 @@ func TestLateSetup(t *testing.T) {
 	expect("POST", readyHook, "", 200)
 	expect("POST", "/v1/exec", command, 409)
 	expect("PUT", "/v1/setup", `{"files":{"../x":"aGk="}}`, 400)
-	expect("PUT", "/v1/setup", `{"env":{"EPI_TEST_COLOUR":"blue"},"files":{"note":"aGk="}}`, 204)
+	expect("PUT", "/v1/setup", `{"env":{"EPI_TEST_COLOUR":"blue"},"files":{"note":"aGk=","a/b/run.sh":"IyEvYmluL3No"}}`, 204)
 	expect("PUT", "/v1/setup", `{}`, 409)
 	expect("POST", "/v1/exec", command, 200)
 	if note, _ := os.ReadFile(filepath.Join(files, "note")); string(note) != "hi" || os.Getenv("EPI_TEST_COLOUR") != "blue" {
 		t.Error("the setup is not complete")
+	}
+	for name, want := range map[string]os.FileMode{"note": 0o444, "a/b/run.sh": 0o555} {
+		if file, err := os.Stat(filepath.Join(files, name)); err != nil || file.Mode().Perm() != want {
+			t.Error(name, file, err)
+		}
 	}
 }

@@ -24,15 +24,17 @@ class WorkspaceStore {
     }
 
     void create(Workspace workspace) {
-        db.sql("insert into workspaces (id, name, url, branch, runner, idle_seconds, root, model) values (?, ?, ?, ?, ?, ?, ?, ?)")
+        db.sql("insert into workspaces (id, name, url, branch, runner, idle_seconds, root, model, skills)"
+                + " values (?, ?, ?, ?, ?, ?, ?, ?, ?)")
                 .params(workspace.id(), workspace.name(), workspace.url(), workspace.branch(), workspace.runner(),
-                        workspace.idleSeconds(), workspace.root(), workspace.model())
+                        workspace.idleSeconds(), workspace.root(), workspace.model(), String.join(",", workspace.skills()))
                 .update();
     }
 
     void change(UUID id, MachineSettings settings) {
-        db.sql("update workspaces set branch = ?, runner = ?, idle_seconds = ?, root = ?, model = ? where id = ?")
-                .params(settings.branch(), settings.runner(), settings.idleSeconds(), settings.root(), settings.model(), id)
+        db.sql("update workspaces set branch = ?, runner = ?, idle_seconds = ?, root = ?, model = ?, skills = ? where id = ?")
+                .params(settings.branch(), settings.runner(), settings.idleSeconds(), settings.root(), settings.model(),
+                        String.join(",", settings.skills()), id)
                 .update();
     }
 

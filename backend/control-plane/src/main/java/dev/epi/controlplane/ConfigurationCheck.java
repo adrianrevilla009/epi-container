@@ -22,6 +22,9 @@ class ConfigurationCheck {
 
     private static final JsonMapper JSON = new JsonMapper();
     private static final String MCP = ".mcp.json";
+    /** Where Claude Code and OpenCode look for a project's own skills. */
+    private static final List<String> SKILL_FOLDERS =
+            List.of(".claude/skills/", ".agents/skills/", ".opencode/skills/", ".opencode/skill/");
     private static final String CLAUDE = ".claude/settings.json";
 
     /**
@@ -43,8 +46,11 @@ class ConfigurationCheck {
         this.models = models;
     }
 
-    /** @param localOnly whether the machine will use only the person's own models */
-    Result check(String commit, Path project, boolean localOnly) {
+    /**
+     * @param localOnly whether the machine will use only the person's own models
+     * @param skills what the person ticked
+     */
+    Result check(String commit, Path project, boolean localOnly, List<String> skills) {
         List<String> problems = new ArrayList<>();
         List<String> warnings = new ArrayList<>();
         Map<String, String> files = ProjectArchive.read(project, Set.of(EpiConfigParser.FILE, DevContainer.FILE, MCP, CLAUDE));
@@ -71,6 +77,7 @@ class ConfigurationCheck {
         config[0].models().forEach(model -> attempt(problems, () -> models.checkedChoice(model)));
         // Only warnings, because a workspace can have a secret of its own.
         warnings.addAll(gateway.whatIsMissing(requests, null, localOnly));
+        warnings.addAll(aboutSkills(skills, requests, project));
         for (String name : List.of(MCP, CLAUDE)) {
             if (files.containsKey(name)) {
                 try {
@@ -108,6 +115,22 @@ class ConfigurationCheck {
         }
         specs.removeAll(ProjectArchive.read(project, Set.copyOf(specs)).keySet());
         return specs.stream().sorted().map(spec -> "An 'agent' step works on " + spec + ", which does not exist").toList();
+    }
+
+    private static List<String> aboutSkills(List<String> skills, EpiConfig.Requests requests, Path project) {
+        if (skills.isEmpty()) {
+            return List.of();
+        }
+        List<String> warnings = new ArrayList<>();
+        if (!requests.ai()) {
+            warnings.add("Skills are ticked, but the project does not ask for the AI, so nothing uses them");
+        }
+        Set<String> places = new HashSet<>();
+        skills.forEach(skill -> SKILL_FOLDERS.forEach(folder -> places.add(folder + skill + "/SKILL.md")));
+        ProjectArchive.read(project, places).keySet().stream().sorted().forEach(file -> warnings.add(
+                "The project has a skill of its own with the name of a ticked one: " + file
+                        + ". OpenCode then uses only the ticked one, and Claude Code offers both"));
+        return warnings;
     }
 
     /** MCP servers on the internet whose host the project does not ask for. */

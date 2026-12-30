@@ -297,8 +297,10 @@ is_state() { [ "$(state)" = "$1" ]; }
 inside() { epi ssh dev "$1" 2>"$work/ssh.log" || { cat "$work/ssh.log" >&2; fail "ssh: $1"; }; }
 
 step "a workspace is a machine to work in, over SSH"
-epi config save demo-machine https://git.test/demo.git --on "$where" --idle 20s --root >/dev/null
+epi config save demo-machine https://git.test/demo.git --on "$where" --idle 20s --root --skills grilling,find-bugs >/dev/null
+epi skills | grep "^  grilling " >/dev/null || fail "the skills are not listed"
 epi workspace create dev --config demo-machine --no-root --idle 25m >/dev/null
+if epi workspace edit dev --skills gone >/dev/null 2>&1; then fail "there is no such skill"; fi
 epi workspace edit dev --idle 20s >/dev/null
 [ "$(epi workspace list | awk '$1 == "dev" { print $3, $4 }')" = "$where 20s" ] || fail "the configuration was not used"
 epi config delete demo-machine
@@ -306,6 +308,8 @@ epi workspace start dev --approve >"$work/start.log" 2>&1 || { cat "$work/start.
 [ "$(inside 'pwd')" = /workspace ] || fail "not in the project"
 inside 'git log --oneline | grep -q "A demo project"' # a real clone, with its history
 inside 'echo kept >kept.txt'
+skills=$(inside 'for each in $(echo "$CLAUDE_CODE_PLUGIN_DIRS" | tr : " "); do ls "$each/skills"; done')
+[ "$skills" = $'grilling\nfind-bugs' ] || fail "expected the ticked skills, got: $skills"
 
 step "an app that runs inside opens with a link, and only with one"
 if epi preview dev 2>"$work/preview.log"; then fail "there is no app yet"; fi

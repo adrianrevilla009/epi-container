@@ -1,0 +1,2 @@
+# Their checksums are of the exact bytes
+backend/control-plane/src/main/resources/skills/** -text linguist-vendored
