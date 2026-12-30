@@ -24,6 +24,7 @@ public abstract class AgentRunner implements Runner {
 
     /** Project code can interfere with the agent, so what it says has limits. */
     private static final int MOST_PORTS = 50;
+    private static final int LARGEST_EDIT = 16 << 20;
 
     private final JsonMapper json = new JsonMapper();
 
@@ -70,6 +71,14 @@ public abstract class AgentRunner implements Runner {
                 new LimitedOutputStream(answer, 1 << 16), Duration.ofSeconds(20));
         return json.readTree(answer.toByteArray()).path("ports").valueStream()
                 .map(port -> port.asInt(0)).filter(port -> port > 0 && port <= 65535).limit(MOST_PORTS).toList();
+    }
+
+    @Override
+    public byte[] edit(String containerId, String action, byte[] request) {
+        var answer = new java.io.ByteArrayOutputStream();
+        call(containerId, new AgentRequest("POST", "/v1/editor/" + action, new ByteArrayInputStream(request), request.length),
+                new LimitedOutputStream(answer, LARGEST_EDIT), Duration.ofSeconds(30));
+        return answer.toByteArray();
     }
 
     protected final ExecAnswer newExecAnswer(OutputListener output) {

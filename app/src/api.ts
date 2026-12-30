@@ -182,6 +182,55 @@ export interface Workspace extends MachineSettings {
   problem: string | null;
 }
 
+export interface FileEntry {
+  name: string;
+  folder: boolean;
+}
+
+export interface Folder {
+  entries: FileEntry[];
+  /** There are too many to show. */
+  more: boolean;
+}
+
+export interface FileText {
+  text: string;
+  /** Says later whether somebody else has changed the file. */
+  version: string;
+}
+
+export interface Match {
+  path: string;
+  line: number;
+  column: number;
+  length: number;
+  text: string;
+}
+
+export interface Repository {
+  /** Empty for the project folder itself. */
+  path: string;
+  branch: string;
+  changes: { path: string; kind: "added" | "changed" | "deleted" }[];
+  more: boolean;
+}
+
+/** What the editor asks of a running workspace, and what it gets. */
+export interface FileActions {
+  look: [{ folders: string[]; files: string[] }, { folders: Record<string, Folder>; versions: Record<string, string> }];
+  read: [{ path: string }, FileText];
+  /** As the last commit has it. */
+  committed: [{ path: string }, FileText];
+  /** An empty version makes a new file. Nothing is written if the file has another version by now. */
+  write: [{ path: string; text: string; version: string }, { version: string; conflict?: undefined } | { conflict: true }];
+  create: [{ path: string; folder: boolean }, unknown];
+  move: [{ path: string; to: string }, unknown];
+  delete: [{ path: string }, unknown];
+  list: [object, { files: string[]; more: boolean }];
+  search: [{ text: string }, { matches: Match[]; more: boolean }];
+  changes: [object, { repositories: Repository[] }];
+}
+
 /** The project asks for something that nobody approved yet. */
 export class ApprovalNeeded extends Error {
   constructor(message: string, readonly requests: string[], readonly approvedBefore: string[]) {
@@ -271,6 +320,9 @@ export const api = {
   /** @returns an address that opens the web app on a port once */
   preview: async (name: string, port: number): Promise<string> =>
     (await (await call("POST", `/v1/workspaces/${name}/previews`, { port })).json()).url,
+  /** @param used whether a person did it, which keeps the workspace from stopping */
+  files: async <A extends keyof FileActions>(name: string, action: A, request: FileActions[A][0], used = true): Promise<FileActions[A][1]> =>
+    (await call("POST", `/v1/workspaces/${name}/files/${action}?used=${used}`, request)).json(),
   configurations: () => get<Configuration[]>("/v1/configurations"),
   saveConfiguration: (name: string, settings: SavedSettings) => call("PUT", `/v1/configurations/${name}`, settings),
   prebuild: async (name: string): Promise<Run> => (await call("POST", `/v1/configurations/${name}/prebuild`)).json(),

@@ -4,7 +4,7 @@ Everything about using, configuring and changing Epi. Change this guide in the s
 
 - [What Epi is](#what-epi-is)
 - [Install and start](#install-and-start)
-- [Your first workspace](#workspaces), the [preview of a web app](#preview-of-a-web-app) in it, and [prebuilt ones](#prebuilt-workspaces) that start sooner
+- [Your first workspace](#workspaces), its [editor](#editor-in-the-browser), the [preview of a web app](#preview-of-a-web-app) in it, and [prebuilt ones](#prebuilt-workspaces) that start sooner
 - [A project's files](#a-projects-files) and [features](#features)
 - [Runs](#runs), and [triggers](#triggers) that start them
 - [Secrets](#network-and-secrets)
@@ -66,7 +66,9 @@ bin/epi ssh demo                        # plain SSH; "-L 3000:localhost:3000" re
 bin/epi workspace stop demo
 ```
 
-**VS Code** (or another editor that connects over SSH): add the output of `bin/epi ssh-config demo` to `~/.ssh/config`, then connect to the host it names with the *Remote - SSH* extension. Connecting starts a stopped workspace. Set `remote.SSH.localServerDownload` to `always`, so VS Code's server is copied from your computer and not downloaded from inside. The image needs glibc and git, so not an Alpine image.
+To change files in the browser, use the [editor](#editor-in-the-browser).
+
+**VS Code** itself (or another editor that connects over SSH): add the output of `bin/epi ssh-config demo` to `~/.ssh/config`, then connect to the host it names with the *Remote - SSH* extension. Connecting starts a stopped workspace. Set `remote.SSH.localServerDownload` to `always`, so VS Code's server is copied from your computer and not downloaded from inside. The image needs glibc and git, so not an Alpine image.
 
 **Saved configurations.** Under **Configurations** you save a repository once, with its branch, its idle time and whether it gets root and Docker. Then choose it for each new workspace. In a terminal: `bin/epi config save shop https://github.com/you/shop-machine --idle 1h`, and then `bin/epi workspace create demo --config shop`. A workspace copies the settings when you create it, so changing or deleting a configuration does not change workspaces that exist.
 
@@ -82,13 +84,32 @@ A configuration can also keep [prebuilt workspaces](#prebuilt-workspaces) ready.
 
 **Change a workspace** with **Edit** while it is stopped, or with `bin/epi workspace edit demo --idle 2h`. It keeps its project folder and secrets, and the change applies at the next start. A new branch only decides which configuration files the machine is made from: the project folder stays on the branch that it was on. The address can't be changed, because the project folder came from it.
 
-- **Idle** means that no SSH connection is open, no [preview](#preview-of-a-web-app) asked for anything, and nothing was typed or printed in a terminal for the time you set. A page that only shows a quiet terminal does not count.
+- **Idle** means that no SSH connection is open, no [preview](#preview-of-a-web-app) asked for anything, nobody used the [editor](#editor-in-the-browser), and nothing was typed or printed in a terminal for the time you set. A page that only shows a quiet terminal or an open file does not count.
 - **What is kept** between starts is the project folder, `/workspace`, with its git history. Everything else is lost, also the home folder, so a login or shell history there is gone after a stop.
 - **Changes to the configuration** in the repository apply at the next start, also those to the Dockerfile and its files. The project folder keeps your version of the files, so `git pull` there brings them up to date.
 - **Git push** works from inside if you added a `GIT_TOKEN_…` secret (below). The container only sees a placeholder.
 - A workspace stops by itself, and keeps its project folder, after 7 days at the latest, or after somewhat less than 8 hours on AWS, which ends every MicroVM then. Start it again to go on.
 
 A workspace needs only `.devcontainer/devcontainer.json`. Add `.epi/epi.yaml` for `resources`, `requests` and `hooks`. Claude Code finds its own files (`CLAUDE.md`, `.claude/`, `.mcp.json`) in the project folder.
+
+### Editor in the browser
+
+**Open the editor** on a running workspace's page shows its project folder in an editor made from the same parts as VS Code (Monaco), with colours for common languages, find and replace, and several cursors. Nothing is installed in the workspace, so it works with every image.
+
+| Part | What it does |
+| --- | --- |
+| **Files** | Open, create, rename and delete. A new file's path can have new folders in it |
+| **Search** | Finds a text in all files. Capital letters make no difference |
+| **Changes** | What is different from the last commit, in each git repository of the project folder, side by side. You can edit there too. Handy to review what an AI did. It needs `git` in the image |
+| **Terminal** | The terminal `main` below the file. Commit and push there |
+
+`Ctrl+S` saves, `Ctrl+P` finds a file by its name, `Ctrl+Shift+F` searches in files and `F1` lists all commands. On a Mac, use `Cmd` for `Ctrl`.
+
+- **Files that change meanwhile**, because an AI or a command works on them, are shown anew within seconds. If you typed something in one that is not saved, Epi keeps yours and asks: compare the two, take the new one, or replace it with yours. Saving never silently overwrites what somebody else wrote.
+- **What is not saved** exists only in this browser tab. It survives a visit to Epi's other pages and a stop of the workspace, but not closing or reloading the tab, which the browser warns about.
+- **Typing keeps the workspace running**, like saving and searching. Only looking at a file does not.
+- **Limits.** It opens text in UTF-8 up to 2 MB, and nothing outside `/workspace`. Search skips files over 1 MB, stops after 500 lines, and, like finding files by name, leaves out what `.gitignore` names. Repositories are found up to 4 folders deep.
+- It has no VS Code extensions, no debugger, and no knowledge of a language beyond its colours (JSON is also checked). For those, connect VS Code itself, as above.
 
 ### Preview of a web app
 
@@ -523,6 +544,7 @@ The app and CLI use this API on `http://127.0.0.1:7600`. Send `Authorization: Be
 | `GET`, `PUT`, `DELETE /v1/budgets` | Monthly budgets: `workspace` (none for everything), `dollars` and `stops` |
 | `GET /v1/alerts`, `POST /v1/alerts/seen`, `POST /v1/alerts/test` | The newest alerts, mark them as seen up to `newest`, and send a test |
 | `POST /v1/workspaces/{name}/start`, `/stop` | Start and stop it |
+| `POST /v1/workspaces/{name}/files/{action}` | The editor's access to the project folder while it runs: `look`, `read`, `committed`, `write`, `create`, `move`, `delete`, `list`, `search` or `changes`. With `?used=false` it does not count as use |
 | `GET /v1/workspaces/{name}/ports` | The ports on which something listens in it, while it runs |
 | `POST /v1/workspaces/{name}/previews` | A link that opens the web app on a `port` once |
 | `GET`, `PUT`, `DELETE /v1/secrets` | Names of secrets, set and remove. Values are never returned |
@@ -581,6 +603,7 @@ Runs then go on while your computer is off. `connect` needs [AWS's plugin for tu
 | `does not show this` for a trigger | The address is wrong, or the token can't read issues and pull requests. See [triggers](#triggers) |
 | A trigger does not start | `bin/epi trigger list` says why. Epi must be running |
 | `No prebuilt project folder is ready` in a workspace's log | The newest commit is not prebuilt yet, or that failed: see the configuration's card or `bin/epi config list`. The workspace started the normal way |
+| `was started by an older Epi, without the editor` | Stop the workspace and start it again |
 | `No web app answers on port` in a preview | The app has stopped, or is still starting. Look at its terminal, then reload |
 | `This preview is private` | Open it from the workspace's page again: the 12 hours are over, you logged out, or Epi restarted |
 | The app does not open | `bin/epi-server logs`, and use a fresh link from `bin/epi app` |
@@ -589,7 +612,7 @@ Runs then go on while your computer is off. `connect` needs [AWS's plugin for tu
 
 | Folder | What it is |
 | --- | --- |
-| `agent/` | The small Go program inside each container that runs the steps, keeps the terminals, serves SSH and passes previews on |
+| `agent/` | The small Go program inside each container that runs the steps, keeps the terminals, serves SSH, passes previews on and reads and writes files for the editor |
 | `backend/schema/` | Reads and checks the project's files |
 | `backend/runner/` | The runner interface and its Docker and AWS versions, with tests that both must pass |
 | `backend/control-plane/` | The backend: API, run states, logs and cleanup |
