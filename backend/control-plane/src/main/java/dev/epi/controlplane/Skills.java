@@ -130,9 +130,10 @@ class Skills {
                 String description = "Skills from github.com/" + sources.get(source).repository();
                 placed.put(plugin + "/.claude-plugin/plugin.json", new JsonMapper().writeValueAsBytes(Map.of(
                         "name", source, "version", sources.get(source).commit(), "description", description)));
-                byte[] licence = files.get(source + "/LICENSE");
-                if (licence != null) {
-                    placed.put(plugin + "/LICENSE", licence);
+                for (String text : List.of("LICENSE", "NOTICE")) {
+                    if (files.containsKey(source + "/" + text)) {
+                        placed.put(plugin + "/" + text, files.get(source + "/" + text));
+                    }
                 }
             }
             below(source + "/" + name + "/").forEach((file, content) ->

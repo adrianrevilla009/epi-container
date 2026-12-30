@@ -13,7 +13,7 @@ import (
 const filesDirectory = "/epi/files"
 
 // maxSetup leaves room for all the skills that Epi offers.
-const maxSetup = 16 << 20
+const maxSetup = 32 << 20
 
 type setupRequest struct {
 	Env                map[string]string `json:"env"`

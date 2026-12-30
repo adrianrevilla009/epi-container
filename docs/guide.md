@@ -93,27 +93,39 @@ A workspace needs only `.devcontainer/devcontainer.json`. Add `.epi/epi.yaml` fo
 
 ### Skills for the AI
 
-A skill is a set of instructions that an AI program reads when a task fits it, such as how to look for the cause of a bug or how to write a Spring test. Epi brings copies of 95 from popular public repositories. Tick those you want under **Skills for the AI**, when you save a configuration or a workspace. In a terminal:
+A skill is a set of instructions that an AI program reads when a task fits it, such as how to look for the cause of a bug or how to write a Spring test. Epi brings copies of almost 800 from 46 public repositories, most of them popular ones or those of the maker of a product. Tick those you want under **Skills for the AI**, when you save a configuration or a workspace. In a terminal:
 
 ```sh
-bin/epi skills                                      # all of them, with what they are for
+bin/epi skills spring security                      # those with these words. Without words, all of them
 bin/epi config save shop https://github.com/you/shop-machine --skills java-junit,find-bugs
 bin/epi workspace edit demo --skills java-junit     # replaces the list. --skills "" removes all
 ```
 
-| Group | Skills |
+| Group | For example |
 | --- | --- |
-| Working method | `systematic-debugging`, `diagnosing-bugs`, `test-driven-development`, `verification-before-completion`, `find-bugs`, `code-simplification`, `source-driven-development`, `writing-plans`, `executing-plans`, `subagent-driven-development`, `dispatching-parallel-agents`, `requesting-code-review`, `receiving-code-review`, `using-git-worktrees`, `finishing-a-development-branch`, `handoff` |
-| Planning and design | `grilling`, `spec-driven-development`, `domain-modeling`, `codebase-design`, `improve-codebase-architecture`, `api-and-interface-design`, `openapi-spec-generation`, `deprecation-and-migration`, `prototype`, `research` |
-| Writing | `documentation-and-adrs`, `doc-coauthoring`, `pr-writer`, `agents-md`, `writing-for-agents`, `postmortem-writing` |
-| Java and Spring | `java-code-review`, `java-junit`, `jspecify`, `spring-boot`, `layered-architecture`, `hexagonal-architecture`, `rest-api-conventions`, `problem-details-rfc9457`, `openapi-first`, `http-interface-clients`, `spring-data-jpa`, `transactional-patterns`, `flyway-migrations`, `database-performance`, `spring-data-redis`, `testing-pyramid`, `configuration-properties`, `scheduled-tasks`, `resilience-retry`, `event-driven-messaging`, `outbox-pattern`, `virtual-threads`, `jvm-diagnostics`, `production-observability`, `spring-security-jwt`, `spring-security-review`, `spring-boot-migration` |
-| Databases | `postgresql-table-design`, `postgresql-code-review`, `sql-optimization-patterns` |
-| Web | `frontend-design`, `react-best-practices`, `composition-patterns`, `typescript-advanced-types`, `javascript-testing-patterns`, `e2e-testing-patterns`, `webapp-testing`, `accessibility-engineering`, `performance-optimization` |
-| Infrastructure | `multi-stage-dockerfile`, `k8s-manifest-generator`, `helm-chart-scaffolding`, `gitops-workflow`, `ci-cd-and-automation`, `terraform-style-guide`, `terraform-test`, `refactor-module`, `terraform-search-import` |
-| Monitoring | `observability-and-instrumentation`, `prometheus-configuration`, `grafana-dashboards`, `slo-implementation` |
-| Security | `security-and-hardening`, `security-threat-model`, `differential-review`, `gha-security-review`, `k8s-security-policies` |
-| Other languages | `go-concurrency-patterns`, `bash-defensive-patterns`, `python-testing-patterns`, `uv-package-manager`, `property-based-testing` |
-| AI tools | `mcp-builder` |
+| Working method | `systematic-debugging`, `diagnosing-bugs`, `test-driven-development` |
+| Planning and design | `grilling`, `prd`, `cqrs-implementation` |
+| Git and GitHub | `git-advanced-workflows`, `github-actions-hardening`, `changelog-generator` |
+| Testing | `playwright-expert`, `k6-trend-analysis`, `testing-strategy` |
+| Writing | `documentation-and-adrs`, `doc-coauthoring`, `pr-writer` |
+| Java and Spring | `java-junit`, `spring-boot-testing`, `spring-boot-4-migration` |
+| Quarkus and Micronaut | `401-frameworks-quarkus-core`, `402-frameworks-quarkus-rest`, `404-frameworks-quarkus-security` |
+| Databases | `postgresql-table-design`, `elasticsearch-esql`, `redis-core` |
+| Web | `frontend-design`, `react-best-practices`, `vue` |
+| Infrastructure | `multi-stage-dockerfile`, `helm-charts`, `terraform-style-guide` |
+| AWS | `aws-cdk`, `aws-compute`, `aws-messaging-and-streaming` |
+| Google Cloud and Azure | `cloud-run-basics`, `gke-networking`, `azure-static-web-apps` |
+| Monitoring | `observability-and-instrumentation`, `prometheus-configuration`, `grafana-dashboards` |
+| Security | `security-threat-model`, `secret-scanning`, `semgrep-rule-creator` |
+| Python | `async-python-patterns`, `fastapi-templates`, `python-anti-patterns` |
+| Go | `golang-code-style`, `golang-concurrency`, `golang-data-structures` |
+| .NET | `dotnet-webapi`, `optimizing-ef-core-queries`, `analyzing-dotnet-performance` |
+| Mobile and Kotlin | `kotlin-patterns`, `swiftui`, `expo-router` |
+| Other languages | `bash-defensive-patterns`, `rust-async-patterns`, `shellcheck-configuration` |
+| Data | `airflow-dag-patterns`, `data-quality-frameworks`, `dbt-transformation-patterns` |
+| AI tools | `mcp-builder`, `rag-implementation`, `llm-evaluation` |
+| Product and business | `write-spec`, `sprint-planning`, `roadmap-update` |
+| Games | `game-ai`, `game-feel`, `game-ui-ux` |
 
 - **Nothing is ticked** until you do it. A workspace copies the ticks of its configuration, and a change applies at the next start.
 - **Your project stays as it is.** The skills are in `/epi/files/skills`, read-only and outside of `/workspace`, so git never sees them. The skills in the project's own `.claude/skills` keep working beside them.
@@ -124,9 +136,9 @@ bin/epi workspace edit demo --skills java-junit     # replaces the list. --skill
 - **Only workspaces get them**, not the agent steps of [runs](#runs).
 - **What a skill needs is not added**: a program must be in the image, and a host under `requests.network`. Nothing in a skill can widen what the workspace may reach.
 
-**Can they be trusted?** A skill can tell the AI to do anything that the AI can do in that workspace, so treat it like code of others. Epi never downloads one while you work: they are part of Epi, each from a fixed commit with a checksum, and an update is a pull request that shows every changed line. Before they were added, all their scripts were read, and every file was searched for uploads, tracking, use of secrets, hidden characters and orders to hide something from you. The texts themselves were only searched, not all read from start to end, so read a skill (its link is beside it) before you use it for something important. Epi refuses to start with a skill that has hooks, gives itself permission for tools, runs commands when it is loaded, has files that are not text, or doesn't match its checksum.
+**Can they be trusted?** A skill can tell the AI to do anything that the AI can do in that workspace, so treat it like code of others. Epi never downloads one while you work: they are part of Epi, each from a fixed commit with a checksum, and an update is a pull request that shows every changed line. Before they were added, all their scripts were read, most have none, and every file was searched for uploads, tracking, use of secrets, hidden characters and orders to hide something from you. The texts themselves were only searched, not all read from start to end, so read a skill (its link is beside it) before you use it for something important. Epi refuses to start with a skill that has hooks, gives itself permission for tools, runs commands when it is loaded, has files that are not text, or doesn't match its checksum.
 
-**Where they are from:** [obra/superpowers](https://github.com/obra/superpowers) (MIT), [mattpocock/skills](https://github.com/mattpocock/skills) (MIT), [anthropics/skills](https://github.com/anthropics/skills) (Apache-2.0), [addyosmani/agent-skills](https://github.com/addyosmani/agent-skills) (MIT), [getsentry/skills](https://github.com/getsentry/skills) (Apache-2.0), [hashicorp/agent-skills](https://github.com/hashicorp/agent-skills) (MPL-2.0), [sivaprasadreddy/sivalabs-agent-skills](https://github.com/sivaprasadreddy/sivalabs-agent-skills) (MIT), [rrezartprebreza/spring-boot-skills](https://github.com/rrezartprebreza/spring-boot-skills) (MIT), [vercel-labs/agent-skills](https://github.com/vercel-labs/agent-skills) (MIT), [wshobson/agents](https://github.com/wshobson/agents) (MIT), [trailofbits/skills](https://github.com/trailofbits/skills) (CC-BY-SA-4.0), [openai/skills](https://github.com/openai/skills) (Apache-2.0), [github/awesome-copilot](https://github.com/github/awesome-copilot) (MIT). Each source's licence is next to its skills. Epi changes two things in the copies: `allowed-tools` is removed, so that a skill can't skip the AI program's questions, and `name` is always the name of its folder.
+**Where they are from:** [obra/superpowers](https://github.com/obra/superpowers) (MIT), [mattpocock/skills](https://github.com/mattpocock/skills) (MIT), [anthropics/skills](https://github.com/anthropics/skills) (Apache-2.0), [addyosmani/agent-skills](https://github.com/addyosmani/agent-skills) (MIT), [getsentry/skills](https://github.com/getsentry/skills) (Apache-2.0), [hashicorp/agent-skills](https://github.com/hashicorp/agent-skills) (MPL-2.0), [sivaprasadreddy/sivalabs-agent-skills](https://github.com/sivaprasadreddy/sivalabs-agent-skills) (MIT), [rrezartprebreza/spring-boot-skills](https://github.com/rrezartprebreza/spring-boot-skills) (MIT), [vercel-labs/agent-skills](https://github.com/vercel-labs/agent-skills) (MIT), [wshobson/agents](https://github.com/wshobson/agents) (MIT), [trailofbits/skills](https://github.com/trailofbits/skills) (CC-BY-SA-4.0), [openai/skills](https://github.com/openai/skills) (Apache-2.0), [github/awesome-copilot](https://github.com/github/awesome-copilot) (MIT), [Jeffallan/claude-skills](https://github.com/Jeffallan/claude-skills) (MIT), [affaan-m/ECC](https://github.com/affaan-m/ECC) (MIT), [jabrena/plinth](https://github.com/jabrena/plinth) (Apache-2.0), [apollographql/skills](https://github.com/apollographql/skills) (MIT), [BagelHole/DevOps-Security-Agent-Skills](https://github.com/BagelHole/DevOps-Security-Agent-Skills) (MIT), [decebals/claude-code-java](https://github.com/decebals/claude-code-java) (MIT), [grafana/skills](https://github.com/grafana/skills) (Apache-2.0), [callstackincubator/agent-skills](https://github.com/callstackincubator/agent-skills) (MIT), [anthropics/knowledge-work-plugins](https://github.com/anthropics/knowledge-work-plugins) (Apache-2.0), [supabase/agent-skills](https://github.com/supabase/agent-skills) (MIT), [timescale/pg-aiguide](https://github.com/timescale/pg-aiguide) (Apache-2.0), [redis/agent-skills](https://github.com/redis/agent-skills) (MIT), [ClickHouse/agent-skills](https://github.com/ClickHouse/agent-skills) (Apache-2.0), [elastic/agent-skills](https://github.com/elastic/agent-skills) (Apache-2.0), [mongodb/agent-skills](https://github.com/mongodb/agent-skills) (Apache-2.0), [antfu/skills](https://github.com/antfu/skills) (MIT), [vuejs-ai/skills](https://github.com/vuejs-ai/skills) (MIT), [addyosmani/web-quality-skills](https://github.com/addyosmani/web-quality-skills) (MIT), [stripe/ai](https://github.com/stripe/ai) (MIT), [firebase/agent-skills](https://github.com/firebase/agent-skills) (Apache-2.0), [pulumi/agent-skills](https://github.com/pulumi/agent-skills) (Apache-2.0), [cloudflare/skills](https://github.com/cloudflare/skills) (Apache-2.0), [aws/agent-toolkit-for-aws](https://github.com/aws/agent-toolkit-for-aws) (Apache-2.0), [google/skills](https://github.com/google/skills) (Apache-2.0), [microsoft/azure-skills](https://github.com/microsoft/azure-skills) (MIT), [samber/cc-skills-golang](https://github.com/samber/cc-skills-golang) (MIT), [dotnet/skills](https://github.com/dotnet/skills) (MIT), [Kotlin/kotlin-agent-skills](https://github.com/Kotlin/kotlin-agent-skills) (Apache-2.0), [expo/skills](https://github.com/expo/skills) (MIT), [astronomer/agents](https://github.com/astronomer/agents) (Apache-2.0), [huggingface/skills](https://github.com/huggingface/skills) (Apache-2.0), [coreyhaines31/marketingskills](https://github.com/coreyhaines31/marketingskills) (MIT), [gamedev-skills/awesome-gamedev-agent-skills](https://github.com/gamedev-skills/awesome-gamedev-agent-skills) (Apache-2.0). Each source's licence is next to its skills. Epi changes two things in the copies: `allowed-tools` is removed, so that a skill can't skip the AI program's questions, and `name` is always the name of its folder.
 
 ### Preview of a web app
 
@@ -428,7 +440,7 @@ It misses what is new or worded differently: when it knew the fingerprints of on
 | `epi resume <run>` | Continues a paused run |
 | `epi destroy <run>` | Stops a run and destroys its container |
 | `epi config save <name> <git address>` | Adds or replaces a configuration. `--branch`, `--on`, `--idle 30m`, `--model`, `--root`, `--skills a,b`. `--prebuild` keeps [prebuilt workspaces](#prebuilt-workspaces) ready, `--approve` approves for it without asking |
-| `epi skills` | Shows the [skills](#skills-for-the-ai) that a workspace can get |
+| `epi skills [words]` | Shows the [skills](#skills-for-the-ai) that a workspace can get, or those with all of the words |
 | `epi config list` | Shows your configurations |
 | `epi config check <name or git address>` | Says what is wrong with its files. `--build` also tries to make the machine, `--approve` approves without asking. Options of `config save` win over the saved ones |
 | `epi config prebuild <name>` | Makes a new prebuilt project folder now. `--approve` approves without asking |

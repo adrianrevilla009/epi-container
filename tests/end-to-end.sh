@@ -298,7 +298,7 @@ inside() { epi ssh dev "$1" 2>"$work/ssh.log" || { cat "$work/ssh.log" >&2; fail
 
 step "a workspace is a machine to work in, over SSH"
 epi config save demo-machine https://git.test/demo.git --on "$where" --idle 20s --root --skills grilling,find-bugs >/dev/null
-epi skills | grep "^  grilling " >/dev/null || fail "the skills are not listed"
+epi skills hard questions | grep "^  grilling " >/dev/null || fail "the skills are not listed"
 epi workspace create dev --config demo-machine --no-root --idle 25m >/dev/null
 if epi workspace edit dev --skills gone >/dev/null 2>&1; then fail "there is no such skill"; fi
 epi workspace edit dev --idle 20s >/dev/null
