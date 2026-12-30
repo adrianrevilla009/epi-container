@@ -78,11 +78,21 @@ public final class Obfuscator {
         HttpServer server = HttpServer.create(address, 0);
         server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
         server.createContext("/", exchange -> {
+            var measured = new Measured();
+            String run = exchange.getRequestHeaders().getFirst(RUN);
             try {
-                handle(exchange);
+                if (run == null) {
+                    refuse(exchange, 403, "this request did not come through the gateway");
+                    return;
+                }
+                handle(exchange, run, measured);
+            } catch (CallerGone e) {
+                measured.failed(Measured.By.CALLER, "stopped");
             } catch (IOException | RuntimeException e) {
                 // Without the message, which could repeat a part of the request.
                 System.err.println("An AI request failed: " + e.getClass().getName());
+                measured.failed(measured.isSent() ? Measured.By.PROVIDER : Measured.By.EPI,
+                        measured.isSent() ? "broken_answer" : "internal");
                 if (exchange.getResponseCode() == -1) {
                     refuse(exchange, 502, "the AI request failed");
                 }
@@ -90,20 +100,52 @@ public final class Obfuscator {
                 Thread.currentThread().interrupt();
             } finally {
                 exchange.close(); // only now, or the refusal would never arrive
+                if (run != null) {
+                    tell("requests", measured.report(run, exchange.getRequestURI().toString()));
+                }
             }
         });
         server.start();
         return server;
     }
 
-    private void handle(HttpExchange exchange) throws IOException, InterruptedException {
-        String run = exchange.getRequestHeaders().getFirst(RUN);
-        if (run == null) {
-            refuse(exchange, 403, "this request did not come through the gateway");
-            return;
+    /** The program in the container closed the connection, for example because a person pressed Escape. */
+    private static final class CallerGone extends IOException {
+        private CallerGone(IOException cause) {
+            super(cause);
         }
+    }
+
+    /** An answer's way back. What fails here is not the provider's fault. */
+    private static final class ToCaller extends java.io.FilterOutputStream {
+
+        private ToCaller(OutputStream out) {
+            super(out);
+        }
+
+        @Override
+        public void write(byte[] bytes, int from, int length) throws IOException {
+            try {
+                out.write(bytes, from, length);
+            } catch (IOException e) {
+                throw new CallerGone(e);
+            }
+        }
+
+        @Override
+        public void flush() throws IOException {
+            try {
+                out.flush();
+            } catch (IOException e) {
+                throw new CallerGone(e);
+            }
+        }
+    }
+
+    private void handle(HttpExchange exchange, String run, Measured measured) throws IOException, InterruptedException {
         byte[] body = exchange.getRequestBody().readNBytes(MAX_REQUEST + 1);
         if (body.length > MAX_REQUEST) {
+            measured.failed(Measured.By.EPI, "too_large");
             refuse(exchange, 413, "the AI request is too large");
             return;
         }
@@ -115,10 +157,13 @@ public final class Obfuscator {
             try {
                 ObjectNode request = (ObjectNode) Messages.JSON.readTree(body);
                 model = request.path("model").asString(model);
+                measured.model = model;
                 Map<String, Integer> signs = blocking ? Guard.signsAnywhere(request) : Guard.signs(request);
+                measured.signs = signs.size();
                 if (!signs.isEmpty()) {
                     tell("warnings", Map.of("run", run, "signs", signs, "blocked", blocking));
                     if (blocking) {
+                        measured.failed(Measured.By.EPI, "prompt_injection");
                         refuse(exchange, 400, "Epi blocked this AI request, because it looks like a prompt injection: "
                                 + String.join(", ", signs.keySet()) + ". Start a new conversation to go on.");
                         return;
@@ -131,43 +176,55 @@ public final class Obfuscator {
                 messages.hide(request);
                 body = Messages.JSON.writeValueAsBytes(request);
             } catch (JacksonException | ClassCastException e) {
+                measured.failed(Measured.By.EPI, "unreadable");
                 refuse(exchange, 400, "the AI request is not a JSON object");
                 return;
             }
+            measured.hidden = placeholders.counts();
             report(run, placeholders);
         } else {
             route = route(run, model);
         }
+        if (route.name() != null) {
+            measured.model = route.name();
+            measured.own = true;
+        }
         if (route.refused() != null) {
+            measured.failed(Measured.By.EPI, "not_allowed");
             refuse(exchange, 403, route.refused());
             return;
         }
         if (route.url() == null && report != null && !exchange.getRequestHeaders().containsKey(API_KEY)) {
+            measured.failed(Measured.By.EPI, "no_key");
             refuse(exchange, 403, "there is no ANTHROPIC_API_KEY. Add it as a secret, or use one of your own models");
             return;
         }
         HttpResponse<InputStream> answer;
+        measured.sent();
         try {
             answer = http.send(forward(exchange, body, route), BodyHandlers.ofInputStream());
         } catch (ConnectException e) {
+            measured.failed(Measured.By.PROVIDER, "unreachable");
             refuse(exchange, 502, route.name() == null ? "the AI provider can't be reached"
                     : "your model " + route.name() + " can't be reached. Is its server running?");
             return;
         }
+        measured.answered(answer.statusCode());
         answer.headers().map().forEach((name, values) -> {
             if (!name.startsWith(":") && !NOT_PASSED_BACK.contains(name.toLowerCase())) {
                 exchange.getResponseHeaders().put(name, values);
             }
         });
         var usage = new Usage(model, route.name());
+        measured.usage = usage;
         try (InputStream from = answer.body()) {
             if (answer.headers().firstValue("Content-Type").orElse("").startsWith("text/event-stream")) {
-                exchange.sendResponseHeaders(answer.statusCode(), 0);
-                restoreStream(from, exchange.getResponseBody(), messages, usage);
+                begin(exchange, answer.statusCode(), 0);
+                restoreStream(from, new ToCaller(exchange.getResponseBody()), messages, usage, measured);
             } else {
-                byte[] restored = restore(from.readAllBytes(), messages, usage);
-                exchange.sendResponseHeaders(answer.statusCode(), restored.length == 0 ? -1 : restored.length);
-                exchange.getResponseBody().write(restored);
+                byte[] restored = restore(from.readAllBytes(), messages, usage, measured);
+                begin(exchange, answer.statusCode(), restored.length == 0 ? -1 : restored.length);
+                new ToCaller(exchange.getResponseBody()).write(restored);
             }
         } finally {
             // Also when the caller went away: the provider counts what it sent.
@@ -175,6 +232,14 @@ public final class Obfuscator {
             if (!used.isEmpty()) {
                 tell("usage", used);
             }
+        }
+    }
+
+    private static void begin(HttpExchange exchange, int status, long length) throws CallerGone {
+        try {
+            exchange.sendResponseHeaders(status, length);
+        } catch (IOException e) {
+            throw new CallerGone(e);
         }
     }
 
@@ -195,12 +260,13 @@ public final class Obfuscator {
         return request.build();
     }
 
-    private static byte[] restore(byte[] answer, Messages messages, Usage usage) {
+    private static byte[] restore(byte[] answer, Messages messages, Usage usage, Measured measured) {
         try {
             JsonNode json = Messages.JSON.readTree(answer);
             if (json == null || json.isMissingNode()) {
                 return answer;
             }
+            measured.read(json);
             usage.read(json);
             return Messages.JSON.writeValueAsBytes(messages.restore(json));
         } catch (JacksonException notJson) {
@@ -209,7 +275,7 @@ public final class Obfuscator {
     }
 
     /** Server-sent events. The API puts the data of each event on one line. */
-    static void restoreStream(InputStream from, OutputStream to, Messages messages, Usage usage) throws IOException {
+    static void restoreStream(InputStream from, OutputStream to, Messages messages, Usage usage, Measured measured) throws IOException {
         var lines = new BufferedReader(new InputStreamReader(from, StandardCharsets.UTF_8));
         for (String line = lines.readLine(); line != null; line = lines.readLine()) {
             if (line.startsWith("event:")) {
@@ -222,6 +288,7 @@ public final class Obfuscator {
                 continue;
             }
             JsonNode event = Messages.JSON.readTree(line.substring("data:".length()));
+            measured.read(event);
             usage.read(event);
             for (JsonNode restored : messages.restoreEvent(event)) {
                 String text = "event: " + restored.path("type").asString("message") + "\ndata: "

@@ -1,11 +1,6 @@
 package dev.epi.controlplane;
 
-import java.time.DateTimeException;
 import java.time.Instant;
-import java.time.ZoneId;
-import java.time.ZoneOffset;
-import java.time.ZonedDateTime;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -61,23 +56,9 @@ class HealthController {
     /** @param zone where a day begins for the person */
     @GetMapping("/v1/health/history")
     History history(@RequestParam(defaultValue = "1") int days, @RequestParam(defaultValue = "UTC") String zone) {
-        if (days < 1 || days > 90) {
-            throw new BadRequestException("'days' is between 1 and 90");
-        }
-        ChronoUnit unit = days == 1 ? ChronoUnit.HOURS : ChronoUnit.DAYS;
-        ZonedDateTime current;
-        try {
-            current = ZonedDateTime.now(ZoneId.of(zone)).truncatedTo(unit);
-        } catch (DateTimeException e) {
-            throw new BadRequestException("There is no time zone '" + zone + "'");
-        }
-        int count = days == 1 ? 24 : days;
-        List<Instant> limits = new ArrayList<>();
-        for (int i = count - 1; i >= -1; i--) {
-            limits.add(current.minus(i, unit).toInstant());
-        }
-        Instant since = limits.getFirst();
-        var from = since.atOffset(ZoneOffset.UTC);
+        TimeSlots times = TimeSlots.last(days, zone);
+        Instant since = times.from(0);
+        var from = times.since();
 
         List<Ended> ended = db.sql("select finished_at as at, outcome from runs where finished_at >= ?").param(from)
                 .query(Ended.class).list();
@@ -98,9 +79,9 @@ class HealthController {
                 """).params(from, from).query(Span.class).list();
 
         List<Slot> slots = new ArrayList<>();
-        for (int i = 0; i < count; i++) {
-            Instant start = limits.get(i);
-            Instant end = limits.get(i + 1);
+        for (int i = 0; i < times.count(); i++) {
+            Instant start = times.from(i);
+            Instant end = times.to(i);
             slots.add(new Slot(start, end, count(ended, Outcome.SUCCEEDED, start, end), count(ended, Outcome.FAILED, start, end),
                     count(ended, Outcome.CANCELLED, start, end),
                     middle(started.stream().filter(each -> isIn(each.at(), start, end)).toList()), atOnce(spans, start, end)));

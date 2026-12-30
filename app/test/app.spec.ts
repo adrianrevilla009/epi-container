@@ -155,6 +155,22 @@ test("how Epi is", async ({ page }) => {
   await expect(page.getByRole("row")).not.toHaveCount(0);
 });
 
+test("what went through the gateway", async ({ page }) => {
+  await whenNetworkIsStill(() => page.goto("/"));
+  await page.getByLabel("Token").fill(process.env.EPI_TOKEN!);
+  await page.getByRole("button", { name: "Log in" }).click();
+  await page.getByRole("link", { name: "Health" }).click();
+  await page.getByRole("link", { name: "Middleware" }).click();
+  await expect(page.getByRole("heading", { name: "AI requests" })).toBeVisible();
+  await expect(page.locator(".chart")).toHaveCount(6);
+  await expect(page.getByRole("row", { name: /^Until the first word .*\d m?s/ })).toBeVisible();
+  await expect(page.getByRole("row", { name: /^unapproved\.test 0 [1-9]/ })).toBeVisible();
+  await page.locator(".chart").nth(1).locator(".column").last().hover();
+  await expect(page.locator(".tip")).toContainText("Median");
+  await page.getByLabel("Last").selectOption("7 days");
+  await expect(page.locator(".chart").first().locator(".column")).toHaveCount(7);
+});
+
 test("a trigger", async ({ page }) => {
   await whenNetworkIsStill(() => page.goto("/"));
   await page.getByLabel("Token").fill(process.env.EPI_TOKEN!);

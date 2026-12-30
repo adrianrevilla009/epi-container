@@ -118,6 +118,8 @@ class ControlPlaneTest {
     @Autowired Tools tools;
     @Autowired ConfigurationCheck check;
     @Autowired TriggerStore triggerStore;
+    @Autowired Traffic traffic;
+    @Autowired TrafficController traffics;
     @Autowired PrebuildStore prebuildStore;
     @Autowired WorkspaceStore workspaceStore;
     @Autowired EpiProperties properties;
@@ -452,17 +454,21 @@ class ControlPlaneTest {
         String token = logOf(run).replaceAll("(?s).*http://epi:(\\w+)@.*", "$1");
         String placeholder = logOf(run).replaceAll("(?s).*(epi-secret-\\w+).*", "$1");
 
-        assertThat(gateway.authorizeHost(token, "one.test", 443)).isEqualTo(new Gateway.HostDecision(true, null, Map.of()));
+        assertThat(gateway.authorizeHost(token, "one.test", 443)).isEqualTo(new Gateway.HostDecision(true, null, run.id(), Map.of()));
         assertThat(gateway.authorizeHost(token, "two.test", 443).secrets()).isEqualTo(Map.of(placeholder, "real-token"));
         db.sql("update runs set state = 'PROVISIONING' where id = ?").param(run.id()).update();
         assertThat(gateway.authorizeHost(token, "two.test", 443)).as("while the image is built")
-                .isEqualTo(new Gateway.HostDecision(true, null, Map.of()));
+                .isEqualTo(new Gateway.HostDecision(true, null, run.id(), Map.of()));
         db.sql("update runs set state = 'RUNNING' where id = ?").param(run.id()).update();
         assertThat(gateway.authorizeHost(token, "three.test", 443).allowed()).isFalse();
         assertThat(gateway.authorizeHost("wrong", "one.test", 443).allowed()).isFalse();
         assertThat(gateway.authorizeAi(token, "POST", "/v1/messages")).isEmpty(); // not requested
         assertThat(audit.of(run.id())).filteredOn(entry -> !entry.allowed())
                 .extracting(Audit.Entry::target).containsExactly("three.test:443", "POST /v1/messages");
+        assertThat(db.sql("select host from connections where run_id = ? and outcome = 'BLOCKED'").param(run.id())
+                .query(String.class).list()).containsExactly("three.test");
+        assertThat(db.sql("select error from ai_requests where run_id = ?").param(run.id()).query(String.class).list())
+                .containsExactly("not_allowed");
 
         runs.cancel(run.id());
         waitUntilOver(run);
@@ -1304,7 +1310,7 @@ class ControlPlaneTest {
     @Test
     void triesThePartsOfEpi() throws Exception {
         var parts = healthParts.all().stream().collect(Collectors.toMap(HealthParts.Part::name, HealthParts.Part::attempt));
-        assertThat(parts).containsOnlyKeys("database", "runner-local", "proxy", "ai", "obfuscator", "disk", "starts");
+        assertThat(parts).containsOnlyKeys("database", "runner-local", "proxy", "ai", "obfuscator", "answers", "disk", "starts");
         for (String name : List.of("database", "runner-local", "disk")) {
             parts.get(name).run();
         }
@@ -1322,6 +1328,120 @@ class ControlPlaneTest {
         Run good = waitUntilOver(start(workflow("exit 1"), "test", Map.of()));
         assertThat(good.outcome()).isEqualTo(Outcome.FAILED);
         parts.get("starts").run(); // it failed, but it did start
+    }
+
+    private UUID endedRun() {
+        UUID run = store.create(UUID.randomUUID(), "p", "s-traffic", "test", "local", null, RESOURCES, null).id();
+        store.transition(run, RunState.FAILED, "only for its measurements");
+        store.transition(run, RunState.DESTROYED, null);
+        return run;
+    }
+
+    private static Traffic.AiRequest answered(UUID run, String model, long first, long answer, Map<String, Integer> hidden) {
+        return new Traffic.AiRequest(run, model, false, true, 200, null, null, 4, first, answer, 100, hidden, 0);
+    }
+
+    private static Traffic.AiRequest failed(UUID run, Traffic.By by, String error) {
+        return new Traffic.AiRequest(run, "m-fails", false, true, 529, by, error, 4, null, null, 0, Map.of(), 1);
+    }
+
+    @Test
+    void measuresWhatGoesThroughTheGateway() throws Exception {
+        db.sql("delete from ai_requests").update();
+        db.sql("delete from connections").update();
+        UUID run = endedRun();
+        try {
+            var nothing = traffics.traffic(1, "UTC", null);
+            assertThat(nothing.ai()).isEqualTo(TrafficController.Asked.NOTHING);
+            assertThat(nothing.connectP95()).isNull();
+
+            for (int i = 1; i <= 100; i++) {
+                traffic.record(answered(run, "m-works", i * 10, i * 10 + 1000, i <= 10 ? Map.of("EMAIL", 2) : Map.of()));
+            }
+            traffic.record(failed(run, Traffic.By.PROVIDER, "overloaded_error"));
+            traffic.record(failed(run, Traffic.By.PROVIDER, "overloaded_error"));
+            traffic.record(failed(run, Traffic.By.EPI, "prompt_injection"));
+            traffic.record(failed(run, Traffic.By.CALLER, "stopped"));
+            traffic.record(failed(UUID.randomUUID(), Traffic.By.EPI, "of a run that is gone"));
+
+            var view = traffics.traffic(1, "Europe/Madrid", null);
+            var ai = view.ai();
+            assertThat(List.of(ai.requests(), ai.answered(), ai.failed(), ai.refused(), ai.stopped(), ai.hidden(), ai.suspicious()))
+                    .containsExactly(104L, 100L, 2L, 1L, 1L, 10L, 4L);
+            assertThat(ai.first().p50()).isEqualTo(505);
+            assertThat(ai.first().p95()).isCloseTo(950, org.assertj.core.data.Offset.offset(1.0));
+            assertThat(ai.epi().p99()).isEqualTo(4);
+            assertThat(ai.tokensPerSecond()).isEqualTo(100);
+            assertThat(view.slots()).hasSize(24);
+            assertThat(view.slots().stream().mapToLong(slot -> slot.ai().requests()).sum()).isEqualTo(104);
+            assertThat(view.models()).extracting(TrafficController.OfModel::model).containsExactly("m-works", "m-fails");
+            assertThat(view.failures().getFirst()).satisfies(failure -> {
+                assertThat(failure.error()).isEqualTo("overloaded_error");
+                assertThat(failure.times()).isEqualTo(2);
+            });
+            assertThat(view.hidden()).containsExactly(new TrafficController.Hidden("EMAIL", 10, 20));
+
+            for (int i = 0; i < 95; i++) {
+                traffic.record(List.of(new Traffic.Connected(run, "one.test", 15, null)));
+            }
+            traffic.record(java.util.Collections.nCopies(5, new Traffic.Connected(run, "one.test", 700, null)));
+            traffic.record(List.of(new Traffic.Connected(run, "one.test", null, "unreachable"),
+                    new Traffic.Connected(UUID.randomUUID(), "gone.test", 1, null)));
+            traffic.blocked(run, "evil.test");
+            view = traffics.traffic(30, "Asia/Kolkata", null);
+            assertThat(view.network()).isEqualTo(new TrafficController.Connections(100, 1, 1));
+            assertThat(view.slots().stream().mapToLong(slot -> slot.network().opened()).sum()).isEqualTo(100);
+            assertThat(view.connectP95()).isEqualTo(20);
+            assertThat(view.hosts()).containsExactly(new TrafficController.Host("one.test", 100, 0, 1, "unreachable", 20),
+                    new TrafficController.Host("evil.test", 0, 1, 0, null, null));
+
+            assertThat(telemetry.metrics()).contains("epi_ai_results_total{model=\"(others)\",result=\"PROVIDER\"} 2",
+                    "epi_ai_first_seconds_bucket{le=\"0.5\"} 50", "epi_ai_first_seconds_bucket{le=\"+Inf\"} 100",
+                    "epi_ai_first_seconds_sum 50.5", "epi_ai_first_seconds_count 100",
+                    "epi_gateway_results_total{result=\"BLOCKED\"} 1");
+        } finally {
+            db.sql("delete from ai_requests").update();
+            db.sql("delete from connections").update();
+        }
+    }
+
+    @Test
+    void aContainerCanNotFillTheDatabaseWithMeasurements() {
+        UUID run = endedRun();
+        db.sql("""
+                insert into ai_requests (run_id, model, own, message, status, epi_ms, output_tokens, hidden, signs)
+                select ?, 'm', false, true, 200, 1, 1, '{}', 0 from generate_series(1, 10000)
+                """).param(run).update();
+        traffic.record(answered(run, "one too many", 1, 1, Map.of()));
+        assertThat(db.sql("select count(*) from ai_requests where run_id = ?").param(run).query(Long.class).single()).isEqualTo(10_000);
+        for (int i = 0; i < 1010; i++) {
+            traffic.blocked(run, "host" + i);
+        }
+        assertThat(db.sql("select count(distinct host) from connections where run_id = ?").param(run).query(Long.class).single())
+                .isEqualTo(1001);
+        assertThat(db.sql("select times from connections where run_id = ? and host = '(others)'").param(run).query(Long.class).single())
+                .isEqualTo(10);
+        db.sql("delete from ai_requests").update();
+        db.sql("delete from connections").update();
+    }
+
+    @Test
+    void theAnswersOfTheAiHaveAProblemWhenTheNewestAllFailed() throws Exception {
+        db.sql("delete from ai_requests").update();
+        var answers = healthParts.all().stream().filter(part -> part.name().equals("answers")).findFirst().orElseThrow().attempt();
+        UUID run = endedRun();
+        traffic.record(answered(run, "m", 1, 1, Map.of()));
+        for (int i = 0; i < 4; i++) {
+            traffic.record(failed(run, Traffic.By.PROVIDER, "status_500"));
+        }
+        traffic.record(failed(run, Traffic.By.EPI, "prompt_injection"));
+        traffic.record(new Traffic.AiRequest(run, "m", false, true, 400, Traffic.By.PROVIDER, "invalid_request_error", 1, null, 5L, 0, Map.of(), 0));
+        answers.run(); // one of the newest 5 that the provider got was good
+        traffic.record(failed(run, Traffic.By.PROVIDER, "overloaded_error"));
+        assertThatThrownBy(answers::run).hasMessage("The last 5 AI requests failed. The newest: overloaded_error");
+        db.sql("update ai_requests set at = at - interval '1 hour'").update();
+        answers.run();
+        db.sql("delete from ai_requests").update();
     }
 
     @Test

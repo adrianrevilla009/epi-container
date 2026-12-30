@@ -43,8 +43,11 @@ class Gateway {
         static final Access NONE = new Access(null, Map.of(), Map.of());
     }
 
-    /** @param secrets the real value of each placeholder that may be used with the host */
-    record HostDecision(boolean allowed, String reason, Map<String, String> secrets) {}
+    /**
+     * @param run whom to count the connection for; null if the token is not valid
+     * @param secrets the real value of each placeholder that may be used with the host
+     */
+    record HostDecision(boolean allowed, String reason, UUID run, Map<String, String> secrets) {}
 
     /** The parts of the AI provider's API that a run may use. Others could read or change the account. */
     private static final Pattern AI_PATHS =
@@ -69,16 +72,18 @@ class Gateway {
     private final JdbcClient db;
     private final Secrets secrets;
     private final Audit audit;
+    private final Traffic traffic;
     private final Models models;
     private final EpiProperties.Gateway settings;
     private final String proxyAddress;
     private final String aiAddress;
     private final SecureRandom random = new SecureRandom();
 
-    Gateway(JdbcClient db, Secrets secrets, Audit audit, Models models, EpiProperties properties) {
+    Gateway(JdbcClient db, Secrets secrets, Audit audit, Traffic traffic, Models models, EpiProperties properties) {
         this.db = db;
         this.secrets = secrets;
         this.audit = audit;
+        this.traffic = traffic;
         this.models = models;
         this.settings = properties.gateway();
         this.proxyAddress = TaskAddress.complete(settings.proxyAddress());
@@ -193,17 +198,18 @@ class Gateway {
     HostDecision authorizeHost(String token, String host, int port) {
         Grant grant = find(token).orElse(null);
         if (grant == null) {
-            return new HostDecision(false, "this run's token is not valid (any more)", Map.of());
+            return new HostDecision(false, "this run's token is not valid (any more)", null, Map.of());
         }
         boolean allowed = grant.hosts().contains(host);
         audit.record(grant.runId(), Audit.Kind.HOST, host + ":" + port, allowed);
         if (!allowed) {
-            return new HostDecision(false, host + " is not in this project's approved 'requests'", Map.of());
+            traffic.blocked(grant.runId(), host);
+            return new HostDecision(false, host + " is not in this project's approved 'requests'", grant.runId(), Map.of());
         }
         if (grant.building()) {
             // A build has no placeholders. With a secret, the proxy would sign the host's certificate itself, and
             // the programs in an image that is not finished don't trust it.
-            return new HostDecision(true, null, Map.of());
+            return new HostDecision(true, null, grant.runId(), Map.of());
         }
         Map<String, String> values = new TreeMap<>();
         db.sql("select name, placeholder from run_grant_secrets where run_id = ? and host = ?")
@@ -212,7 +218,7 @@ class Gateway {
                 .list()
                 .forEach(entry -> secrets.find(entry.getValue(), grant.workspaceId())
                         .ifPresent(value -> values.put(entry.getKey(), value)));
-        return new HostDecision(true, null, values);
+        return new HostDecision(true, null, grant.runId(), values);
     }
 
     /** What is in the vault for a run, so that the obfuscator can hide it from the AI provider. */
@@ -234,6 +240,9 @@ class Gateway {
         }
         boolean allowed = grant.ai() && AI_PATHS.matcher(path).matches();
         audit.record(grant.runId(), Audit.Kind.AI, method + " " + path.split("\\?")[0], allowed);
+        if (!allowed) {
+            traffic.refusedOnTheWay(grant.runId());
+        }
         return allowed
                 ? Optional.of(new AiAccess(grant.runId(), secrets.find(Secrets.AI_KEY, grant.workspaceId()).orElse(null)))
                 : Optional.empty();

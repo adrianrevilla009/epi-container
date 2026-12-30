@@ -12,6 +12,7 @@ Everything about using, configuring and changing Epi. Change this guide in the s
 - [Choosing the AI: programs and models](#choosing-the-ai), also [your own](#your-own-models)
 - [The AI: privacy, costs and warnings](#costs-metrics-and-warnings), and [budgets](#budgets-and-alerts)
 - [Health](#health): whether Epi itself works, and how it was
+- [Middleware](#middleware): how fast AI requests and connections are, what fails, and what is hidden
 - [Command reference](#command-reference)
 - [Settings reference](#settings-reference)
 - [HTTP API](#http-api)
@@ -477,7 +478,7 @@ It misses what is new or worded differently: when it knew the fingerprints of on
 
 ## Health
 
-The page **Health** shows whether Epi itself works, and how it was in the last 24 hours, 7 or 30 days. In a terminal, `bin/epi health` shows the parts, and ends with code 1 if one has a problem, for use in scripts.
+The page **Health** has two tabs. **Epi** shows whether Epi itself works, and how it was in the last 24 hours, 7 or 30 days, and **Middleware** shows [what went through the gateway](#middleware). In a terminal, `bin/epi health` shows the parts, and ends with code 1 if one has a problem, for use in scripts.
 
 Epi tries each of its parts every 30 seconds:
 
@@ -488,16 +489,38 @@ Epi tries each of its parts every 30 seconds:
 | Network proxy | it does not answer, or can't reach the backend |
 | AI route | a request to it does not get to the backend and back |
 | Hiding of secrets and personal data | the service does not answer. No AI request goes out then |
+| Answers of the AI | the last 5 messages to an AI failed at the provider or at your own model, all within 15 minutes. Requests that the program itself got wrong don't count |
 | Disk space | less than 2 GB are free where Epi saves project folders. On your computer, that is Docker's disk |
 | Starts of runs and workspaces | the last 3 that ended within a day failed before they could begin |
 
 - **Alerts.** After two failed attempts in a row you get one [alert](#budgets-and-alerts), at the top of the app and at your web address. When the part works again, the alert leaves the app, and the web address gets a message.
 - **If the database is gone**, there is nowhere to look up your web address, and the app can't check your login. `bin/epi health` still works then. The alert comes once the database is back.
 - **If the backend itself is gone**, nobody is there to tell you. The strips on the page show such times in grey later, if they were longer than about 100 seconds, and they don't count as time in which a part worked. To be told, let something outside of Epi ask `GET /v1/health`.
-- **The AI provider** is not tried, because that would need your key.
+- **The AI provider** is not tried, because that would cost money. Epi looks at the answers that your programs got instead.
 - **The graphs** show how runs and workspaces ended, how long they took from your click until they were ready (the median, with the time to build an image or to wait for a free place), and how many containers existed at once. Outages are kept for 90 days.
 
 `GET /v1/metrics` has the same for Prometheus: `epi_part_up` is 1 or 0 for each `part`, `epi_outages` counts what the last 90 days had, and `epi_runs_ended_total`, `epi_starts_total` and `epi_start_seconds_total` are for the graphs.
+
+### Middleware
+
+Every AI request and every connection of a container goes through Epi's gateway, so Epi can measure them without anything in your project. The page **Health**, tab **Middleware**, shows it for all runs and workspaces together. It has nothing of what was said: only times, numbers, names of models and hosts, and why something failed.
+
+| Measured | What it means |
+| --- | --- |
+| Error rate | requests that failed at the provider or at your own model, of those that failed or were answered. What Epi refused, or the program itself stopped, is counted apart |
+| Until the first word | from when a message left Epi until the first piece of its answer came. For an answer in one piece, that is its beginning |
+| Until the end of the answer | from when it left Epi until the answer was complete |
+| Added by Epi | what Epi's service needed to read the request and hide values in it, before it went out |
+| Tokens per second | the median of how fast the answer came, once it had begun |
+| Hidden from the AI | requests in which something was hidden, and how many different values of each kind. A conversation is sent again with every message, so the same value counts in each |
+| Network | connections that were opened, blocked because nobody approved the host, or allowed but failed, and the time to connect |
+
+- **Percentiles.** The median is the time that half of the messages stayed under, and 95% and 99% say how slow the slowest were. Times are only of messages that got a complete answer, and the times to connect are rounded up to steps such as 20, 50 or 100 ms.
+- **A connection can carry many requests**, and Epi counts it once. It does not measure how long a website takes to answer.
+- **Limits.** Epi keeps this for 92 days, or until the run or workspace is deleted. It stores at most 10,000 AI requests a day of each run or start of a workspace, and names at most 1,000 hosts of it, so that no container can fill the database.
+- **Prometheus** gets `epi_ai_results_total` (by `model`, with `(others)` for names that never gave an answer, and `result`: `ANSWERED`, `PROVIDER`, `EPI` or `CALLER`, whoever ended it), `epi_gateway_results_total` (`OPENED`, `BLOCKED` or `FAILED`), and the histograms `epi_ai_first_seconds`, `epi_ai_answer_seconds` and `epi_ai_overhead_seconds`, from which it makes its own percentiles.
+
+What your own app measures is not in here. Look at it with the tools of your project, such as a Grafana in the workspace, through a [preview](#preview-of-a-web-app).
 
 ## Command reference
 
@@ -664,6 +687,7 @@ The app and CLI use this API on `http://127.0.0.1:7600`. Send `Authorization: Be
 | `GET /v1/costs` | Estimated costs by project |
 | `GET /v1/health` | Whether each part of Epi works: `ok`, and the `problem` of each of the `parts`. It works without the database, with the token |
 | `GET /v1/health/history` | How it was: `?days=` up to 90, and `&zone=Europe/Madrid` for where a day begins |
+| `GET /v1/traffic` | What went through the [gateway](#middleware): the same `?days=` and `&zone=`, and `&workspace=` for one workspace |
 | `GET /v1/metrics` | Metrics in Prometheus's format |
 | `POST /login`, `POST /v1/login-codes`, `POST`, `DELETE /v1/session` | Logging in the app |
 

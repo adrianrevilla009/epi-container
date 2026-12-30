@@ -37,6 +37,10 @@ final class Usage {
         cacheWrite = Math.max(0, written - cacheWriteHour);
     }
 
+    long output() {
+        return output;
+    }
+
     /** @return what to tell the backend, or nothing if the answer counted no tokens */
     Map<String, Object> report(String run) {
         if (input + output + cacheWrite + cacheWriteHour + cacheRead == 0) {

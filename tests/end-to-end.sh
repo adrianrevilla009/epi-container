@@ -236,6 +236,21 @@ retry 60 epi health || { epi health || true; fail "it does not see that the part
 curl -sf -H "Authorization: Bearer $(cat "$EPI_TOKEN_FILE")" "$EPI_URL/v1/metrics" >"$work/metrics"
 grep -q '^epi_part_up{part="obfuscator"} 1' "$work/metrics" || fail "the metrics do not say how the parts are"
 
+step "Epi measured what went through its gateway"
+curl -sf -H "Authorization: Bearer $(cat "$EPI_TOKEN_FILE")" "$EPI_URL/v1/traffic" >"$work/traffic"
+python3 - "$work/traffic" <<'PYTHON' || fail "the measurements are not right: $(cut -c 1-3000 "$work/traffic")"
+import json, sys
+seen = json.load(open(sys.argv[1]))
+ai, hosts = seen["ai"], {host["host"]: host for host in seen["hosts"]}
+assert ai["answered"] > 0 and ai["hidden"] > 0
+assert 0 < ai["first"]["p50"] <= ai["answer"]["p50"] and ai["epi"]["p95"] >= 0
+assert {"qwen"} == {each["model"] for each in seen["models"] if each["own"]}
+assert {"EMAIL", "SECRET", "PHONE"} <= {each["kind"] for each in seen["hidden"]}
+assert hosts["unapproved.test"]["blocked"] > 0 and hosts["unapproved.test"]["opened"] == 0
+assert seen["network"]["opened"] > 0 and seen["connectP95"] > 0
+PYTHON
+grep -q '^epi_ai_first_seconds_count [1-9]' "$work/metrics" || fail "Prometheus gets no times"
+
 step "a budget raises an alert, and stops what costs money"
 printf 'http://service:9001/hook' | epi secret set EPI_ALERT_WEBHOOK >/dev/null
 epi budget test >/dev/null || fail "no test alert"

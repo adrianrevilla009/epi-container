@@ -5,10 +5,13 @@ The proxy as a whole is tested in tests/end-to-end.sh.
 
 import base64
 import unittest
+from types import SimpleNamespace
+from unittest import mock
 
 from mitmproxy import http
 
-from epi_proxy import Scrubber, insert_secrets, token_in
+import epi_proxy
+from epi_proxy import EpiProxy, Scrubber, insert_secrets, token_in
 
 SECRETS = {"epi-secret-1": "real-1", "epi-secret-2": "real-2"}
 
@@ -46,6 +49,36 @@ class Scrub(unittest.TestCase):
             pieces += scrub(b"")
             self.assertNotIn(b"", pieces)
             self.assertEqual(b"".join(pieces), b"aP1 reP2real- P1", f"in pieces of {size}")
+
+
+class Measure(unittest.IsolatedAsyncioTestCase):
+    async def test_tells_the_backend_how_connections_went(self):
+        proxy = EpiProxy()
+        proxy.measurements.PAUSE = 0.2  # long enough for all of them to go together
+        proxy.runs["c"] = "run-1"
+        client = SimpleNamespace(id="c")
+
+        def server(name, host, error=None, start=None, end=None):
+            return SimpleNamespace(client=client, server=SimpleNamespace(
+                id=name, address=(host, 443), error=error, timestamp_start=start, timestamp_tcp_setup=end))
+
+        with mock.patch.object(epi_proxy, "post") as post:
+            good = server("1", "93.184.215.14", start=10.0, end=10.025)
+            await proxy.server_connect(good)
+            proxy.server_connected(good)
+            private = server("2", "127.0.0.1")
+            await proxy.server_connect(private)
+            proxy.server_connect_error(private)
+            unknown = server("3", "93.184.215.14")
+            unknown.client = SimpleNamespace(id="nobody")
+            await proxy.server_connect(unknown)
+            proxy.server_connected(unknown)
+            await proxy.measurements.sending
+        post.assert_called_once_with("connections", [
+            {"run": "run-1", "host": "93.184.215.14", "millis": 25, "error": None},
+            {"run": "run-1", "host": "127.0.0.1", "millis": None, "error": "private_address"},
+        ])
+        self.assertEqual(proxy.connecting, {})
 
 
 if __name__ == "__main__":

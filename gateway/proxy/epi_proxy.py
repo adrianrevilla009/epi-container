@@ -38,18 +38,21 @@ class Denied(Exception):
 @dataclass
 class Grant:
     host: str
+    run: str
     # What the container writes, and what the service must get.
     secrets: dict[str, str] = field(default_factory=dict)
 
 
-def ask_backend(token: str, host: str, port: int) -> dict:
+def post(path: str, message) -> bytes:
     request = urllib.request.Request(
-        f"{BACKEND}/internal/proxy/authorize",
-        json.dumps({"token": token, "host": host, "port": port}).encode(),
-        {"Content-Type": "application/json"},
+        f"{BACKEND}/internal/proxy/{path}", json.dumps(message).encode(), {"Content-Type": "application/json"}
     )
     with urllib.request.urlopen(request, timeout=10) as answer:
-        return json.load(answer)
+        return answer.read()
+
+
+def ask_backend(token: str, host: str, port: int) -> dict:
+    return json.loads(post("authorize", {"token": token, "host": host, "port": port}))
 
 
 def token_in(headers: http.Headers) -> str:
@@ -105,8 +108,39 @@ class Scrubber:
         return 0
 
 
+class Measurements:
+    """Tells the backend how connections went, together and not one by one, because a build opens hundreds."""
+
+    PAUSE = 1  # seconds
+    MOST = 1000
+
+    def __init__(self):
+        self.collected: list[dict] = []
+        self.sending: asyncio.Task | None = None
+
+    def add(self, run: str, host: str, millis: int | None, error: str | None) -> None:
+        if len(self.collected) < self.MOST:
+            self.collected.append({"run": run, "host": host, "millis": millis, "error": error})
+        if self.sending is None or self.sending.done():
+            self.sending = asyncio.create_task(self.send())
+
+    async def send(self) -> None:
+        while self.collected:
+            await asyncio.sleep(self.PAUSE)
+            ready, self.collected = self.collected, []
+            try:
+                await asyncio.to_thread(post, "connections", ready)
+            except OSError as e:
+                log.warning("Measurements of %d connections are lost: %s", len(ready), e)
+
+
 class EpiProxy:
     def __init__(self):
+        self.measurements = Measurements()
+        # The run and host of what is being connected, by the id of the connection to the service.
+        self.connecting: dict[str, tuple[str, str]] = {}
+        # Whom a container's connection belongs to, also without a tunnel.
+        self.runs: dict[str, str] = {}
         # Tunnels that are open, by the id of the container's connection.
         self.tunnels: dict[str, Grant] = {}
 
@@ -124,7 +158,7 @@ class EpiProxy:
             raise Denied("the Epi backend is not available") from e
         if not answer["allowed"]:
             raise Denied(answer["reason"])
-        return Grant(host, answer["secrets"])
+        return Grant(host, answer["run"], answer["secrets"])
 
     async def http_connect(self, flow: http.HTTPFlow) -> None:
         try:
@@ -133,9 +167,11 @@ class EpiProxy:
             deny(flow, e)
         else:
             self.tunnels[flow.client_conn.id] = grant
+            self.runs[flow.client_conn.id] = grant.run
 
     def client_disconnected(self, client) -> None:
         self.tunnels.pop(client.id, None)
+        self.runs.pop(client.id, None)
 
     def tls_clienthello(self, data: ClientHelloData) -> None:
         grant = self.tunnels.get(data.context.client.id)
@@ -147,6 +183,9 @@ class EpiProxy:
     async def server_connect(self, data: ServerConnectionHookData) -> None:
         """A granted name must not lead to this computer's own services or to its private network."""
         host, port = data.server.address
+        run = self.runs.get(data.client.id)
+        if run:
+            self.connecting[data.server.id] = (run, host)
         try:
             found = await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
         except OSError:
@@ -159,12 +198,27 @@ class EpiProxy:
         # The checked address, so that a second lookup can't give a different one.
         data.server.address = (address, port)
 
+    def server_connected(self, data: ServerConnectionHookData) -> None:
+        self.measure(data, None)
+
+    def server_connect_error(self, data: ServerConnectionHookData) -> None:
+        error = data.server.error or ""
+        self.measure(data, "not_found" if error.endswith("was not found")
+                     else "private_address" if error.endswith("has a private address") else "unreachable")
+
+    def measure(self, data: ServerConnectionHookData, error: str | None) -> None:
+        run, host = self.connecting.pop(data.server.id, (None, None))
+        if run:
+            begin, end = data.server.timestamp_start, data.server.timestamp_tcp_setup
+            self.measurements.add(run, host, round((end - begin) * 1000) if begin and end else None, error)
+
     async def requestheaders(self, flow: http.HTTPFlow) -> None:
         request = flow.request
         grant = self.tunnels.get(flow.client_conn.id)
         try:
             if grant is None:  # plain http, which has no tunnel
                 grant = await self.authorize(request.headers, request.host, request.port)
+                self.runs[flow.client_conn.id] = grant.run
             named = url.parse_authority(request.host_header or grant.host, check=False)[0]
             if named.lower().rstrip(".") != grant.host:
                 raise Denied(f"the request names {named}, but the connection is for {grant.host}")

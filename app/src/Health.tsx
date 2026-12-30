@@ -1,14 +1,12 @@
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { api, type HealthHistory, type HealthPart, type HealthSlot, type Outage } from "./api";
+import { axisTime, Chart, count, roundUpTime, slotName, Tile, type Series } from "./charts";
+import { Middleware } from "./Middleware";
 import { dateTime, duration, ErrorNote, usePolling } from "./shared";
 
-/** Whether Epi works, and how it was in the last hours or days. */
-export function Health() {
+/** How Epi itself is, and what went through its gateway, in the last hours or days. */
+export function Health({ middleware }: { middleware: boolean }) {
   const [days, setDays] = useState(1);
-  const { value: now, error } = usePolling(api.health, 5000);
-  const { value: loaded, error: historyError } = usePolling(async () => ({ days, history: await api.healthHistory(days) }), 15_000, undefined, days);
-  const history = loaded?.history;
-  const problems = now?.parts.filter((part) => part.problem !== null) ?? [];
   return (
     <>
       <div className="title">
@@ -20,6 +18,22 @@ export function Health() {
           </select>
         </label>
       </div>
+      <nav className="tabs">
+        <a href="#/health" aria-current={middleware ? undefined : "page"}>Epi</a>
+        <a href="#/health/middleware" aria-current={middleware ? "page" : undefined}>Middleware</a>
+      </nav>
+      {middleware ? <Middleware days={days} /> : <Itself days={days} />}
+    </>
+  );
+}
+
+function Itself({ days }: { days: number }) {
+  const { value: now, error } = usePolling(api.health, 5000);
+  const { value: loaded, error: historyError } = usePolling(async () => ({ days, history: await api.healthHistory(days) }), 15_000, undefined, days);
+  const history = loaded?.history;
+  const problems = now?.parts.filter((part) => part.problem !== null) ?? [];
+  return (
+    <>
       <ErrorNote text={error ?? historyError} />
       {now !== null && (now.checkedAt === null
         ? <p>Epi has just started, and tries its parts in a few seconds.</p>
@@ -125,22 +139,13 @@ function worked(part: string, history: HealthHistory): string {
   return share === 1 ? "100%" : `${(Math.floor(share * 1000) / 10).toFixed(1)}%`;
 }
 
-interface Series {
-  name: string;
-  /** A colour of styles.css. */
-  tone: "main" | "bad" | "other";
-  of: (slot: HealthSlot) => number | null;
-}
-
-const ENDS: Series[] = [
+const ENDS: Series<HealthSlot>[] = [
   { name: "Failed", tone: "bad", of: (slot) => slot.failed },
   { name: "Succeeded", tone: "main", of: (slot) => slot.succeeded },
   { name: "Cancelled", tone: "other", of: (slot) => slot.cancelled },
 ];
-const STARTS: Series[] = [{ name: "To start", tone: "main", of: (slot) => slot.startSeconds }];
-const AT_ONCE: Series[] = [{ name: "At once", tone: "main", of: (slot) => slot.atOnce }];
-
-const count = (n: number) => String(n);
+const STARTS: Series<HealthSlot>[] = [{ name: "To start", tone: "main", of: (slot) => slot.startSeconds }];
+const AT_ONCE: Series<HealthSlot>[] = [{ name: "At once", tone: "main", of: (slot) => slot.atOnce }];
 
 function Work({ history }: { history: HealthHistory }) {
   const { slots, failures } = history;
@@ -207,85 +212,3 @@ function Work({ history }: { history: HealthHistory }) {
     </>
   );
 }
-
-function Tile({ name, value, note }: { name: string; value: string; note?: string }) {
-  return <div className="tile"><span>{name}</span><strong>{value}</strong>{note && <span>{note}</span>}</div>;
-}
-
-const isDay = (slot: HealthSlot) => Date.parse(slot.to) - Date.parse(slot.from) > 7_200_000;
-
-/** Short under the chart, and with the day of the week in a tooltip. */
-function slotName(slot: HealthSlot, short = false): string {
-  const from = new Date(slot.from);
-  if (isDay(slot)) return from.toLocaleDateString(undefined, short ? { day: "numeric", month: "short" } : { weekday: "short", day: "numeric", month: "short" });
-  const time = from.toLocaleTimeString(undefined, { timeStyle: "short" });
-  return short ? time : `${from.toLocaleDateString(undefined, { weekday: "short" })} ${time}`;
-}
-
-/** @returns the end of the axis: 1, 2 or 5 with zeros, and even, so that its middle is a whole number too */
-function roundUp(most: number): number {
-  for (let size = 1; ; size *= 10) {
-    for (const step of [2, 4, 10]) if (most <= step * size) return step * size;
-  }
-}
-
-/** The same for a time, in seconds. */
-function roundUpTime(most: number): number {
-  return [2, 10, 20, 60, 120, 240, 600, 1200, 3600].find((limit) => most <= limit) ?? Math.ceil(most / 7200) * 7200;
-}
-
-const axisTime = (seconds: number) => (seconds < 60 ? `${seconds} s` : seconds < 7200 ? `${seconds / 60} min` : `${seconds / 3600} h`);
-
-/** Columns over time, one on the other if there are several series. */
-function Chart({ title, slots, series, show, end = roundUp, axis = show }: {
-  title: string;
-  slots: HealthSlot[];
-  series: Series[];
-  show: (n: number) => string;
-  end?: (most: number) => number;
-  axis?: (n: number) => string;
-}): ReactNode {
-  const [active, setActive] = useState<number | null>(null);
-  const total = (slot: HealthSlot) => series.reduce((sum, each) => sum + (each.of(slot) ?? 0), 0);
-  const top = end(Math.max(...slots.map(total)));
-  const labelled = Math.ceil(slots.length / 4);
-  const shown = active === null ? undefined : slots[active];
-  return (
-    <figure className="chart">
-      <figcaption>{title}</figcaption>
-      {series.length > 1 && (
-        <div className="legend">{series.map((each) => <span key={each.name}><i className={each.tone} />{each.name}</span>)}</div>
-      )}
-      <div className="plot" onPointerLeave={() => setActive(null)}>
-        {[top, top / 2, 0].map((value) => (
-          <div key={value} className="grid" style={{ bottom: `${(value / top) * 100}%` }}><span>{axis(value)}</span></div>
-        ))}
-        <div className="columns">
-          {slots.map((slot, i) => (
-            <div key={slot.from} className={`column${i === active ? " active" : ""}`} tabIndex={0} role="img"
-              aria-label={`${slotName(slot)}: ${series.map((each) => `${each.name} ${text(each.of(slot), show)}`).join(", ")}`}
-              onPointerEnter={() => setActive(i)} onFocus={() => setActive(i)} onBlur={() => setActive(null)}>
-              {series.map((each) => {
-                const value = each.of(slot) ?? 0;
-                return value > 0 && <span key={each.name} className={each.tone} style={{ height: `${(value / top) * 100}%` }} />;
-              }).reverse()}
-            </div>
-          ))}
-        </div>
-        {shown && active !== null && (
-          <div className="tip" style={active < slots.length / 2 ? { left: `${((active + 1) / slots.length) * 100}%` } : { right: `${(1 - active / slots.length) * 100}%` }}>
-            <span>{slotName(shown)}</span>
-            {series.map((each) => <div key={each.name}><i className={each.tone} /><strong>{text(each.of(shown), show)}</strong> {each.name}</div>)}
-          </div>
-        )}
-      </div>
-      <div className="axis">
-        {slots.map((slot, i) => i % labelled === 0 && (
-          <span key={slot.from} style={{ left: `${(i / slots.length) * 100}%` }}>{slotName(slot, true)}</span>
-        ))}
-      </div>
-    </figure>
-  );
-}
-
-const text = (value: number | null, show: (n: number) => string) => (value === null ? "None" : show(value));

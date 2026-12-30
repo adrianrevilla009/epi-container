@@ -57,7 +57,7 @@ export function App() {
         <a className="brand" href="#/">Epi</a>
         <nav>
           {PAGES.map(([target, name]) => (
-            <a key={target} href={target} aria-current={address === target ? "page" : undefined}>{name}</a>
+            <a key={target} href={target} aria-current={address === target || (target === "#/health" && address.startsWith(target)) ? "page" : undefined}>{name}</a>
           ))}
         </nav>
         <button className="plain" onClick={() => void api.logout().then(() => setLoggedIn(false))}>Log out</button>
@@ -84,7 +84,8 @@ function page(address: string) {
     case "#/new": return <NewRun />;
     case "#/approvals": return <Approvals />;
     case "#/costs": return <Costs />;
-    case "#/health": return <Health />;
+    case "#/health": return <Health key="health" middleware={false} />;
+    case "#/health/middleware": return <Health key="health" middleware />;
     default: return <RunList />;
   }
 }

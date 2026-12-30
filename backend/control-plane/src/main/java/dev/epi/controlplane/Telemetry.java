@@ -13,6 +13,9 @@ import org.springframework.web.bind.annotation.RestController;
 @EnableConfigurationProperties(AiPrices.class)
 class Telemetry {
 
+    /** In milliseconds. */
+    private static final String SECONDS_STEPS = "{5,10,25,50,100,250,500,1000,2500,5000,10000,30000,60000,120000,300000,600000}";
+
     private final JdbcClient db;
     private final AiPrices prices;
     private final Health health;
@@ -88,10 +91,49 @@ class Telemetry {
         metric(text, "epi_outages", "gauge", "How often a part did not work in the last 90 days", """
                 select 'part="' || part || '"', count(*) from outages group by part
                 """);
+        // A container can ask for any name, so only those have one here that ever answered.
+        metric(text, "epi_ai_results_total", "counter", "AI requests, by who ended them: ANSWERED, PROVIDER, EPI or CALLER", """
+                select 'model="' || translate(model, '"\\\n', '___') || '",result="' || coalesce(failed_by, 'ANSWERED') || '"', count(*)
+                  from (select failed_by, case when bool_or(failed_by is null) over (partition by model) then model else '(others)' end as model
+                          from ai_requests) as named
+                 group by model, coalesce(failed_by, 'ANSWERED')
+                """);
+        histogram(text, "epi_ai_overhead_seconds", "Epi's own work before an AI request goes out", "epi_ms");
+        histogram(text, "epi_ai_first_seconds", "Time to the first piece of the AI's answer", "first_ms");
+        histogram(text, "epi_ai_answer_seconds", "Time to the end of the AI's answer", "answer_ms");
+        metric(text, "epi_gateway_results_total", "counter", "Connections of containers: OPENED, BLOCKED or FAILED", """
+                select 'result="' || outcome || '"', sum(times) from connections group by outcome
+                """);
         text.append("# HELP epi_part_up Whether a part of Epi works\n# TYPE epi_part_up gauge\n");
         health.report().parts().forEach(part -> text.append("epi_part_up{part=\"").append(part.name()).append("\"} ")
                 .append(part.problem() == null ? 1 : 0).append('\n'));
         return text.toString();
+    }
+
+    /** @param column milliseconds of the messages that got an answer */
+    private void histogram(StringBuilder text, String name, String help, String column) {
+        text.append("# HELP ").append(name).append(' ').append(help).append("\n# TYPE ").append(name).append(" histogram\n");
+        db.sql("""
+                with counted as (
+                    select (select min(step) from unnest(:steps::bigint[]) as step where COLUMN <= step) as step, count(*) as times,
+                           sum(COLUMN) as total
+                      from ai_requests where message and failed_by is null and COLUMN is not null group by 1
+                )
+                select step, coalesce((select sum(times) from counted where counted.step <= steps.step), 0) as times
+                  from unnest(:steps::bigint[]) as steps (step)
+                union all select null, coalesce(sum(times), 0) from counted
+                union all select -1, coalesce(sum(total), 0) from counted
+                """.replace("COLUMN", column))
+                .param("steps", SECONDS_STEPS)
+                .query((row, n) -> {
+                    long step = row.getLong("step");
+                    boolean all = row.wasNull();
+                    String value = row.getBigDecimal("times").toPlainString();
+                    return all ? name + "_bucket{le=\"+Inf\"} " + value + "\n" + name + "_count " + value
+                            : step < 0 ? name + "_sum " + row.getBigDecimal("times").movePointLeft(3).toPlainString()
+                            : name + "_bucket{le=\"" + step / 1000.0 + "\"} " + value;
+                })
+                .list().forEach(line -> text.append(line).append('\n'));
     }
 
     private void metric(StringBuilder text, String name, String type, String help, String query) {
