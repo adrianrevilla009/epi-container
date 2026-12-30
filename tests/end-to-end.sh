@@ -338,6 +338,17 @@ inside 'echo kept >kept.txt'
 skills=$(inside 'for each in $(echo "$CLAUDE_CODE_PLUGIN_DIRS" | tr : " "); do ls "$each/skills"; done')
 [ "$skills" = $'grilling\nfind-bugs' ] || fail "expected the ticked skills, got: $skills"
 
+step "Epi knows how much of its machine the workspace uses"
+curl_api() { curl -sf -H "Authorization: Bearer $(cat "$EPI_TOKEN_FILE")" "$EPI_URL$1"; }
+is_measured() {
+  curl_api /v1/workspaces/dev/usage | python3 -c '
+import json, sys
+now = json.load(sys.stdin)["now"]
+assert now["cpu"] is not None and 0 < now["memoryBytes"] < now["memoryLimitBytes"] and 0 < now["diskBytes"] < now["diskTotalBytes"]
+assert now["ownDisk"] == (sys.argv[1] == "aws")' "$where" 2>/dev/null
+}
+retry 60 is_measured || fail "not measured: $(curl_api /v1/workspaces/dev/usage | cut -c 1-500)"
+
 step "an app that runs inside opens with a link, and only with one"
 if epi preview dev 2>"$work/preview.log"; then fail "there is no app yet"; fi
 grep -q "Nothing listens" "$work/preview.log" || fail "it does not say what is missing"

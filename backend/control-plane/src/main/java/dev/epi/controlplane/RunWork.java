@@ -44,7 +44,7 @@ final class RunWork {
     private final Features features;
     private final RunLog output;
 
-    private String container;
+    private volatile String container;
     private Changes changes;
     private Duration paused = Duration.ZERO;
     private boolean stepsStarted;

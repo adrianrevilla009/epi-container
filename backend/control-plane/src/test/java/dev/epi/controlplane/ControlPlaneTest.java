@@ -4,6 +4,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import dev.epi.runner.Consumption;
 import dev.epi.runner.ContainerSpec;
 import dev.epi.runner.docker.DockerRunner;
 import dev.epi.schema.EpiConfig;
@@ -119,6 +120,8 @@ class ControlPlaneTest {
     @Autowired ConfigurationCheck check;
     @Autowired TriggerStore triggerStore;
     @Autowired Traffic traffic;
+    @Autowired MachineUsage machineUsage;
+    @Autowired MachineUsageController usages;
     @Autowired TrafficController traffics;
     @Autowired PrebuildStore prebuildStore;
     @Autowired WorkspaceStore workspaceStore;
@@ -1442,6 +1445,56 @@ class ControlPlaneTest {
         db.sql("update ai_requests set at = at - interval '1 hour'").update();
         answers.run();
         db.sql("delete from ai_requests").update();
+    }
+
+    @Test
+    void warnsBeforeAMachineIsFullAndRemembersWhatItUsed() {
+        long gb = 1L << 30;
+        UUID run = endedRun();
+        var start = java.time.Instant.now().minusSeconds(120);
+        java.util.function.Supplier<List<String>> said = () -> alerts.all().stream()
+                .filter(alert -> !alert.seen() && alert.text().contains("s-traffic") || alert.text().contains("the run test of p"))
+                .filter(alert -> !alert.seen()).map(Alerts.Alert::text).toList();
+        db.sql("delete from alerts").update();
+        machineUsage.record(run, "c", false, new Consumption(1000, gb, 4 * gb, 5, 95 * gb, 100 * gb), start);
+        assertThat(said.get()).as("the computer's own disk, and programs that ended before").isEmpty();
+        for (int i = 1; i <= 4; i++) {
+            machineUsage.record(run, "c", false, new Consumption(1000 + i * 15_000, 37 * gb / 10, 4 * gb, 5, 1, 2), start.plusSeconds(30 * i));
+            assertThat(said.get()).hasSize(i < 3 ? 0 : 1);
+        }
+        assertThat(said.get().getFirst()).contains("the run test of p uses 92% of its 4 GB of memory");
+        machineUsage.record(run, "c", true, new Consumption(100_000, gb, 4 * gb, 6, 95 * gb, 100 * gb), start.plusSeconds(150));
+        assertThat(said.get()).hasSize(2).anyMatch(text -> text.contains("was ended, because the memory of 4 GB was full"))
+                .anyMatch(text -> text.contains("the disk of the run test of p is 95% full"));
+
+        var view = usages.ofRun(run, 1);
+        assertThat(view.now().memoryBytes()).isEqualTo(gb);
+        assertThat(view.now().ownDisk()).isTrue();
+        assertThat(view.slots()).hasSizeBetween(10, 11);
+        assertThat(view.slots()).anySatisfy(slot -> assertThat(slot.cpu()).isEqualTo(0.5));
+        assertThat(view.slots().getFirst().cpu()).isNull();
+        assertThat(usages.ofRun(run, 168).slots()).hasSize(10);
+        assertThat(usages.ofRun(endedRun(), 1).now()).isNull();
+        assertThatThrownBy(() -> usages.ofRun(run, 0)).hasMessageContaining("between 1 and 168");
+
+        machineUsage.look(); // the run is over, so what was nearly full is gone
+        assertThat(said.get()).singleElement().asString().contains("was ended, because");
+        db.sql("delete from alerts").update();
+    }
+
+    @Test
+    void asksEveryContainerWhatItUses() throws Exception {
+        Run run = start(workflow("echo started; sleep 60"), "test", Map.of());
+        waitFor(() -> logOf(run).contains("started\n"));
+        machineUsage.look();
+        var now = usages.ofRun(run.id(), 1).now();
+        assertThat(now.memoryBytes()).isBetween(1L, now.memoryLimitBytes());
+        assertThat(now.memoryLimitBytes()).isEqualTo(
+                db.sql("select memory_bytes from runs where id = ?").param(run.id()).query(Long.class).single());
+        assertThat(now.diskTotalBytes()).isPositive();
+        assertThat(telemetry.metrics()).contains("epi_container_memory_bytes{run=\"" + run.id());
+        runs.cancel(run.id());
+        waitUntilOver(run);
     }
 
     @Test

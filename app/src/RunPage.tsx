@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, type AuditEntry, type LogEntry, type Run } from "./api";
+import { Machine } from "./Machine";
 import { dateTime, duration, ErrorNote, isOver, isWaiting, readable, Status, useAction, usePolling } from "./shared";
 
 export function RunPage({ id }: { id: string }) {
@@ -27,6 +28,7 @@ export function RunPage({ id }: { id: string }) {
       {isWaiting(run) && <Waiting run={run} onChange={reload} />}
       {isOver(run) && <Kept run={run} onChange={reload} />}
       <Log id={id} over={isOver(run)} />
+      <Machine kind="runs" id={id} over={isOver(run)} />
       <Audit id={id} over={isOver(run)} />
     </>
   );

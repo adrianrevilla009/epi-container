@@ -128,6 +128,11 @@ public final class AwsRunner extends AgentRunner {
         return id.isEmpty() || isGone(id) ? Optional.empty() : Optional.of(id);
     }
 
+    @Override
+    public boolean hasOwnDisks() {
+        return true;
+    }
+
     /** AWS passes WebSockets on to the agent, so a person's connection is one. */
     @Override
     public Connection connect(String id, List<String> agentArguments, Connection.Listener listener) {

@@ -54,7 +54,7 @@ const errorName = (error: string) => ERRORS[error] ?? error.replace(/^status_(\d
 const time = (ms: number | null | undefined) => (ms === null || ms === undefined ? "–" : millis(ms));
 
 /** @returns never "0%" if there was one */
-function percent(part: number, whole: number): string {
+export function percent(part: number, whole: number): string {
   if (whole === 0) return "–";
   const share = (part / whole) * 100;
   return part > 0 && share < 0.1 ? "< 0.1%" : `${Math.round(share * 10) / 10}%`;

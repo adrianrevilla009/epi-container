@@ -252,6 +252,32 @@ export interface Traffic {
   hosts: (NetworkTraffic & { host: string; error: string | null; p95: number | null })[];
 }
 
+/** Nothing if nothing was measured then. */
+export interface UsageSlot {
+  from: string;
+  to: string;
+  cpu: number | null;
+  memoryBytes: number | null;
+  diskBytes: number | null;
+}
+
+/** What a container used of its machine. */
+export interface MachineUsage {
+  now: {
+    at: string;
+    /** How many are busy. */
+    cpu: number | null;
+    cpuLimit: number;
+    memoryBytes: number;
+    memoryLimitBytes: number;
+    diskBytes: number;
+    diskTotalBytes: number;
+    /** Whether the disk is only for this container. */
+    ownDisk: boolean;
+  } | null;
+  slots: UsageSlot[];
+}
+
 export type TriggerEvent = "SCHEDULE" | "ISSUE" | "PULL_REQUEST";
 
 /** What starts a workflow without a person. */
@@ -503,7 +529,8 @@ export const api = {
   health: () => get<HealthReport>("/v1/health"),
   healthHistory: (days: number) => get<HealthHistory>(
     `/v1/health/history?days=${days}&zone=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}`),
-  traffic: (days: number) => get<Traffic>(
-    `/v1/traffic?days=${days}&zone=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}`),
+  traffic: (days: number, workspace?: string) => get<Traffic>(
+    `/v1/traffic?days=${days}&zone=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}${workspace ? `&workspace=${workspace}` : ""}`),
+  usage: (kind: "workspaces" | "runs", id: string, hours: number) => get<MachineUsage>(`/v1/${kind}/${id}/usage?hours=${hours}`),
   costs: (days: number) => get<ProjectCost[]>(`/v1/costs?days=${days}`),
 };

@@ -4,6 +4,7 @@ services:
     environment:
       # Only when a configuration is saved: in between, it could be faster than the test, which wants nothing to be ready.
       EPI_PREBUILDS_INTERVAL: 1h
+      EPI_USAGE_INTERVAL: 3s
   proxy:
     command: >-
       mitmdump --listen-port 8080 -s /addon/epi_proxy.py --set flow_detail=0 --set termlog_verbosity=warn

@@ -288,6 +288,13 @@ test("a workspace with a terminal and the preview of an app", async ({ page, bro
   await page.keyboard.type("ls /epi/files/skills/*/skills\n");
   await expect(screen).toContainText("systematic-debugging");
 
+  const machine = page.getByRole("region", { name: "Machine" });
+  await expect(machine.locator(".tile").filter({ hasText: "Memory" })).toContainText(/\d%.* of \d/);
+  await expect(machine.locator(".chart")).toHaveCount(3);
+  await machine.getByLabel("Last").selectOption("24 hours");
+  await expect(machine.locator(".chart").first().locator(".column")).toHaveCount(48);
+  await expect(page.getByRole("region", { name: "Through the gateway" })).toContainText("AI requests");
+
   // The terminal goes on without the page.
   await whenNetworkIsStill(() => page.reload());
   await expect(screen).toContainText("shown-42");

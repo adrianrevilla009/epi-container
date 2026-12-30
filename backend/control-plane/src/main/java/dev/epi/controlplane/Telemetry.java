@@ -104,6 +104,16 @@ class Telemetry {
         metric(text, "epi_gateway_results_total", "counter", "Connections of containers: OPENED, BLOCKED or FAILED", """
                 select 'result="' || outcome || '"', sum(times) from connections group by outcome
                 """);
+        for (String[] each : new String[][] {{"cpu", "cpu_cores", "CPUs in use"}, {"memory_bytes", "memory_bytes", "Memory in use"},
+                {"memory_limit_bytes", "memory_limit_bytes", "Memory that it may use"}, {"disk_bytes", "disk_bytes", "Used of the disk"},
+                {"disk_total_bytes", "disk_size_bytes", "Size of the disk"}}) {
+            metric(text, "epi_container_" + each[1], "gauge", each[2] + ", by container", """
+                    select distinct on (run_id) 'run="' || run_id || '",project="' || translate(project, '"\\\n', '___') || '"', u.COLUMN
+                      from machine_usage u join runs r on r.id = run_id
+                     where at > now() - interval '2 minutes' and u.COLUMN is not null and state <> 'DESTROYED'
+                     order by run_id, at desc
+                    """.replace("COLUMN", each[0]));
+        }
         text.append("# HELP epi_part_up Whether a part of Epi works\n# TYPE epi_part_up gauge\n");
         health.report().parts().forEach(part -> text.append("epi_part_up{part=\"").append(part.name()).append("\"} ")
                 .append(part.problem() == null ? 1 : 0).append('\n'));

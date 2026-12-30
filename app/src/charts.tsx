@@ -28,7 +28,9 @@ export function Tile({ name, value, note }: { name: string; value: string; note?
   return <div className="tile"><span>{name}</span><strong>{value}</strong>{note && <span>{note}</span>}</div>;
 }
 
-const isDay = (slot: Slot) => Date.parse(slot.to) - Date.parse(slot.from) > 7_200_000;
+const isDay = (slot: Slot) => Date.parse(slot.to) - Date.parse(slot.from) > 14_400_000;
+
+const day = (slot: Slot) => new Date(slot.from).toLocaleDateString(undefined, { day: "numeric", month: "short" });
 
 /** Short under the chart, and with the day of the week in a tooltip. */
 export function slotName(slot: Slot, short = false): string {
@@ -93,6 +95,7 @@ export function Chart<T extends Slot>({ title, slots, series, show, end = roundU
   };
   const top = end(Math.max(...slots.map(total)));
   const labelled = Math.ceil(slots.length / 4);
+  const long = Date.parse(slots[slots.length - 1].to) - Date.parse(slots[0].from) > 172_800_000;
   const shown = active === null ? undefined : slots[active];
   return (
     <figure className="chart">
@@ -126,7 +129,7 @@ export function Chart<T extends Slot>({ title, slots, series, show, end = roundU
       </div>
       <div className="axis">
         {slots.map((slot, i) => i % labelled === 0 && (
-          <span key={slot.from} style={{ left: `${(i / slots.length) * 100}%` }}>{slotName(slot, true)}</span>
+          <span key={slot.from} style={{ left: `${(i / slots.length) * 100}%` }}>{long ? day(slot) : slotName(slot, true)}</span>
         ))}
       </div>
     </figure>

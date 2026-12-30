@@ -71,6 +71,14 @@ public interface Runner {
     /** The ports of the container on which something listens that {@code preview} can reach. */
     List<Integer> ports(String containerId);
 
+    /** How much of its CPU, memory and disk the container uses. */
+    Consumption consumption(String containerId);
+
+    /** Whether each container has a disk for itself, and not a part of one that it shares with others. */
+    default boolean hasOwnDisks() {
+        return false;
+    }
+
     /**
      * Does something with the files of the workspace for a person's editor.
      *

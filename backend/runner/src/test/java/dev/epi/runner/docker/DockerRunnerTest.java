@@ -115,6 +115,17 @@ class DockerRunnerTest extends RunnerContract {
     }
 
     @Test
+    void saysHowMuchAContainerUses() {
+        String container = create(LIFETIME);
+        var before = runner().consumption(container);
+        assertThat(before.memoryLimitBytes()).isEqualTo(256L << 20);
+        assertThat(before.memoryBytes()).isPositive();
+        assertThat(before.diskTotalBytes()).isGreaterThan(before.diskBytes());
+        sh(container, "timeout 1 sh -c 'while :; do :; done'");
+        assertThat(runner().consumption(container).cpuMillis()).isGreaterThan(before.cpuMillis() + 300);
+    }
+
+    @Test
     void passesRequestsOnToAnAppInTheContainer() throws Exception {
         String container = create(LIFETIME);
         assertThat(runner().ports(container)).isEmpty();
