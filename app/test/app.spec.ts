@@ -155,6 +155,22 @@ test("how Epi is", async ({ page }) => {
   await expect(page.getByRole("row")).not.toHaveCount(0);
 });
 
+test("what went through the gateway", async ({ page }) => {
+  await whenNetworkIsStill(() => page.goto("/"));
+  await page.getByLabel("Token").fill(process.env.EPI_TOKEN!);
+  await page.getByRole("button", { name: "Log in" }).click();
+  await page.getByRole("link", { name: "Health" }).click();
+  await page.getByRole("link", { name: "Middleware" }).click();
+  await expect(page.getByRole("heading", { name: "AI requests" })).toBeVisible();
+  await expect(page.locator(".chart")).toHaveCount(6);
+  await expect(page.getByRole("row", { name: /^Until the first word .*\d m?s/ })).toBeVisible();
+  await expect(page.getByRole("row", { name: /^unapproved\.test 0 [1-9]/ })).toBeVisible();
+  await page.locator(".chart").nth(1).locator(".column").last().hover();
+  await expect(page.locator(".tip")).toContainText("Median");
+  await page.getByLabel("Last").selectOption("7 days");
+  await expect(page.locator(".chart").first().locator(".column")).toHaveCount(7);
+});
+
 test("a trigger", async ({ page }) => {
   await whenNetworkIsStill(() => page.goto("/"));
   await page.getByLabel("Token").fill(process.env.EPI_TOKEN!);
@@ -271,6 +287,13 @@ test("a workspace with a terminal and the preview of an app", async ({ page, bro
   await expect(screen).toContainText("/workspace");
   await page.keyboard.type("ls /epi/files/skills/*/skills\n");
   await expect(screen).toContainText("systematic-debugging");
+
+  const machine = page.getByRole("region", { name: "Machine" });
+  await expect(machine.locator(".tile").filter({ hasText: "Memory" })).toContainText(/\d%.* of \d/);
+  await expect(machine.locator(".chart")).toHaveCount(3);
+  await machine.getByLabel("Last").selectOption("24 hours");
+  await expect(machine.locator(".chart").first().locator(".column")).toHaveCount(48);
+  await expect(page.getByRole("region", { name: "Through the gateway" })).toContainText("AI requests");
 
   // The terminal goes on without the page.
   await whenNetworkIsStill(() => page.reload());

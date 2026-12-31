@@ -32,6 +32,7 @@ class HealthParts {
     private static final String NO_TOKEN = "health";
     /** So many failures in a row are hardly the fault of one project. */
     private static final int STARTS = 3;
+    private static final int ANSWERS = 5;
 
     private final JdbcClient db;
     private final Path disk;
@@ -61,6 +62,7 @@ class HealthParts {
             all.add(new Part("obfuscator", "Hiding of secrets and personal data",
                     "Without it, no AI request goes out.",
                     () -> expect(ask(obfuscator, "GET / HTTP/1.1\r\nHost: epi"), "did not come through the gateway")));
+            all.add(new Part("answers", "Answers of the AI", "AI programs will probably get no answer now.", this::tryAnswers));
         }
         all.add(new Part("disk", "Disk space", "When the disk is full, nothing can be saved or built.", this::tryDisk));
         all.add(new Part("starts", "Starts of runs and workspaces", "New ones will probably fail too.", this::tryStarts));
@@ -119,6 +121,20 @@ class HealthParts {
         long free = Files.getFileStore(existing).getUsableSpace();
         if (free < minFreeDisk.toBytes()) {
             throw new IOException("Only %.1f GB are free".formatted(free / 1073741824.0));
+        }
+    }
+
+    /** Nothing is asked for this, because it would cost money. It looks at what programs asked just now. */
+    private void tryAnswers() throws IOException {
+        record Asked(boolean failed, String error) {}
+        List<Asked> newest = db.sql("""
+                select failed_by is not null as failed, error from ai_requests
+                 where at > now() - interval '15 minutes' and message and (failed_by is null or failed_by = 'PROVIDER')
+                   and status not in (400, 404, 413, 422) -- the program asked for something wrong
+                 order by at desc limit ?
+                """).param(ANSWERS).query(Asked.class).list();
+        if (newest.size() == ANSWERS && newest.stream().allMatch(Asked::failed)) {
+            throw new IOException("The last " + ANSWERS + " AI requests failed. The newest: " + newest.getFirst().error());
         }
     }
 

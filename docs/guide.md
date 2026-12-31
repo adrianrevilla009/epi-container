@@ -12,6 +12,8 @@ Everything about using, configuring and changing Epi. Change this guide in the s
 - [Choosing the AI: programs and models](#choosing-the-ai), also [your own](#your-own-models)
 - [The AI: privacy, costs and warnings](#costs-metrics-and-warnings), and [budgets](#budgets-and-alerts)
 - [Health](#health): whether Epi itself works, and how it was
+- [Each machine](#each-machine): how much CPU, memory and disk a workspace or run uses
+- [Middleware](#middleware): how fast AI requests and connections are, what fails, and what is hidden
 - [Command reference](#command-reference)
 - [Settings reference](#settings-reference)
 - [HTTP API](#http-api)
@@ -463,7 +465,7 @@ The gateway counts the tokens of every AI request, of runs and of workspaces, an
 On the page **Costs**, or with `bin/epi budget set 50`, you say what you want to spend in a calendar month (in UTC), for everything or for one workspace. It counts the same estimate: containers and AI, without AWS's fixed costs. Epi looks every 30 seconds, and raises an alert at **50, 80 and 100%**, each once a month. If you change the budget, they start again.
 
 - **Where alerts go.** They show at the top of the app until you press **OK** or change the budget. To get them elsewhere, save a web address as the secret `EPI_ALERT_WEBHOOK`, on the page **Secrets**. Epi posts `{"text": "..."}` to it, which Slack, Mattermost and Google Chat accept, and Discord if you add `/slack` to its address. `bin/epi budget test` sends a test. What can't be sent is tried again for a day.
-- [Triggers](#triggers) that could not start something raise alerts too, and so do [parts of Epi](#health) that stop working.
+- [Triggers](#triggers) that could not start something raise alerts too, and so do [parts of Epi](#health) that stop working and [machines](#each-machine) that are nearly full.
 - **Stop at 100%** (`--stop`) also refuses new runs and starts of workspaces, and AI requests that cost money. Machines that already run go on, as do your own models, so a little more than the budget can be spent.
 - `EPI_MONTHLY_SPEND`, the limit that AWS needs, raises the same alerts. Nothing new starts once it is reached, but AI requests of what runs go on.
 
@@ -477,7 +479,7 @@ It misses what is new or worded differently: when it knew the fingerprints of on
 
 ## Health
 
-The page **Health** shows whether Epi itself works, and how it was in the last 24 hours, 7 or 30 days. In a terminal, `bin/epi health` shows the parts, and ends with code 1 if one has a problem, for use in scripts.
+The page **Health** has two tabs. **Epi** shows whether Epi itself works, and how it was in the last 24 hours, 7 or 30 days, and **Middleware** shows [what went through the gateway](#middleware). In a terminal, `bin/epi health` shows the parts, and ends with code 1 if one has a problem, for use in scripts.
 
 Epi tries each of its parts every 30 seconds:
 
@@ -488,16 +490,48 @@ Epi tries each of its parts every 30 seconds:
 | Network proxy | it does not answer, or can't reach the backend |
 | AI route | a request to it does not get to the backend and back |
 | Hiding of secrets and personal data | the service does not answer. No AI request goes out then |
+| Answers of the AI | the last 5 messages to an AI failed at the provider or at your own model, all within 15 minutes. Requests that the program itself got wrong don't count |
 | Disk space | less than 2 GB are free where Epi saves project folders. On your computer, that is Docker's disk |
 | Starts of runs and workspaces | the last 3 that ended within a day failed before they could begin |
 
 - **Alerts.** After two failed attempts in a row you get one [alert](#budgets-and-alerts), at the top of the app and at your web address. When the part works again, the alert leaves the app, and the web address gets a message.
 - **If the database is gone**, there is nowhere to look up your web address, and the app can't check your login. `bin/epi health` still works then. The alert comes once the database is back.
 - **If the backend itself is gone**, nobody is there to tell you. The strips on the page show such times in grey later, if they were longer than about 100 seconds, and they don't count as time in which a part worked. To be told, let something outside of Epi ask `GET /v1/health`.
-- **The AI provider** is not tried, because that would need your key.
+- **The AI provider** is not tried, because that would cost money. Epi looks at the answers that your programs got instead.
 - **The graphs** show how runs and workspaces ended, how long they took from your click until they were ready (the median, with the time to build an image or to wait for a free place), and how many containers existed at once. Outages are kept for 90 days.
 
 `GET /v1/metrics` has the same for Prometheus: `epi_part_up` is 1 or 0 for each `part`, `epi_outages` counts what the last 90 days had, and `epi_runs_ended_total`, `epi_starts_total` and `epi_start_seconds_total` are for the graphs.
+
+### Middleware
+
+Every AI request and every connection of a container goes through Epi's gateway, so Epi can measure them without anything in your project. The page **Health**, tab **Middleware**, shows it for all runs and workspaces together. It has nothing of what was said: only times, numbers, names of models and hosts, and why something failed.
+
+| Measured | What it means |
+| --- | --- |
+| Error rate | requests that failed at the provider or at your own model, of those that failed or were answered. What Epi refused, or the program itself stopped, is counted apart |
+| Until the first word | from when a message left Epi until the first piece of its answer came. For an answer in one piece, that is its beginning |
+| Until the end of the answer | from when it left Epi until the answer was complete |
+| Added by Epi | what Epi's service needed to read the request and hide values in it, before it went out |
+| Tokens per second | the median of how fast the answer came, once it had begun |
+| Hidden from the AI | requests in which something was hidden, and how many different values of each kind. A conversation is sent again with every message, so the same value counts in each |
+| Network | connections that were opened, blocked because nobody approved the host, or allowed but failed, and the time to connect |
+
+- **Percentiles.** The median is the time that half of the messages stayed under, and 95% and 99% say how slow the slowest were. Times are only of messages that got a complete answer, and the times to connect are rounded up to steps such as 20, 50 or 100 ms.
+- **A connection can carry many requests**, and Epi counts it once. It does not measure how long a website takes to answer.
+- **Limits.** Epi keeps this for 92 days, or until the run or workspace is deleted. It stores at most 10,000 AI requests a day of each run or start of a workspace, and names at most 1,000 hosts of it, so that no container can fill the database.
+- **Prometheus** gets `epi_ai_results_total` (by `model`, with `(others)` for names that never gave an answer, and `result`: `ANSWERED`, `PROVIDER`, `EPI` or `CALLER`, whoever ended it), `epi_gateway_results_total` (`OPENED`, `BLOCKED` or `FAILED`), and the histograms `epi_ai_first_seconds`, `epi_ai_answer_seconds` and `epi_ai_overhead_seconds`, from which it makes its own percentiles.
+
+### Each machine
+
+The page of a workspace, and that of a run, show how much of its CPU, memory and disk the container uses, in the last hour, 24 hours or 7 days. A run keeps its graphs after it is over. A workspace also shows its own part of what went through the gateway.
+
+- **Measured** every 30 seconds, by Epi's agent in the container, and kept for 7 days. A graph shows the average of the CPU, and the most of memory and disk. A short peak between two looks is not in it.
+- **Memory** is without the files that Linux only keeps there until somebody needs the space.
+- **The disk** is the one with the project folder. On your computer that is your computer's own disk, with everything else on it, because Docker gives a container no disk for itself. On AWS it is the machine's.
+- **Alerts.** You get an [alert](#budgets-and-alerts) when a container uses 90% of its memory for a minute, when a program in it was ended because the memory was full, and on AWS when 90% of its disk is used. For more memory, change `resources` in `.epi/epi.yaml`. On your computer, a full disk is one of the parts that [Health](#health) looks at.
+- **Prometheus** gets `epi_container_cpu_cores`, `epi_container_memory_bytes`, `epi_container_memory_limit_bytes`, `epi_container_disk_bytes` and `epi_container_disk_size_bytes` of what runs now, by `run` and `project`.
+
+What your own app measures is not in here. Look at it with the tools of your project, such as a Grafana in the workspace, through a [preview](#preview-of-a-web-app).
 
 ## Command reference
 
@@ -620,6 +654,7 @@ More settings are in [application.yaml](../backend/control-plane/src/main/resour
 | `epi.limits.max-result-size`, `max-log-size` | 50MB, 10MB |
 | `epi.ai-prices`, `epi.prices` | Prices for the cost estimates |
 | `epi.alert-interval` | 30s, how often budgets are looked at |
+| `epi.usage-interval` | 30s: how often each [machine](#each-machine) is measured |
 | `epi.health.interval`, `min-free-disk` | 30s and 2GB: how often Epi tries its [parts](#health), and how much disk space must be free |
 | `epi.triggers.interval`, `github-interval` | 10s and 60s: how often schedules are looked at, and GitHub is asked |
 | `epi.triggers.max-per-day` | 50 runs of one trigger within 24 hours |
@@ -664,6 +699,8 @@ The app and CLI use this API on `http://127.0.0.1:7600`. Send `Authorization: Be
 | `GET /v1/costs` | Estimated costs by project |
 | `GET /v1/health` | Whether each part of Epi works: `ok`, and the `problem` of each of the `parts`. It works without the database, with the token |
 | `GET /v1/health/history` | How it was: `?days=` up to 90, and `&zone=Europe/Madrid` for where a day begins |
+| `GET /v1/workspaces/{name}/usage`, `GET /v1/runs/{id}/usage` | What the [machine](#each-machine) uses, and used in the last `?hours=`, up to 168 |
+| `GET /v1/traffic` | What went through the [gateway](#middleware): the same `?days=` and `&zone=`, and `&workspace=` for one workspace |
 | `GET /v1/metrics` | Metrics in Prometheus's format |
 | `POST /login`, `POST /v1/login-codes`, `POST`, `DELETE /v1/session` | Logging in the app |
 

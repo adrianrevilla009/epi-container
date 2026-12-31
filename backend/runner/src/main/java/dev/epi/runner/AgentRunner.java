@@ -24,6 +24,7 @@ public abstract class AgentRunner implements Runner {
 
     /** Project code can interfere with the agent, so what it says has limits. */
     private static final int MOST_PORTS = 50;
+    private static final long LARGEST_NUMBER = 1L << 50;
     private static final int LARGEST_EDIT = 16 << 20;
 
     private final JsonMapper json = new JsonMapper();
@@ -71,6 +72,19 @@ public abstract class AgentRunner implements Runner {
                 new LimitedOutputStream(answer, 1 << 16), Duration.ofSeconds(20));
         return json.readTree(answer.toByteArray()).path("ports").valueStream()
                 .map(port -> port.asInt(0)).filter(port -> port > 0 && port <= 65535).limit(MOST_PORTS).toList();
+    }
+
+    @Override
+    public Consumption consumption(String containerId) {
+        var answer = new java.io.ByteArrayOutputStream();
+        call(containerId, new AgentRequest("GET", "/v1/usage", InputStream.nullInputStream(), 0),
+                new LimitedOutputStream(answer, 1 << 16), Duration.ofSeconds(20));
+        var said = json.readTree(answer.toByteArray());
+        java.util.function.ToLongFunction<String> number =
+                name -> Math.clamp(said.path(name).asLong(0), 0, LARGEST_NUMBER);
+        return new Consumption(number.applyAsLong("cpu_millis"), number.applyAsLong("memory_bytes"),
+                number.applyAsLong("memory_limit_bytes"), number.applyAsLong("out_of_memory"),
+                number.applyAsLong("disk_bytes"), number.applyAsLong("disk_total_bytes"));
     }
 
     @Override

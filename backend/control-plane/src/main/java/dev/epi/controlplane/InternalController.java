@@ -28,12 +28,14 @@ class InternalController {
     private final Audit audit;
     private final Telemetry telemetry;
     private final Models models;
+    private final Traffic traffic;
 
-    InternalController(Gateway gateway, Audit audit, Telemetry telemetry, Models models) {
+    InternalController(Gateway gateway, Audit audit, Telemetry telemetry, Models models, Traffic traffic) {
         this.gateway = gateway;
         this.audit = audit;
         this.telemetry = telemetry;
         this.models = models;
+        this.traffic = traffic;
     }
 
     record HostRequest(String token, String host, int port) {}
@@ -41,6 +43,20 @@ class InternalController {
     @PostMapping("proxy/authorize")
     Gateway.HostDecision authorizeHost(@RequestBody HostRequest request) {
         return gateway.authorizeHost(request.token(), request.host(), request.port());
+    }
+
+    /** The proxy says how the connections went that it was allowed to open. */
+    @PostMapping("proxy/connections")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void recordConnections(@RequestBody List<Traffic.Connected> connections) {
+        traffic.record(connections);
+    }
+
+    /** The obfuscation service says how an AI request went, also if it did not go out. */
+    @PostMapping("ai/requests")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void recordRequest(@RequestBody Traffic.AiRequest request) {
+        traffic.record(request);
     }
 
     /** For Traefik's ForwardAuth, which puts the key from the answer into the AI request. */

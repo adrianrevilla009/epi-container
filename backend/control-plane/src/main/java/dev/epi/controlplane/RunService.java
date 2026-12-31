@@ -226,6 +226,20 @@ public class RunService {
 
     record Machine(Runner runner, String container, WorkspaceSession session) {}
 
+    record Container(UUID run, Runner runner, String id) {}
+
+    /** The containers in which something can run now. */
+    List<Container> withContainer() {
+        return store.unfinished().stream()
+                .filter(run -> run.state() == RunState.PREPARING || run.state() == RunState.RUNNING)
+                .flatMap(run -> {
+                    RunWork work = works.get(run.id());
+                    String container = work == null ? null : work.container();
+                    return container == null ? java.util.stream.Stream.empty()
+                            : java.util.stream.Stream.of(new Container(run.id(), runner(run.runner()), container));
+                }).toList();
+    }
+
     EpiConfig read(Path archive) {
         return RunPlan.read(archive, parser);
     }

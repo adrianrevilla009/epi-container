@@ -3,6 +3,7 @@ import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
+import { Machine, ThroughTheGateway } from "./Machine";
 import { ErrorNote, useAction, usePolling } from "./shared";
 
 export function TerminalPage({ name }: { name: string }) {
@@ -43,6 +44,8 @@ export function TerminalPage({ name }: { name: string }) {
           </small></p>
         </>
       )}
+      {workspace && <Machine kind="workspaces" id={name} over={workspace.state !== "RUNNING"} />}
+      {workspace && <ThroughTheGateway workspace={name} />}
     </>
   );
 }

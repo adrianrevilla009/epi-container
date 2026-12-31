@@ -449,8 +449,10 @@ public final class DockerRunner extends AgentRunner implements Closeable {
                     }
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
-                } catch (IOException e) {
-                    log.debug("Could not close a connection", e);
+                } catch (IOException | RuntimeException e) {
+                    // Also when the program ended by itself in the middle, which waiting for it would throw again.
+                    // Whoever reads has seen the end already, and must not get another error for it here.
+                    log.debug("A connection did not end well", e);
                 }
             }
         };

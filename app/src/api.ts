@@ -202,6 +202,82 @@ export interface HealthHistory {
   failures: { run: string; project: string; workflow: string; reason: string | null; at: string }[];
 }
 
+/** In milliseconds: half were at most as slow as `p50`. */
+export interface Percentiles {
+  p50: number;
+  p95: number;
+  p99: number;
+}
+
+export interface AiTraffic {
+  requests: number;
+  answered: number;
+  /** By the provider, or by one of your own models. */
+  failed: number;
+  /** By Epi. */
+  refused: number;
+  /** By the program that asked. */
+  stopped: number;
+  first: Percentiles | null;
+  answer: Percentiles | null;
+  epi: Percentiles | null;
+  tokensPerSecond: number | null;
+  hidden: number;
+  suspicious: number;
+}
+
+export interface NetworkTraffic {
+  opened: number;
+  blocked: number;
+  failed: number;
+}
+
+export interface TrafficSlot {
+  from: string;
+  to: string;
+  ai: AiTraffic;
+  network: NetworkTraffic;
+}
+
+/** What went through the gateway. */
+export interface Traffic {
+  since: string;
+  ai: AiTraffic;
+  network: NetworkTraffic;
+  connectP95: number | null;
+  slots: TrafficSlot[];
+  models: { model: string; own: boolean; ai: AiTraffic }[];
+  failures: { by: "PROVIDER" | "EPI" | "CALLER"; error: string; times: number; newest: string }[];
+  hidden: { kind: string; requests: number; values: number }[];
+  hosts: (NetworkTraffic & { host: string; error: string | null; p95: number | null })[];
+}
+
+/** Nothing if nothing was measured then. */
+export interface UsageSlot {
+  from: string;
+  to: string;
+  cpu: number | null;
+  memoryBytes: number | null;
+  diskBytes: number | null;
+}
+
+/** What a container used of its machine. */
+export interface MachineUsage {
+  now: {
+    at: string;
+    /** How many are busy. */
+    cpu: number | null;
+    cpuLimit: number;
+    memoryBytes: number;
+    memoryLimitBytes: number;
+    diskBytes: number;
+    diskTotalBytes: number;
+    /** Whether the disk is only for this container. */
+    ownDisk: boolean;
+  } | null;
+  slots: UsageSlot[];
+}
+
 export type TriggerEvent = "SCHEDULE" | "ISSUE" | "PULL_REQUEST";
 
 /** What starts a workflow without a person. */
@@ -453,5 +529,8 @@ export const api = {
   health: () => get<HealthReport>("/v1/health"),
   healthHistory: (days: number) => get<HealthHistory>(
     `/v1/health/history?days=${days}&zone=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}`),
+  traffic: (days: number, workspace?: string) => get<Traffic>(
+    `/v1/traffic?days=${days}&zone=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}${workspace ? `&workspace=${workspace}` : ""}`),
+  usage: (kind: "workspaces" | "runs", id: string, hours: number) => get<MachineUsage>(`/v1/${kind}/${id}/usage?hours=${hours}`),
   costs: (days: number) => get<ProjectCost[]>(`/v1/costs?days=${days}`),
 };

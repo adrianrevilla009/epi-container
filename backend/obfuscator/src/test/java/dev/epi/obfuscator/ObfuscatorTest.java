@@ -141,6 +141,7 @@ class ObfuscatorTest {
                 "qwen", "{\"url\":\"$OWN\",\"model\":\"qwen3:4b\",\"name\":\"qwen\",\"refused\":null}",
                 "claude-x", "{\"url\":null,\"model\":null,\"name\":null,\"refused\":null}",
                 "too-much", "{\"url\":null,\"model\":null,\"name\":null,\"refused\":\"the budget is used up\"}");
+        var measured = new java.util.concurrent.LinkedBlockingQueue<JsonNode>();
         var used = new java.util.concurrent.LinkedBlockingQueue<String>();
         var local = new InetSocketAddress(InetAddress.getLoopbackAddress(), 0);
         var ownReceived = new java.util.concurrent.LinkedBlockingQueue<String>();
@@ -161,6 +162,9 @@ class ObfuscatorTest {
             String body = path.endsWith("/secrets") ? "[]" : path.endsWith("/route")
                     ? routes.get(query.replaceFirst(".*model=", "")).replace("$OWN", "http://127.0.0.1:" + own.getAddress().getPort())
                     : "";
+            if (path.endsWith("/requests")) {
+                measured.add(Messages.JSON.readTree(exchange.getRequestBody().readAllBytes()));
+            }
             if (path.endsWith("/usage")) {
                 used.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
             }
@@ -180,13 +184,22 @@ class ObfuscatorTest {
             // Under its own name there, without the provider's key, and with values hidden all the same.
             assertThat(ownReceived.take()).startsWith("null ").contains("\"model\":\"qwen3:4b\"", "EPI_EMAIL_").doesNotContain("maria");
             assertThat(used.poll(5, java.util.concurrent.TimeUnit.SECONDS)).contains("\"model\":\"qwen\"", "\"own\":true");
+            JsonNode good = measured.poll(5, java.util.concurrent.TimeUnit.SECONDS);
+            assertThat(good.toString()).contains("\"model\":\"qwen\"", "\"own\":true", "\"message\":true", "\"status\":200",
+                    "\"failedBy\":null", "\"outputTokens\":4", "\"hidden\":{\"EMAIL\":1}").doesNotContain("maria");
+            assertThat(good.path("answerMillis").isNumber()).isTrue();
 
             var refused = send("{\"model\":\"too-much\"}", "run-1");
             assertThat(refused.statusCode()).isEqualTo(403);
             assertThat(refused.body()).contains("the budget is used up");
             assertThat(received).isNull();
+            assertThat(measured.poll(5, java.util.concurrent.TimeUnit.SECONDS).toString())
+                    .contains("\"failedBy\":\"EPI\"", "\"error\":\"not_allowed\"", "\"answerMillis\":null");
 
+            answer = "{\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"private words\"}}";
             assertThat(send("{\"model\":\"claude-x\"}", "run-1").statusCode()).isEqualTo(200);
+            assertThat(measured.poll(5, java.util.concurrent.TimeUnit.SECONDS).toString())
+                    .contains("\"failedBy\":\"PROVIDER\"", "\"error\":\"overloaded_error\"").doesNotContain("private");
             assertThat(info.key()).isEqualTo("the-key");
             assertThat(ownReceived).isEmpty();
 
@@ -194,6 +207,7 @@ class ObfuscatorTest {
             var unreachable = send("{\"model\":\"qwen\"}", "run-1");
             assertThat(unreachable.statusCode()).isEqualTo(502);
             assertThat(unreachable.body()).contains("your model qwen can't be reached");
+            assertThat(measured.poll(5, java.util.concurrent.TimeUnit.SECONDS).toString()).contains("\"error\":\"unreachable\"");
 
             received = null;
             backend.stop(0);
@@ -228,13 +242,29 @@ class ObfuscatorTest {
             append(stream, 1, "input_json_delta", "partial_json", json, size);
             var out = new ByteArrayOutputStream();
             Obfuscator.restoreStream(new ByteArrayInputStream(stream.toString().getBytes(StandardCharsets.UTF_8)), out,
-                    new Messages(placeholders), new Usage("m", null));
+                    new Messages(placeholders), new Usage("m", null), new Measured());
 
             assertThat(collect(out, 0, "text")).isEqualTo("To " + EMAIL + ", END EPI_");
             assertThat(Messages.JSON.readTree(collect(out, 1, "partial_json")).path("command").asString())
                     .isEqualTo("echo " + KEY + EMAIL);
             assertThat(out.toString(StandardCharsets.UTF_8)).contains("event: ping\n");
         }
+    }
+
+    @Test
+    void measuresTheFirstPieceOfAStreamAndWhoEndedIt() throws Exception {
+        var measured = new Measured();
+        measured.sent();
+        measured.answered(200);
+        measured.read(Messages.JSON.readTree("{\"type\":\"message_start\",\"message\":{\"content\":[]}}"));
+        assertThat(measured.report("r", "/v1/messages?beta=true").get("firstMillis")).isNull();
+        measured.read(Messages.JSON.readTree("{\"type\":\"content_block_start\"}"));
+        assertThat(measured.report("r", "/v1/messages").get("firstMillis")).isNotNull();
+        measured.read(Messages.JSON.readTree("{\"type\":\"error\",\"error\":{\"type\":\"Words that nobody expects\"}}"));
+        measured.failed(Measured.By.CALLER, "stopped");
+        assertThat(measured.report("r", "/v1/messages")).containsEntry("failedBy", Measured.By.PROVIDER)
+                .containsEntry("error", "unknown_error");
+        assertThat(measured.report("r", "/v1/models")).containsEntry("message", false);
     }
 
     private static void append(StringBuilder stream, int index, String type, String field, String text, int size) {

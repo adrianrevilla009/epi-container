@@ -75,6 +75,7 @@ def service(container):
 
 task = load("backend.yaml")["Task"]["Properties"]
 services = {container["Name"]: service(container) for container in task["ContainerDefinitions"]}
+services["backend"]["environment"]["EPI_USAGE_INTERVAL"] = "3s"  # as in tests/services/compose.yaml
 volumes = {volume["Name"]: {} for volume in task["Volumes"]}
 (out / "task.json").write_text(json.dumps({"services": services, "volumes": volumes}, indent=1))
 

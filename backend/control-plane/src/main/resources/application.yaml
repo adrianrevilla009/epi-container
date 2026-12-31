@@ -28,6 +28,7 @@ epi:
   vault-key-file: ${EPI_VAULT_KEY_FILE:${user.home}/.epi/vault-key}
   cleanup-interval: 15s
   alert-interval: 30s # how often budgets are looked at
+  usage-interval: 30s # how often containers are asked what they use
   health:
     interval: 30s # how often Epi tries whether its parts work
     first-look: 5s # after its start
