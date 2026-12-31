@@ -41,16 +41,32 @@ Epi creates containers from a git repository, with the tools and the AI configur
 
 ## Install and start
 
-You need Docker 28 or newer, Java 21, Maven, Go 1.26 or newer, Node.js 22.12 or newer, git and an SSH client. No AWS account is needed.
+You need Docker 28 or newer, Java 21, git and an SSH client. No AWS account is needed. Download `epi-<version>.tar.gz` from the [releases](https://github.com/adrianrevilla009/epi-container/releases), and the file `.sha256` beside it if you want to check the download:
 
 ```sh
-mvn -f backend/pom.xml package -DskipTests
+sha256sum -c epi-*.tar.gz.sha256      # on a Mac: shasum -a 256 -c
+tar -xzf epi-*.tar.gz && cd epi-*/
 bin/epi-server            # starts Postgres, backend, proxy, AI route and obfuscator in Docker
 bin/epi app               # prints a link that opens the app and logs you in
 bin/epi run examples/hello greet --input name=Ada --on local
 ```
 
-`bin/epi-server stop` stops everything and keeps the database. `bin/epi-server logs` follows the logs. The app and API listen on `http://127.0.0.1:7600`, only on this computer. After you pull new code, run `mvn package` and `bin/epi-server` again.
+`bin/epi-server stop` stops everything and keeps the database. `bin/epi-server logs` follows the logs. The app and API listen on `http://127.0.0.1:7600`, only on this computer.
+
+**A new version:** unpack it beside the old one and run its `bin/epi-server`. It replaces the running one and brings the database up to date. Your workspaces, secrets and settings stay, because they are in Docker and in `~/.epi/`, not in the folder. Runs that are going on are stopped, and running workspaces are saved first. Then delete the old folder, and run `bin/epi ssh-config` again if you use it, because it names the folder. Don't go back to an older version: it doesn't know the newer database. `bin/epi --version` says which one you have.
+
+### Build it from the code
+
+This also needs Maven, Go 1.26 or newer and Node.js 22.12 or newer. In a clone of the repository:
+
+```sh
+mvn -f backend/pom.xml package -DskipTests
+bin/epi-server
+```
+
+After you pull new code, do both again. It uses the same database and settings as a release.
+
+### The first start
 
 The first start creates `~/.epi/` with the login token (`token`), the key that encrypts secrets (`vault-key`) and a secrets file (`secrets`). Keep `vault-key`: without it the entered secrets can't be read again.
 
@@ -813,12 +829,15 @@ Runs then go on while your computer is off. `connect` needs [AWS's plugin for tu
 | `backend/control-plane/src/main/resources/skills/` | The copies of public [skills](#skills-for-the-ai), and `skills.json`, which lists them |
 | `tools/skills.py` | Updates those copies |
 | `tools/tools.py` | Updates the list of [tools](#tools) to their newest releases |
+| `tools/release.sh`, `tests/release.sh` | Pack a build as a release, and try the result |
 | `tests/hostile/` | A project that tries to get out, run on every change |
 | `tests/ai/` | A project that Claude Code and OpenCode work on, with stand-ins for the AI and for Ollama |
 | `tests/real/` | The project files for two projects made by others, in Python and Go |
 | `tests/aws/` | A stand-in for AWS, and what runs `backend.yaml` in Docker with it |
 
 Run the tests with `go test ./...` in `agent/`, `mvn verify` in `backend/`, and then `tests/end-to-end.sh` and `tests/end-to-end.sh aws`. The second needs Python with PyYAML. `AwsAccountTest` runs only if the variables from `~/.epi/aws` are set, and costs a little money.
+
+**A release** is made by GitHub when a tag such as `v0.2.0` is pushed for a commit of `main`: `git tag v0.2.0 && git push origin v0.2.0`. The workflow `release.yml` builds and tests that commit, packs it, starts the packed one and runs the example with it, and only then publishes it, with the merged pull requests as notes. The first number changes when people have to change something themselves, the second for new features, the third for repairs. Every pull request tries the packing too.
 
 **Tools** are updated with `tools/tools.py`, or `tools/tools.py node go` for some. It writes the newest releases and their checksums to `tools.json`, for Intel and ARM processors, and compares them with what the maker publishes. The AWS CLI, Go and the browser have no published checksum that it can compare, so for those it is the one of what was downloaded. Try the changed ones in a workspace. To add one, give it an entry in `tools.json` and a function in `tools/tools.py`.
 

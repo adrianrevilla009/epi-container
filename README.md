@@ -11,13 +11,14 @@ Containers run in Docker on your computer, or on AWS with the same project files
 
 ## Try it
 
-You need Docker 28 or newer, Java 21, Maven, Go 1.26 or newer, Node.js 22.12 or newer, git and an SSH client.
+You need Docker 28 or newer, Java 21, git and an SSH client. Download the newest [release](https://github.com/adrianrevilla009/epi-container/releases), unpack it, and in its folder:
 
 ```sh
-mvn -f backend/pom.xml package -DskipTests
 bin/epi-server                                           # "bin/epi-server stop" stops it
 bin/epi run examples/hello greet --input name=Ada --on local
 ```
+
+To build it from the code instead, see the [guide](docs/guide.md#build-it-from-the-code).
 
 `bin/epi app` prints a link that opens the app in your browser. There you can start, watch, pause and destroy runs, approve what a project asks for, and see what each project costs.
 
