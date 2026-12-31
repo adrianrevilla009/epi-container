@@ -5,3 +5,4 @@ target/
 epi-results/
 node_modules/
 app/test-results/
+dist/

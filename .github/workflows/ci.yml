@@ -51,3 +51,5 @@ jobs:
       - run: npx playwright install --with-deps chromium
         working-directory: app
       - run: tests/end-to-end.sh ${{ matrix.where }}
+      - if: matrix.where == 'local'
+        run: tools/release.sh 0.0.0-test && tests/release.sh dist/epi-0.0.0-test.tar.gz

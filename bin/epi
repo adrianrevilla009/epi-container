@@ -1,9 +1,12 @@
 #!/bin/sh
-# The Epi command line. Build it first: mvn -f backend/pom.xml package
+# The Epi command line. In a copy of the code, build it first: mvn -f backend/pom.xml package
 set -e
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 # Java can only use file names such as "año.txt" when the locale is UTF-8.
 export LC_ALL=C.UTF-8
 # So that "epi ssh" can tell SSH how to come back here.
 export EPI_COMMAND="$root/bin/epi"
+# Only a release has this file.
+if [ -r "$root/VERSION" ]; then EPI_VERSION=$(cat "$root/VERSION"); else EPI_VERSION=development; fi
+export EPI_VERSION
 exec java -jar "$root/backend/cli/target/epi-cli-0.1.0-SNAPSHOT.jar" "$@"

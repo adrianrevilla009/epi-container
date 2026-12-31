@@ -1,0 +1,29 @@
+name: Release
+# A tag such as v0.2.0 on a commit of main makes a release.
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - name: Only what was merged
+        run: git merge-base --is-ancestor HEAD origin/main || { echo "This commit is not in main" >&2; exit 1; }
+      - uses: actions/setup-go@v7
+        with: { go-version: stable, cache: false }
+      - uses: actions/setup-java@v6
+        with: { distribution: temurin, java-version: 21 }
+      - uses: actions/setup-node@v6
+        with: { node-version: 24 }
+      - run: mvn -B verify
+        working-directory: backend
+      - run: tools/release.sh "${GITHUB_REF_NAME#v}"
+      - run: tests/release.sh "dist/epi-${GITHUB_REF_NAME#v}.tar.gz"
+      - run: |
+          case $GITHUB_REF_NAME in *-*) kind=--prerelease ;; *) kind=--latest ;; esac
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "Epi ${GITHUB_REF_NAME#v}" --generate-notes $kind
+        env: { GH_TOKEN: "${{ github.token }}" }
