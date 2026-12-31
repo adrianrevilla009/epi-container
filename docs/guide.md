@@ -5,7 +5,7 @@ Everything about using, configuring and changing Epi. Change this guide in the s
 - [What Epi is](#what-epi-is)
 - [Install and start](#install-and-start)
 - [Your first workspace](#workspaces), its [editor](#editor-in-the-browser), the [preview of a web app](#preview-of-a-web-app) in it, and [prebuilt ones](#prebuilt-workspaces) that start sooner
-- [Tools](#tools) to install, and [skills](#skills-for-the-ai): instructions of others for the AI in your workspace
+- [Tools](#tools) to install, and [skills](#skills-for-the-ai): instructions for the AI in your workspace, of others or [your own](#your-own-skills)
 - [A project's files](#a-projects-files) and [features](#features)
 - [Runs](#runs), and [triggers](#triggers) that start them
 - [Secrets](#network-and-secrets)
@@ -149,7 +149,7 @@ bin/epi workspace edit demo --tools node:22        # replaces the list. --tools 
 
 ### Skills for the AI
 
-A skill is a set of instructions that an AI program reads when a task fits it, such as how to look for the cause of a bug or how to write a Spring test. Epi brings copies of almost 800 from 46 public repositories, most of them popular ones or those of the maker of a product. Tick those you want under **Skills for the AI**, when you save a configuration or a workspace. In a terminal:
+A skill is a set of instructions that an AI program reads when a task fits it, such as how to look for the cause of a bug or how to write a Spring test. Epi brings copies of almost 800 from 46 public repositories, most of them popular ones or those of the maker of a product. Tick those you want under **Skills for the AI**, when you save a configuration or a workspace. You can add [your own](#your-own-skills) too. In a terminal:
 
 ```sh
 bin/epi skills spring security                      # those with these words. Without words, all of them
@@ -192,7 +192,29 @@ bin/epi workspace edit demo --skills java-junit     # replaces the list. --skill
 - **Only workspaces get them**, not the agent steps of [runs](#runs).
 - **What a skill needs is not added**: a program must be in the image or [ticked](#tools), and a host under `requests.network`. Nothing in a skill can widen what the workspace may reach.
 
-**Can they be trusted?** A skill can tell the AI to do anything that the AI can do in that workspace, so treat it like code of others. Epi never downloads one while you work: they are part of Epi, each from a fixed commit with a checksum, and an update is a pull request that shows every changed line. Before they were added, all their scripts were read, most have none, and every file was searched for uploads, tracking, use of secrets, hidden characters and orders to hide something from you. The texts themselves were only searched, not all read from start to end, so read a skill (its link is beside it) before you use it for something important. Epi refuses to start with a skill that has hooks, gives itself permission for tools, runs commands when it is loaded, has files that are not text, or doesn't match its checksum.
+#### Your own skills
+
+Epi can also offer the skills of your own git repositories, which say how you and your team work. Add one on the page **Skills** of the app with **New source**: a name, such as `team`, and its address. Or in a terminal:
+
+```sh
+bin/epi skill-source add team https://github.com/you/skills     # --branch for another branch or a tag
+bin/epi config save shop https://github.com/you/shop-machine --skills team:code-style,java-junit
+bin/epi skill-source update team                                # after you changed the skills
+```
+
+Its skills are then the first group under **Skills for the AI**, for every configuration and workspace.
+
+- **Every folder with a `SKILL.md` is a skill**, wherever it is in the repository, so one that has them for its own use in `.claude/skills` works too. The name of the folder is the name of the skill, in small letters, digits and `-`. `SKILL.md` must begin with settings between two lines of `---`, with a `description`. Its value may have a colon in it, as Claude Code allows. If only the top of the repository has a `SKILL.md`, the whole repository is one skill.
+- **The name of the source goes before it**: you tick `team:code-style`, and Claude Code calls it `/team:code-style`. So yours can have the name of a public one. OpenCode knows only `code-style`, and **Check** warns if two ticked skills are the same there.
+- **Epi copies them, and only when you say so.** A push to the repository changes nothing until you click **Update**, so nobody who can push there changes what your AI does without you. Workspaces get the new copy at their next start.
+- **Private repositories** need the token for their server under [Secrets](#secrets-in-the-app), for all workspaces: `GIT_TOKEN_GITHUB_COM` for GitHub.
+- **Some are left out**, and the source's card says which and why. The rules are those for public skills: only text files, no links, no invisible characters, no hooks, and no commands that are carried out on loading. `allowed-tools` is removed from the copy, so the AI program asks as usual. A skill can have 1 MB, and a source 10 MB and 500 skills.
+- **If a ticked skill is gone** after an update, the card names the workspaces and configurations that have it. They don't start until you edit and save them. A source can be removed once nothing of it is ticked.
+- **Nobody checks them but you.** Add only repositories that you trust, and read what others wrote before you tick it.
+
+#### Where the public skills are from
+
+**Can they be trusted?** A skill can tell the AI to do anything that the AI can do in that workspace, so treat it like code of others. Epi never downloads a public one while you work: they are part of Epi, each from a fixed commit with a checksum, and an update is a pull request that shows every changed line. Before they were added, all their scripts were read, most have none, and every file was searched for uploads, tracking, use of secrets, hidden characters and orders to hide something from you. The texts themselves were only searched, not all read from start to end, so read a skill (its link is beside it) before you use it for something important. Epi refuses to start with a skill that has hooks, gives itself permission for tools, runs commands when it is loaded, has files that are not text, or doesn't match its checksum.
 
 **Where they are from:** [obra/superpowers](https://github.com/obra/superpowers) (MIT), [mattpocock/skills](https://github.com/mattpocock/skills) (MIT), [anthropics/skills](https://github.com/anthropics/skills) (Apache-2.0), [addyosmani/agent-skills](https://github.com/addyosmani/agent-skills) (MIT), [getsentry/skills](https://github.com/getsentry/skills) (Apache-2.0), [hashicorp/agent-skills](https://github.com/hashicorp/agent-skills) (MPL-2.0), [sivaprasadreddy/sivalabs-agent-skills](https://github.com/sivaprasadreddy/sivalabs-agent-skills) (MIT), [rrezartprebreza/spring-boot-skills](https://github.com/rrezartprebreza/spring-boot-skills) (MIT), [vercel-labs/agent-skills](https://github.com/vercel-labs/agent-skills) (MIT), [wshobson/agents](https://github.com/wshobson/agents) (MIT), [trailofbits/skills](https://github.com/trailofbits/skills) (CC-BY-SA-4.0), [openai/skills](https://github.com/openai/skills) (Apache-2.0), [github/awesome-copilot](https://github.com/github/awesome-copilot) (MIT), [Jeffallan/claude-skills](https://github.com/Jeffallan/claude-skills) (MIT), [affaan-m/ECC](https://github.com/affaan-m/ECC) (MIT), [jabrena/plinth](https://github.com/jabrena/plinth) (Apache-2.0), [apollographql/skills](https://github.com/apollographql/skills) (MIT), [BagelHole/DevOps-Security-Agent-Skills](https://github.com/BagelHole/DevOps-Security-Agent-Skills) (MIT), [decebals/claude-code-java](https://github.com/decebals/claude-code-java) (MIT), [grafana/skills](https://github.com/grafana/skills) (Apache-2.0), [callstackincubator/agent-skills](https://github.com/callstackincubator/agent-skills) (MIT), [anthropics/knowledge-work-plugins](https://github.com/anthropics/knowledge-work-plugins) (Apache-2.0), [supabase/agent-skills](https://github.com/supabase/agent-skills) (MIT), [timescale/pg-aiguide](https://github.com/timescale/pg-aiguide) (Apache-2.0), [redis/agent-skills](https://github.com/redis/agent-skills) (MIT), [ClickHouse/agent-skills](https://github.com/ClickHouse/agent-skills) (Apache-2.0), [elastic/agent-skills](https://github.com/elastic/agent-skills) (Apache-2.0), [mongodb/agent-skills](https://github.com/mongodb/agent-skills) (Apache-2.0), [antfu/skills](https://github.com/antfu/skills) (MIT), [vuejs-ai/skills](https://github.com/vuejs-ai/skills) (MIT), [addyosmani/web-quality-skills](https://github.com/addyosmani/web-quality-skills) (MIT), [stripe/ai](https://github.com/stripe/ai) (MIT), [firebase/agent-skills](https://github.com/firebase/agent-skills) (Apache-2.0), [pulumi/agent-skills](https://github.com/pulumi/agent-skills) (Apache-2.0), [cloudflare/skills](https://github.com/cloudflare/skills) (Apache-2.0), [aws/agent-toolkit-for-aws](https://github.com/aws/agent-toolkit-for-aws) (Apache-2.0), [google/skills](https://github.com/google/skills) (Apache-2.0), [microsoft/azure-skills](https://github.com/microsoft/azure-skills) (MIT), [samber/cc-skills-golang](https://github.com/samber/cc-skills-golang) (MIT), [dotnet/skills](https://github.com/dotnet/skills) (MIT), [Kotlin/kotlin-agent-skills](https://github.com/Kotlin/kotlin-agent-skills) (Apache-2.0), [expo/skills](https://github.com/expo/skills) (MIT), [astronomer/agents](https://github.com/astronomer/agents) (Apache-2.0), [huggingface/skills](https://github.com/huggingface/skills) (Apache-2.0), [coreyhaines31/marketingskills](https://github.com/coreyhaines31/marketingskills) (MIT), [gamedev-skills/awesome-gamedev-agent-skills](https://github.com/gamedev-skills/awesome-gamedev-agent-skills) (Apache-2.0). Each source's licence is next to its skills. Epi changes two things in the copies: `allowed-tools` is removed, so that a skill can't skip the AI program's questions, and `name` is always the name of its folder.
 
@@ -554,6 +576,10 @@ What your own app measures is not in here. Look at it with the tools of your pro
 | `epi config save <name> <git address>` | Adds or replaces a configuration. `--branch`, `--on`, `--idle 30m`, `--model`, `--root`, `--skills a,b`, `--tools a,b`. `--prebuild` keeps [prebuilt workspaces](#prebuilt-workspaces) ready, `--approve` approves for it without asking |
 | `epi tools` | Shows the [tools](#tools) that Epi can install in a workspace |
 | `epi skills [words]` | Shows the [skills](#skills-for-the-ai) that a workspace can get, or those with all of the words |
+| `epi skill-source add <name> <git address>` | Adds or replaces a repository with [your own skills](#your-own-skills), and copies them. `--branch` |
+| `epi skill-source list` | Shows your sources with their skills, and what was left out |
+| `epi skill-source update <name>` | Copies the skills of the newest commit |
+| `epi skill-source remove <name>` | Removes a source that no workspace or configuration uses |
 | `epi config list` | Shows your configurations |
 | `epi config check <name or git address>` | Says what is wrong with its files. `--build` also tries to make the machine, `--approve` approves without asking. Options of `config save` win over the saved ones |
 | `epi config prebuild <name>` | Makes a new prebuilt project folder now. `--approve` approves without asking |
@@ -678,7 +704,9 @@ The app and CLI use this API on `http://127.0.0.1:7600`. Send `Authorization: Be
 | `GET`, `POST /v1/workspaces` | List and save workspaces |
 | `GET`, `PATCH`, `DELETE /v1/workspaces/{name}` | One workspace. `PATCH` changes `branch`, `runner`, `idleSeconds`, `model`, `root`, `skills` and `tools` (lists of names, a tool with its version as `java:21`) while it is stopped |
 | `GET /v1/tools` | The tools to choose from, with their versions, hosts and secrets |
-| `GET /v1/skills` | The skills to choose from, with their source and about how many tokens they cost |
+| `GET /v1/skills` | The skills to choose from, with their source and about how many tokens they cost. Your own begin with their source, such as `team:code-style` |
+| `GET /v1/skill-sources`, `PUT`, `DELETE /v1/skill-sources/{name}` | Your repositories with skills: `url` and `branch`. The answer has their `skills`, `leftOut` with the reasons, and what is `gone` but still ticked |
+| `POST /v1/skill-sources/{name}/update` | Copy the skills of its newest commit |
 | `GET /v1/configurations` | Saved configurations, with their `prebuilds` |
 | `PUT`, `DELETE /v1/configurations/{name}` | Add or replace one, and remove it. `prebuild` keeps prebuilt workspaces ready |
 | `POST /v1/configurations/{name}/prebuild` | Make a new prebuilt project folder now, as a run |
@@ -759,6 +787,8 @@ Runs then go on while your computer is off. `connect` needs [AWS's plugin for tu
 | `No web app answers on port` in a preview | The app has stopped, or is still starting. Look at its terminal, then reload |
 | `This preview is private` | Open it from the workspace's page again: the 12 hours are over, you logged out, or Epi restarted |
 | `There is no skill 'NAME' in this version of Epi` | This version of Epi doesn't have it. Edit the workspace or configuration and save it with the skills that are listed |
+| `There is no skill 'NAME' in your skill sources` | The source was updated, and the skill was removed or renamed there. Edit the workspace or configuration and save it |
+| `There are no skills in this repository` | No folder has a file `SKILL.md`, in capitals. See [your own skills](#your-own-skills) |
 | The app does not open | `bin/epi-server logs`, and use a fresh link from `bin/epi app` |
 
 ## Working on Epi

@@ -12,7 +12,7 @@ import java.util.regex.Pattern;
  * @param root whether it has root and Docker. Only a person says so, never the repository
  * @param model what the AI programs start with; empty for their own default. One of the person's own models means
  *        that only those can be used
- * @param skills the names of the public skills that the AI programs get, see {@link Skills}
+ * @param skills the names of the skills that the AI programs get, see {@link Skills}
  * @param tools the programs that are installed for it, see {@link Tools}
  * @param idleSeconds how long it may be idle before it is stopped
  */

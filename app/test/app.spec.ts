@@ -211,21 +211,35 @@ test("a workspace with a terminal and the preview of an app", async ({ page, bro
   await whenNetworkIsStill(() => page.goto("/"));
   await page.getByLabel("Token").fill(process.env.EPI_TOKEN!);
   await page.getByRole("button", { name: "Log in" }).click();
+  await page.getByRole("link", { name: "Skills" }).click();
+  await page.getByRole("button", { name: "New source" }).click();
+  await page.getByLabel("Name").fill("team");
+  await page.getByLabel("Git address").fill("https://git.test/demo.git");
+  await page.getByRole("button", { name: "Save" }).click();
+  const source = page.getByRole("region", { name: "team" });
+  await expect(source.locator(".facts")).toContainText("1 skill");
+  await source.getByText("Left out").click();
+  await expect(source.getByRole("listitem")).toContainText(["skills/asks-nobody: SKILL.md has a command"]);
+  await source.getByRole("button", { name: "Update" }).click();
+  await expect(source.getByRole("status")).toHaveText("Nothing new in the repository");
+
   await page.getByRole("link", { name: "Configurations" }).click();
   await page.getByRole("button", { name: "New configuration" }).click();
   await page.getByLabel("Name").fill("demo-machine");
   await page.getByLabel("Git address").fill("https://git.test/demo.git");
   await page.getByLabel(/^Stop after/).fill("45");
   await page.getByText("Skills for the AI").click();
+  await page.getByText("Your own: team").click();
+  await page.getByLabel("team:house-style").check();
   await page.getByText("Java and Spring").click();
   await page.getByLabel("java-junit").check();
   await page.getByLabel("Search the skills").fill("cause of a bug");
   await expect(page.getByLabel("java-junit")).toHaveCount(0);
   await page.getByLabel("systematic-debugging").check();
-  await expect(page.getByText("2 ticked, about")).toBeVisible();
+  await expect(page.getByText("3 ticked, about")).toBeVisible();
   await page.getByRole("button", { name: "Save" }).click();
 
-  await expect(page.locator(".facts")).toContainText("2 skills");
+  await expect(page.locator(".facts")).toContainText("3 skills");
   await page.getByRole("button", { name: "Edit" }).click();
   await page.getByLabel("Prebuilt workspaces").check();
   await page.getByRole("button", { name: "Save" }).click();
@@ -242,7 +256,7 @@ test("a workspace with a terminal and the preview of an app", async ({ page, bro
   await expect(page.getByLabel("Git address")).toHaveValue("https://git.test/demo.git");
   await page.getByLabel("Name").fill("in-browser");
   await page.getByRole("button", { name: "Save" }).click();
-  await expect(page.locator(".facts")).toContainText("2 skills");
+  await expect(page.locator(".facts")).toContainText("3 skills");
   await expect(page.locator(".facts")).toContainText("Stops after 45 min");
 
   // Only what is changed changes, and the address can't.
@@ -254,7 +268,7 @@ test("a workspace with a terminal and the preview of an app", async ({ page, bro
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.locator(".facts")).toContainText("https://git.test/demo.git");
   await expect(page.locator(".facts")).toContainText("Stops after 50 min");
-  await expect(page.locator(".facts")).toContainText("1 skill");
+  await expect(page.locator(".facts")).toContainText("2 skills");
 
   await page.getByRole("button", { name: "Edit" }).click();
   await page.locator("summary", { hasText: /^Tools/ }).click();
@@ -287,6 +301,7 @@ test("a workspace with a terminal and the preview of an app", async ({ page, bro
   await expect(screen).toContainText("/workspace");
   await page.keyboard.type("ls /epi/files/skills/*/skills\n");
   await expect(screen).toContainText("systematic-debugging");
+  await expect(screen).toContainText("house-style");
 
   const machine = page.getByRole("region", { name: "Machine" });
   await expect(machine.locator(".tile").filter({ hasText: "Memory" })).toContainText(/\d%.* of \d/);

@@ -209,6 +209,23 @@ final class Backend {
         send(request("/v1/alerts/test").POST(BodyPublishers.noBody()));
     }
 
+    JsonNode skillSources() throws IOException, InterruptedException {
+        return json(send(request("/v1/skill-sources")));
+    }
+
+    JsonNode putSkillSource(String name, String gitUrl, String branch) throws IOException, InterruptedException {
+        return json(send(request("/v1/skill-sources/" + name).header("Content-Type", "application/json")
+                .PUT(BodyPublishers.ofString(JSON.writeValueAsString(Map.of("url", gitUrl, "branch", branch))))));
+    }
+
+    JsonNode updateSkillSource(String name) throws IOException, InterruptedException {
+        return json(send(request("/v1/skill-sources/" + name + "/update").POST(BodyPublishers.noBody())));
+    }
+
+    void deleteSkillSource(String name) throws IOException, InterruptedException {
+        send(request("/v1/skill-sources/" + name).DELETE());
+    }
+
     JsonNode models() throws IOException, InterruptedException {
         return json(send(request("/v1/models")));
     }

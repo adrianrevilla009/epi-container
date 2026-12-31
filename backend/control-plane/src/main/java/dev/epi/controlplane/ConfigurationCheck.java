@@ -129,7 +129,14 @@ class ConfigurationCheck {
             warnings.add("Skills are ticked, but the project does not ask for the AI, so nothing uses them");
         }
         Set<String> places = new HashSet<>();
-        skills.forEach(skill -> SKILL_FOLDERS.forEach(folder -> places.add(folder + skill + "/SKILL.md")));
+        Set<String> names = new HashSet<>();
+        for (String skill : skills) {
+            String name = Skills.withoutSource(skill);
+            if (!names.add(name)) {
+                warnings.add("Two ticked skills have the name " + name + ". OpenCode then uses only one of them, and Claude Code offers both");
+            }
+            SKILL_FOLDERS.forEach(folder -> places.add(folder + name + "/SKILL.md"));
+        }
         ProjectArchive.read(project, places).keySet().stream().sorted().forEach(file -> warnings.add(
                 "The project has a skill of its own with the name of a ticked one: " + file
                         + ". OpenCode then uses only the ticked one, and Claude Code offers both"));

@@ -76,7 +76,7 @@ export interface MachineSettings {
   root: boolean;
   /** Empty for the AI programs' own default. */
   model: string;
-  /** Names of public skills for the AI programs. */
+  /** Names of skills for the AI programs. One of the person's own begins with its source, such as team:code-style. */
   skills: string[];
   /** Names of programs to install, with a version where there are several, such as java:25. */
   tools: string[];
@@ -98,7 +98,7 @@ export interface Tool {
   versions: { name: string; exact: string }[];
 }
 
-/** A public skill that Epi has a copy of. */
+/** A skill that Epi has a copy of: a public one, or one of the person's own sources. */
 export interface Skill {
   name: string;
   group: string;
@@ -107,11 +107,26 @@ export interface Skill {
   note: string | null;
   source: string;
   url: string;
+  /** Empty for the person's own. */
   licence: string;
   /** About how many it adds to each conversation. */
   tokens: number;
   /** And how many more once the AI uses it. */
   tokensInUse: number;
+}
+
+/** A person's own git repository with skills. */
+export interface SkillSource {
+  name: string;
+  url: string;
+  branch: string;
+  gitCommit: string;
+  updatedAt: string;
+  /** The names under which they can be ticked. */
+  skills: string[];
+  leftOut: { path: string; reason: string }[];
+  /** What is ticked somewhere, but no longer in the source. */
+  gone: string[];
 }
 
 /** What is wrong with a repository's files, and what they ask for. */
@@ -497,6 +512,10 @@ export const api = {
     (await call("POST", `/v1/triggers/${name}/start`, { number })).json(),
 
   skills: () => get<Skill[]>("/v1/skills"),
+  skillSources: () => get<SkillSource[]>("/v1/skill-sources"),
+  saveSkillSource: (name: string, source: { url: string; branch: string }) => call("PUT", `/v1/skill-sources/${name}`, source),
+  updateSkillSource: async (name: string): Promise<SkillSource> => (await call("POST", `/v1/skill-sources/${name}/update`)).json(),
+  deleteSkillSource: (name: string) => call("DELETE", `/v1/skill-sources/${name}`),
   tools: () => get<Tool[]>("/v1/tools"),
   models: () => get<Model[]>("/v1/models"),
   claudeModels: () => get<string[]>("/v1/models/claude"),

@@ -11,6 +11,7 @@ import { NewRun } from "./NewRun";
 import { RunList } from "./RunList";
 import { RunPage } from "./RunPage";
 import { SharedSecrets } from "./Secrets";
+import { Skills } from "./Skills";
 import { TerminalPage } from "./TerminalPage";
 import { Triggers } from "./Triggers";
 import { Workspaces } from "./Workspaces";
@@ -23,6 +24,7 @@ const PAGES = [
   ["#/configurations", "Configurations"],
   ["#/", "Runs"],
   ["#/triggers", "Triggers"],
+  ["#/skills", "Skills"],
   ["#/models", "Models"],
   ["#/secrets", "Secrets"],
   ["#/approvals", "Approvals"],
@@ -79,6 +81,7 @@ function page(address: string) {
   switch (address) {
     case "#/configurations": return <Configurations />;
     case "#/triggers": return <Triggers />;
+    case "#/skills": return <Skills />;
     case "#/models": return <Models />;
     case "#/secrets": return <SharedSecrets />;
     case "#/new": return <NewRun />;
