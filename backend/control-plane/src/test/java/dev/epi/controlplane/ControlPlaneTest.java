@@ -116,6 +116,7 @@ class ControlPlaneTest {
     @Autowired HealthController healthController;
     @Autowired Models models;
     @Autowired Skills skills;
+    @Autowired SkillSourceStore skillSources;
     @Autowired Tools tools;
     @Autowired ConfigurationCheck check;
     @Autowired TriggerStore triggerStore;
@@ -1121,6 +1122,75 @@ class ControlPlaneTest {
         assertThat(check.check("c", project, false, List.of("grilling", "java-junit"), List.of()).warnings()).satisfiesExactly(
                 warning -> assertThat(warning).contains("does not ask for the AI"),
                 warning -> assertThat(warning).contains(".claude/skills/grilling/SKILL.md"));
+    }
+
+    @Test
+    void skillsOfTheirOwnRepositoryCanBeTickedUntilTheyAreGone() throws Exception {
+        String text = "---\nname: java\ndescription: >\n  How we\n  write Java\n---\nWith care: %s\n";
+        var files = new HashMap<String, String>(Map.of(
+                ".claude/skills/our-java/SKILL.md", text.formatted("one"),
+                ".claude/skills/our-java/more/SKILL.md", "belongs to it",
+                "old/our-java/SKILL.md", text.formatted("another"),
+                "skills/grilling/SKILL.md", text.formatted("ours"),
+                "skills/loads/SKILL.md", text.formatted("!`date`"),
+                "SKILL.md", "about the repository"));
+        files.put(".agents/skills/grilling/SKILL.md", files.get("skills/grilling/SKILL.md"));
+        var git = new GitServer(secrets) {
+            String commit = "1".repeat(40);
+
+            @Override
+            String newestCommit(String url, String branch, UUID workspace) {
+                return commit;
+            }
+
+            @Override
+            void download(String url, String commit, Path target, UUID workspace) {
+                try {
+                    Files.move(archive("version: 1", "{}", files), target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                } catch (IOException e) {
+                    throw new java.io.UncheckedIOException(e);
+                }
+            }
+        };
+        var sources = new SkillSources(skillSources, skills, new Projects(git, runs));
+        String url = "https://github.com/you/skills.git";
+        assertThatThrownBy(() -> sources.put("superpowers", url, null)).hasMessageContaining("is taken");
+        assertThatThrownBy(() -> sources.put("Ours", url, null)).isInstanceOf(BadRequestException.class);
+
+        SkillSources.View added = sources.put("ours", url, null);
+        assertThat(added.skills()).containsExactly("ours:grilling", "ours:our-java");
+        assertThat(added.leftOut()).extracting(SkillSourceStore.LeftOut::path).containsExactly("old/our-java", "skills/loads");
+        assertThat(skills.all().get(1)).satisfies(skill -> {
+            assertThat(skill.description()).isEqualTo("How we write Java");
+            assertThat(skill.url()).isEqualTo("https://github.com/you/skills/tree/" + git.commit + "/.claude/skills/our-java");
+        });
+        assertThat(skills.ticked(List.of("ours:our-java")).files()).containsKeys("skills/ours/skills/our-java/SKILL.md",
+                "skills/ours/skills/our-java/more/SKILL.md");
+        assertThat(check.check("c", archive("version: 1\nrequests: { ai: true }", "{\"image\": \"x\"}",
+                Map.of(".claude/skills/our-java/SKILL.md", "")), false, List.of("ours:grilling", "ours:our-java", "grilling"), List.of())
+                .warnings()).anyMatch(warning -> warning.contains("Two ticked skills have the name grilling"))
+                .anyMatch(warning -> warning.contains(".claude/skills/our-java/SKILL.md"));
+
+        workspaces.create("with-ours", new MachineSettings("https://git.test/you/x", null, null, null, null, null,
+                List.of("ours:our-java", "grilling"), null));
+        assertThat(workspaces.view("with-ours").skills()).containsExactly("ours:our-java", "grilling");
+        assertThatThrownBy(() -> sources.delete("ours")).hasMessageContaining("ticked in the workspace with-ours");
+        files.remove(".claude/skills/our-java/SKILL.md");
+        files.remove(".claude/skills/our-java/more/SKILL.md");
+        files.remove("old/our-java/SKILL.md");
+        assertThat(sources.all()).singleElement().satisfies(source -> assertThat(source.skills()).as("copied").hasSize(2));
+        git.commit = "2".repeat(40);
+        assertThat(sources.update("ours").gone()).containsExactly("ours:our-java in the workspace with-ours");
+        assertThat(sources.all()).singleElement().satisfies(source -> assertThat(source.gitCommit()).isEqualTo(git.commit));
+        assertThatThrownBy(() -> skills.ticked(List.of("ours:our-java"))).hasMessageContaining("in your skill sources");
+
+        files.clear();
+        assertThatThrownBy(() -> sources.update("ours")).hasMessageContaining("There are no skills in this repository");
+        assertThat(sources.all()).as("nothing changed").singleElement().satisfies(source -> assertThat(source.skills()).hasSize(1));
+        workspaces.delete("with-ours");
+        sources.delete("ours");
+        assertThat(sources.all()).isEmpty();
+        assertThatThrownBy(() -> sources.delete("ours")).hasMessageContaining("no skill source");
     }
 
     @Test

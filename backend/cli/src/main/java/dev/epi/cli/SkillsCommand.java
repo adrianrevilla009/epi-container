@@ -7,7 +7,7 @@ import picocli.CommandLine.Command;
 import picocli.CommandLine.Parameters;
 import tools.jackson.databind.JsonNode;
 
-@Command(name = "skills", description = "Show the public skills that the AI programs in a workspace can get.",
+@Command(name = "skills", description = "Show the skills that the AI programs in a workspace can get.",
         mixinStandardHelpOptions = true)
 final class SkillsCommand implements Callable<Integer> {
 
@@ -27,7 +27,8 @@ final class SkillsCommand implements Callable<Integer> {
                 System.out.println((group.isEmpty() ? "" : "\n") + skill.path("group").asString());
                 group = skill.path("group").asString();
             }
-            System.out.printf("  %-32s  %s%n", skill.path("name").asString(), skill.path("description").asString());
+            System.out.printf("  %-32s  %s%n", skill.path("name").asString(),
+                    LogPrinter.withoutControlCharacters(skill.path("description").asString()));
             if (!skill.path("note").isNull()) {
                 System.out.printf("  %-32s  (%s)%n", "", skill.path("note").asString());
             }

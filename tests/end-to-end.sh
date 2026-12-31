@@ -322,7 +322,10 @@ is_state() { [ "$(state)" = "$1" ]; }
 inside() { epi ssh dev "$1" 2>"$work/ssh.log" || { cat "$work/ssh.log" >&2; fail "ssh: $1"; }; }
 
 step "a workspace is a machine to work in, over SSH"
-epi config save demo-machine https://git.test/demo.git --on "$where" --idle 20s --root --skills grilling,find-bugs >/dev/null
+epi skill-source add demo https://git.test/demo.git >"$work/source.log" || fail "the source was not added"
+grep -q "^  demo:house-style$" "$work/source.log" || { cat "$work/source.log"; fail "its skill is not offered"; }
+grep -q "left out: skills/asks-nobody: .*carried out on loading" "$work/source.log" || fail "it does not say what is left out"
+epi config save demo-machine https://git.test/demo.git --on "$where" --idle 20s --root --skills grilling,find-bugs,demo:house-style >/dev/null
 epi skills hard questions | grep "^  grilling " >/dev/null || fail "the skills are not listed"
 epi workspace create dev --config demo-machine --no-root --idle 25m >/dev/null
 if epi workspace edit dev --skills gone >/dev/null 2>&1; then fail "there is no such skill"; fi
@@ -336,7 +339,9 @@ epi workspace start dev --approve >"$work/start.log" 2>&1 || { cat "$work/start.
 inside 'git log --oneline | grep -q "A demo project"' # a real clone, with its history
 inside 'echo kept >kept.txt'
 skills=$(inside 'for each in $(echo "$CLAUDE_CODE_PLUGIN_DIRS" | tr : " "); do ls "$each/skills"; done')
-[ "$skills" = $'grilling\nfind-bugs' ] || fail "expected the ticked skills, got: $skills"
+[ "$skills" = $'house-style\ngrilling\nfind-bugs' ] || fail "expected the ticked skills, got: $skills"
+if inside 'cat /epi/files/skills/demo/skills/house-style/SKILL.md' | grep allowed-tools; then fail "a skill gives itself permission"; fi
+if epi skill-source remove demo >/dev/null 2>&1; then fail "it is still ticked"; fi
 
 step "Epi knows how much of its machine the workspace uses"
 curl_api() { curl -sf -H "Authorization: Bearer $(cat "$EPI_TOKEN_FILE")" "$EPI_URL$1"; }

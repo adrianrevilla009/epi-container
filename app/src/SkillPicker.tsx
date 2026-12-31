@@ -7,7 +7,7 @@ interface Props {
   onChange: (ticked: string[]) => void;
 }
 
-/** Public skills to tick, in groups that open. A group with a tick in it is open from the start. */
+/** Skills to tick, in groups that open. A group with a tick in it is open from the start. */
 export function SkillPicker({ offered, ticked, onChange }: Props) {
   const [shown, setShown] = useState(false);
   const [search, setSearch] = useState("");
@@ -33,7 +33,8 @@ export function SkillPicker({ offered, ticked, onChange }: Props) {
       {shown && <>
         <p>
           Instructions from public repositories, which Claude Code and OpenCode follow when they fit. Epi has its own copies,
-          so nothing is downloaded, and nothing is added to your project.
+          so nothing is downloaded, and nothing is added to your project. Those of your own repositories are listed first; add
+          one on the page Skills.
         </p>
         <p role="status">
           {ticked.length === 0 ? "None ticked" : `${ticked.length} ticked, about ${tokens.toLocaleString("en")} tokens in each conversation`}
@@ -71,7 +72,7 @@ function Entry({ skill, ticked, onChange }: { skill: Skill; ticked: boolean; onC
       <p>{description}{note && <>. <em>{note}</em></>}</p>
       <p className="origin">
         <a href={url} target="_blank" rel="noreferrer">{source}</a>
-        <span>{licence}</span>
+        {licence && <span>{licence}</span>}
         <span>{tokensInUse.toLocaleString("en")} tokens when used</span>
       </p>
     </li>

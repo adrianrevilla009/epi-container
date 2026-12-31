@@ -45,7 +45,7 @@ final class WorkspaceCommands {
                 + " only those can be used, or one of Claude's. Empty: their own default")
         String model;
 
-        @Option(names = "--skills", split = ",", paramLabel = "NAME", description = "Public skills for the AI programs, with"
+        @Option(names = "--skills", split = ",", paramLabel = "NAME", description = "Skills for the AI programs, with"
                 + " commas between them. See: epi skills. They replace the ones before. Empty: none")
         List<String> skills;
 
