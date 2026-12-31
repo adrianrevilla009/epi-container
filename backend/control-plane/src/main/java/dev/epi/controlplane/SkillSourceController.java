@@ -33,9 +33,23 @@ class SkillSourceController {
         return sources.put(name, source.url(), source.branch());
     }
 
+    /** Looks for a newer commit now, and not only when it is time. */
+    @PostMapping("/v1/skill-sources/{name}/look")
+    SkillSources.View look(@PathVariable String name) throws IOException {
+        return sources.look(name);
+    }
+
+    @GetMapping("/v1/skill-sources/{name}/news")
+    SkillSourceStore.News news(@PathVariable String name) {
+        return sources.news(name);
+    }
+
+    /** @param commit of the news that the person has read; null for the newest */
+    record Update(String commit) {}
+
     @PostMapping("/v1/skill-sources/{name}/update")
-    SkillSources.View update(@PathVariable String name) throws IOException {
-        return sources.update(name);
+    SkillSources.View update(@PathVariable String name, @RequestBody(required = false) Update update) throws IOException {
+        return sources.update(name, update == null ? null : update.commit());
     }
 
     @DeleteMapping("/v1/skill-sources/{name}")

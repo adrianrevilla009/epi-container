@@ -127,6 +127,18 @@ export interface SkillSource {
   leftOut: { path: string; reason: string }[];
   /** What is ticked somewhere, but no longer in the source. */
   gone: string[];
+  /** Nothing if no newer commit changes a skill. */
+  news: { commit: string; changed: { name: string; kind: SkillChange["kind"] }[] } | null;
+  /** Why Epi could not look for a newer commit. */
+  newsProblem: string | null;
+}
+
+export interface SkillChange {
+  name: string;
+  kind: "ADDED" | "CHANGED" | "REMOVED";
+  /** Why it can't be offered any more. */
+  reason: string | null;
+  diff: string;
 }
 
 /** What is wrong with a repository's files, and what they ask for. */
@@ -514,7 +526,10 @@ export const api = {
   skills: () => get<Skill[]>("/v1/skills"),
   skillSources: () => get<SkillSource[]>("/v1/skill-sources"),
   saveSkillSource: (name: string, source: { url: string; branch: string }) => call("PUT", `/v1/skill-sources/${name}`, source),
-  updateSkillSource: async (name: string): Promise<SkillSource> => (await call("POST", `/v1/skill-sources/${name}/update`)).json(),
+  lookAtSkillSource: async (name: string): Promise<SkillSource> => (await call("POST", `/v1/skill-sources/${name}/look`)).json(),
+  skillNews: (name: string) => get<{ commit: string; changes: SkillChange[] }>(`/v1/skill-sources/${name}/news`),
+  /** @param commit whose changes the person has seen */
+  updateSkillSource: (name: string, commit: string) => call("POST", `/v1/skill-sources/${name}/update`, { commit }),
   deleteSkillSource: (name: string) => call("DELETE", `/v1/skill-sources/${name}`),
   tools: () => get<Tool[]>("/v1/tools"),
   models: () => get<Model[]>("/v1/models"),

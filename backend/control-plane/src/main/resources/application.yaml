@@ -41,6 +41,9 @@ epi:
   prebuilds:
     interval: 60s # how often repositories are asked for a new commit
     max-age: 1d # no workspace starts from an older one. A new one is made after three quarters of it
+  skill-sources:
+    first-look: 1m
+    interval: 1h # how often repositories are asked for a newer commit
   limits:
     max-running: 4
     monthly-spend: ${EPI_MONTHLY_SPEND:} # US dollars, estimated. Empty means no limit, which AWS does not allow

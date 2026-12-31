@@ -343,6 +343,18 @@ skills=$(inside 'for each in $(echo "$CLAUDE_CODE_PLUGIN_DIRS" | tr : " "); do l
 if inside 'cat /epi/files/skills/demo/skills/house-style/SKILL.md' | grep allowed-tools; then fail "a skill gives itself permission"; fi
 if epi skill-source remove demo >/dev/null 2>&1; then fail "it is still ticked"; fi
 
+step "a source shows what is new in its skills, and copies it only when told to"
+epi skill-source news demo | grep -q "are the newest" || fail "nothing changed yet"
+docker compose exec -T git sh -ec 'git clone -q /tmp/git/demo.git /tmp/news && cd /tmp/news
+  echo "Use no jargon." >>skills/house-style/SKILL.md
+  git -c user.name=Test -c user.email=test@localhost commit -qam "Another rule" && git push -q'
+epi skill-source news demo >"$work/news.log"
+grep -q "^+Use no jargon.$" "$work/news.log" || { cat "$work/news.log"; fail "the difference is not shown"; }
+epi skill-source list | grep -q "1 changed since then" || fail "the list does not say it"
+if epi skill-source update demo --commit "$(printf '0%.0s' {1..40})" >/dev/null 2>&1; then fail "nobody has read that commit"; fi
+epi skill-source update demo --commit "$(sed -n 's/.*--commit //p' "$work/news.log")" >/dev/null || fail "it was not taken over"
+epi skill-source news demo | grep -q "are the newest" || fail "it is still new"
+
 step "Epi knows how much of its machine the workspace uses"
 curl_api() { curl -sf -H "Authorization: Bearer $(cat "$EPI_TOKEN_FILE")" "$EPI_URL$1"; }
 is_measured() {
