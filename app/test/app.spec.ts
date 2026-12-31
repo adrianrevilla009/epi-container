@@ -220,8 +220,8 @@ test("a workspace with a terminal and the preview of an app", async ({ page, bro
   await expect(source.locator(".facts")).toContainText("1 skill");
   await source.getByText("Left out").click();
   await expect(source.getByRole("listitem")).toContainText(["skills/asks-nobody: SKILL.md has a command"]);
-  await source.getByRole("button", { name: "Update" }).click();
-  await expect(source.getByRole("status")).toHaveText("Nothing new in the repository");
+  await source.getByRole("button", { name: "Look for changes" }).click();
+  await expect(source.getByRole("status")).toHaveText("Its skills are the newest");
 
   await page.getByRole("link", { name: "Configurations" }).click();
   await page.getByRole("button", { name: "New configuration" }).click();

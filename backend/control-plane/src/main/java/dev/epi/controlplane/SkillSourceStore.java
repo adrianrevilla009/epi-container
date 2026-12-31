@@ -19,7 +19,15 @@ class SkillSourceStore implements Skills.Own {
     /** @param path of its folder in the repository */
     record LeftOut(String path, String reason) {}
 
-    record Source(String name, String url, String branch, String gitCommit, Instant updatedAt, List<LeftOut> leftOut) {}
+    /** What a newer commit has. Without changes if none of them is in a skill. */
+    record News(String commit, List<SkillChanges.Change> changes) {}
+
+    /**
+     * @param news null if there is no newer commit that Epi knows of
+     * @param newsProblem why the repository could not be looked at; or null
+     */
+    record Source(String name, String url, String branch, String gitCommit, Instant updatedAt, List<LeftOut> leftOut, News news,
+            String newsProblem) {}
 
     /** @param name of its folder, without the source */
     record Copy(String name, String description, String url, int tokens, int tokensInUse, Map<String, String> files) {}
@@ -38,7 +46,9 @@ class SkillSourceStore implements Skills.Own {
         return db.sql("select * from skill_sources order by name").query((row, number) -> new Source(row.getString("name"),
                 row.getString("url"), row.getString("branch"), row.getString("git_commit"),
                 row.getTimestamp("updated_at").toInstant(),
-                json.readValue(row.getString("left_out"), new TypeReference<List<LeftOut>>() {}))).list();
+                json.readValue(row.getString("left_out"), new TypeReference<List<LeftOut>>() {}),
+                row.getString("news") == null ? null : json.readValue(row.getString("news"), News.class),
+                row.getString("news_problem"))).list();
     }
 
     Optional<Source> find(String name) {
@@ -51,7 +61,8 @@ class SkillSourceStore implements Skills.Own {
         db.sql("""
                 insert into skill_sources (name, url, branch, git_commit, left_out) values (?, ?, ?, ?, ?)
                 on conflict (name) do update set url = excluded.url, branch = excluded.branch,
-                    git_commit = excluded.git_commit, left_out = excluded.left_out, updated_at = now()
+                    git_commit = excluded.git_commit, left_out = excluded.left_out, updated_at = now(),
+                    news = null, news_problem = null
                 """).params(name, url, branch, commit, json.writeValueAsString(leftOut)).update();
         db.sql("delete from own_skills where source = ?").param(name).update();
         for (Copy skill : skills) {
@@ -61,6 +72,24 @@ class SkillSourceStore implements Skills.Own {
                             json.writeValueAsString(skill.files()))
                     .update();
         }
+    }
+
+    /** Does nothing if the source is no longer as it was when its repository was looked at. */
+    void setNews(Source about, News news, String problem) {
+        db.sql("update skill_sources set news = ?, news_problem = ? where name = ? and url = ? and branch = ? and git_commit = ?")
+                .params(news == null ? null : json.writeValueAsString(news), problem, about.name(), about.url(), about.branch(),
+                        about.gitCommit())
+                .update();
+    }
+
+    /** The files of every skill of a source, by the skill's name with the source. */
+    Map<String, Map<String, String>> texts(String source) {
+        Map<String, Map<String, String>> found = new TreeMap<>();
+        db.sql("select name, files from own_skills where source = ?").param(source).query(row -> {
+            found.put(source + Skills.OF_SOURCE + row.getString("name"),
+                    json.readValue(row.getString("files"), new TypeReference<Map<String, String>>() {}));
+        });
+        return found;
     }
 
     boolean delete(String name) {

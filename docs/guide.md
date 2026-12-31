@@ -199,14 +199,15 @@ Epi can also offer the skills of your own git repositories, which say how you an
 ```sh
 bin/epi skill-source add team https://github.com/you/skills     # --branch for another branch or a tag
 bin/epi config save shop https://github.com/you/shop-machine --skills team:code-style,java-junit
-bin/epi skill-source update team                                # after you changed the skills
+bin/epi skill-source news team                                  # what changed in the repository since then
 ```
 
 Its skills are then the first group under **Skills for the AI**, for every configuration and workspace.
 
 - **Every folder with a `SKILL.md` is a skill**, wherever it is in the repository, so one that has them for its own use in `.claude/skills` works too. The name of the folder is the name of the skill, in small letters, digits and `-`. `SKILL.md` must begin with settings between two lines of `---`, with a `description`. Its value may have a colon in it, as Claude Code allows. If only the top of the repository has a `SKILL.md`, the whole repository is one skill.
 - **The name of the source goes before it**: you tick `team:code-style`, and Claude Code calls it `/team:code-style`. So yours can have the name of a public one. OpenCode knows only `code-style`, and **Check** warns if two ticked skills are the same there.
-- **Epi copies them, and only when you say so.** A push to the repository changes nothing until you click **Update**, so nobody who can push there changes what your AI does without you. Workspaces get the new copy at their next start.
+- **Epi copies them, and only when you say so.** A push to the repository changes nothing by itself, so nobody who can push there changes what your AI does without you.
+- **The page says when there is something new.** Epi asks each repository for a newer commit every hour, and when you click **Look for changes**. If skills changed, **Show the changes** lists which are new, changed or removed, with every line, and **Take over these changes** copies exactly what you read. Workspaces get it at their next start. In a terminal, `bin/epi skill-source news team` shows the same, and ends with the command that takes it over.
 - **Private repositories** need the token for their server under [Secrets](#secrets-in-the-app), for all workspaces: `GIT_TOKEN_GITHUB_COM` for GitHub.
 - **Some are left out**, and the source's card says which and why. The rules are those for public skills: only text files, no links, no invisible characters, no hooks, and no commands that are carried out on loading. `allowed-tools` is removed from the copy, so the AI program asks as usual. A skill can have 1 MB, and a source 10 MB and 500 skills.
 - **If a ticked skill is gone** after an update, the card names the workspaces and configurations that have it. They don't start until you edit and save them. A source can be removed once nothing of it is ticked.
@@ -578,7 +579,8 @@ What your own app measures is not in here. Look at it with the tools of your pro
 | `epi skills [words]` | Shows the [skills](#skills-for-the-ai) that a workspace can get, or those with all of the words |
 | `epi skill-source add <name> <git address>` | Adds or replaces a repository with [your own skills](#your-own-skills), and copies them. `--branch` |
 | `epi skill-source list` | Shows your sources with their skills, and what was left out |
-| `epi skill-source update <name>` | Copies the skills of the newest commit |
+| `epi skill-source news <name>` | Looks for a newer commit, and shows what it changes in the skills |
+| `epi skill-source update <name>` | Copies the skills of the newest commit. `--commit` only if it is the one that `news` showed |
 | `epi skill-source remove <name>` | Removes a source that no workspace or configuration uses |
 | `epi config list` | Shows your configurations |
 | `epi config check <name or git address>` | Says what is wrong with its files. `--build` also tries to make the machine, `--approve` approves without asking. Options of `config save` win over the saved ones |
@@ -686,6 +688,7 @@ More settings are in [application.yaml](../backend/control-plane/src/main/resour
 | `epi.triggers.max-per-day` | 50 runs of one trigger within 24 hours |
 | `epi.prebuilds.interval` | 60s, how often repositories are asked for a new commit |
 | `epi.prebuilds.max-age` | 1d. No workspace starts from an older prebuilt folder, and a new one is made after three quarters of it |
+| `epi.skill-sources.interval`, `first-look` | 1h and 1m: how often the repositories of [your own skills](#your-own-skills) are asked for a newer commit, and how long after the start for the first time |
 | `epi.feature-registries` | `ghcr.io` |
 
 ## HTTP API
@@ -705,8 +708,10 @@ The app and CLI use this API on `http://127.0.0.1:7600`. Send `Authorization: Be
 | `GET`, `PATCH`, `DELETE /v1/workspaces/{name}` | One workspace. `PATCH` changes `branch`, `runner`, `idleSeconds`, `model`, `root`, `skills` and `tools` (lists of names, a tool with its version as `java:21`) while it is stopped |
 | `GET /v1/tools` | The tools to choose from, with their versions, hosts and secrets |
 | `GET /v1/skills` | The skills to choose from, with their source and about how many tokens they cost. Your own begin with their source, such as `team:code-style` |
-| `GET /v1/skill-sources`, `PUT`, `DELETE /v1/skill-sources/{name}` | Your repositories with skills: `url` and `branch`. The answer has their `skills`, `leftOut` with the reasons, and what is `gone` but still ticked |
-| `POST /v1/skill-sources/{name}/update` | Copy the skills of its newest commit |
+| `GET /v1/skill-sources`, `PUT`, `DELETE /v1/skill-sources/{name}` | Your repositories with skills: `url` and `branch`. The answer has their `skills`, `leftOut` with the reasons, what is `gone` but still ticked, and which skills a newer commit changes: `news` |
+| `POST /v1/skill-sources/{name}/look` | Look for a newer commit now |
+| `GET /v1/skill-sources/{name}/news` | What the newer `commit` changes in each skill, with a `diff` |
+| `POST /v1/skill-sources/{name}/update` | Copy the skills of its newest commit, or of `commit` if it is the one of the `news` |
 | `GET /v1/configurations` | Saved configurations, with their `prebuilds` |
 | `PUT`, `DELETE /v1/configurations/{name}` | Add or replace one, and remove it. `prebuild` keeps prebuilt workspaces ready |
 | `POST /v1/configurations/{name}/prebuild` | Make a new prebuilt project folder now, as a run |

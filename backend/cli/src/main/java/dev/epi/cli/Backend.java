@@ -218,8 +218,18 @@ final class Backend {
                 .PUT(BodyPublishers.ofString(JSON.writeValueAsString(Map.of("url", gitUrl, "branch", branch))))));
     }
 
-    JsonNode updateSkillSource(String name) throws IOException, InterruptedException {
-        return json(send(request("/v1/skill-sources/" + name + "/update").POST(BodyPublishers.noBody())));
+    JsonNode lookAtSkillSource(String name) throws IOException, InterruptedException {
+        return json(send(request("/v1/skill-sources/" + name + "/look").POST(BodyPublishers.noBody())));
+    }
+
+    JsonNode skillNews(String name) throws IOException, InterruptedException {
+        return json(send(request("/v1/skill-sources/" + name + "/news")));
+    }
+
+    /** @param commit whose changes the person has read; empty for the newest */
+    JsonNode updateSkillSource(String name, String commit) throws IOException, InterruptedException {
+        return json(send(request("/v1/skill-sources/" + name + "/update").header("Content-Type", "application/json")
+                .POST(BodyPublishers.ofString(JSON.writeValueAsString(commit.isEmpty() ? Map.of() : Map.of("commit", commit))))));
     }
 
     void deleteSkillSource(String name) throws IOException, InterruptedException {

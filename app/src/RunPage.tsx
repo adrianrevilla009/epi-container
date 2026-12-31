@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, type AuditEntry, type LogEntry, type Run } from "./api";
+import { Diff } from "./Diff";
 import { Machine } from "./Machine";
 import { dateTime, duration, ErrorNote, isOver, isWaiting, readable, Status, useAction, usePolling } from "./shared";
 
@@ -134,25 +135,6 @@ function Kept({ run, onChange }: { run: Run; onChange: () => void }) {
       <ErrorNote text={error} />
     </>
   );
-}
-
-const SHOWN_LINES = 2000;
-
-function Diff({ text }: { text: string }) {
-  const lines = text.split("\n");
-  return (
-    <pre className="diff" tabIndex={0}>
-      {lines.slice(0, SHOWN_LINES).map((line, n) => <span key={n} className={kindOf(line)}>{readable(line) + "\n"}</span>)}
-      {lines.length > SHOWN_LINES && `${lines.length - SHOWN_LINES} more lines are not shown`}
-    </pre>
-  );
-}
-
-function kindOf(line: string): string | undefined {
-  if (line.startsWith("diff ")) return "file";
-  if (line.startsWith("+")) return "added";
-  if (line.startsWith("-")) return "removed";
-  return undefined;
 }
 
 function Log({ id, over }: { id: string; over: boolean }) {

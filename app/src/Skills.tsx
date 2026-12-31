@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
-import { api, type SkillSource } from "./api";
+import { api, type SkillChange, type SkillSource } from "./api";
+import { Diff } from "./Diff";
 import { dateTime, ErrorNote, useAction, usePolling } from "./shared";
 
 /** A person's own repositories, whose skills can be ticked beside the public ones. */
@@ -63,25 +64,35 @@ function Form({ before, taken = [], onDone }: { before?: SkillSource; taken?: st
   );
 }
 
+const KINDS = { ADDED: "new", CHANGED: "changed", REMOVED: "removed" };
+
 function Card({ source, onChange }: { source: SkillSource; onChange: () => void }) {
-  const { name, url, branch, gitCommit, updatedAt, skills, leftOut, gone } = source;
+  const { name, url, branch, gitCommit, updatedAt, skills, leftOut, gone, news, newsProblem } = source;
   const [editing, setEditing] = useState(false);
   const [removing, setRemoving] = useState(false);
-  const [news, setNews] = useState<string | null>(null);
+  const [result, setResult] = useState<string | null>(null);
+  const [read, setRead] = useState<{ commit: string; changes: SkillChange[] } | null>(null);
   const { busy, error, act } = useAction();
   if (editing) {
     return (
       <section aria-label={`Settings of ${name}`}>
         <h2>{name}</h2>
-        <Form before={source} onDone={() => { setEditing(false); setNews(null); onChange(); }} />
+        <Form before={source} onDone={() => { setEditing(false); setResult(null); setRead(null); onChange(); }} />
       </section>
     );
   }
 
-  async function update() {
-    setNews(null);
-    const now = await api.updateSkillSource(name);
-    setNews(now.gitCommit === gitCommit ? "Nothing new in the repository" : `Updated to commit ${now.gitCommit.slice(0, 10)}`);
+  async function look() {
+    setResult(null);
+    setRead(null);
+    if (!(await api.lookAtSkillSource(name)).news) setResult("Its skills are the newest");
+    onChange();
+  }
+
+  async function takeOver(commit: string) {
+    await api.updateSkillSource(name, commit);
+    setRead(null);
+    setResult("Taken over. Workspaces get it at their next start");
     onChange();
   }
 
@@ -108,10 +119,31 @@ function Card({ source, onChange }: { source: SkillSource; onChange: () => void 
           No longer in the source, but still ticked: {gone.join(", ")}. What has it ticked does not start until you edit and save it.
         </p>
       )}
-      {news && <p role="status">{news}</p>}
+      {news && (
+        <p className="attention" role="status">
+          {news.changed.length} {news.changed.length === 1 ? "skill" : "skills"} changed in the repository since then
+        </p>
+      )}
+      {read && (
+        <ul className="changes" aria-label={`Changes in ${name}`}>
+          {read.changes.map(({ name: skill, kind, reason, diff }) => (
+            <li key={skill}>
+              <details>
+                <summary>{skill} <small>{KINDS[kind]}{reason && `: ${reason}`}</small></summary>
+                <Diff text={diff} />
+              </details>
+            </li>
+          ))}
+        </ul>
+      )}
+      {newsProblem && <ErrorNote text={`Epi could not look for changes: ${newsProblem}`} />}
+      {result && <p role="status">{result}</p>}
       <ErrorNote text={error} />
       <div className="actions">
-        <button disabled={busy} onClick={() => void act(update)}>Update</button>
+        {read
+          ? <button disabled={busy} onClick={() => void act(() => takeOver(read.commit))}>Take over these changes</button>
+          : news && <button disabled={busy} onClick={() => void act(async () => setRead(await api.skillNews(name)))}>Show the changes</button>}
+        <button className="second" disabled={busy} onClick={() => void act(look)}>Look for changes</button>
         <button className="second" onClick={() => setEditing(true)}>Edit</button>
         {removing
           ? <button className="danger" disabled={busy} onClick={() => void act(() => api.deleteSkillSource(name).then(onChange))}>Remove it</button>

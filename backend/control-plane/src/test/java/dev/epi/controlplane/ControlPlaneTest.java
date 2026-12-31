@@ -47,7 +47,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {"epi.cleanup-interval=1h", "epi.limits.max-log-size=6KB", "epi.limits.keep-paused=4s",
             "epi.limits.monthly-spend=5000",
-            "epi.prices.local.cpu-hour=3600", "epi.prices.local.gb-hour=0", "epi.gateway.enabled=true", "epi.alert-interval=1h", "epi.triggers.interval=1h", "epi.health.interval=1h", "epi.health.first-look=1h", "epi.prebuilds.interval=1h",
+            "epi.prices.local.cpu-hour=3600", "epi.prices.local.gb-hour=0", "epi.gateway.enabled=true", "epi.alert-interval=1h", "epi.triggers.interval=1h", "epi.health.interval=1h", "epi.health.first-look=1h", "epi.prebuilds.interval=1h", "epi.skill-sources.first-look=1h",
             "epi.gateway.host-address=127.0.0.1",
             "epi.gateway.internal-port=17700"})
 @Testcontainers
@@ -1179,13 +1179,43 @@ class ControlPlaneTest {
         files.remove(".claude/skills/our-java/more/SKILL.md");
         files.remove("old/our-java/SKILL.md");
         assertThat(sources.all()).singleElement().satisfies(source -> assertThat(source.skills()).as("copied").hasSize(2));
+        assertThat(sources.look("ours").news()).as("the same commit").isNull();
+        assertThatThrownBy(() -> sources.news("ours")).hasMessageContaining("nothing new");
         git.commit = "2".repeat(40);
-        assertThat(sources.update("ours").gone()).containsExactly("ours:our-java in the workspace with-ours");
+        files.put("skills/grilling/SKILL.md", text.formatted("ours\nand more"));
+        files.remove(".agents/skills/grilling/SKILL.md");
+        files.put("skills/fresh/SKILL.md", text.formatted("new"));
+        sources.lookAtAll();
+        assertThat(sources.all()).singleElement().satisfies(source -> {
+            assertThat(source.gitCommit()).as("only looked at").isEqualTo("1".repeat(40));
+            assertThat(source.news().changed()).extracting(SkillSources.ChangeView::name, SkillSources.ChangeView::kind).containsExactly(
+                    org.assertj.core.groups.Tuple.tuple("ours:fresh", SkillChanges.Kind.ADDED),
+                    org.assertj.core.groups.Tuple.tuple("ours:grilling", SkillChanges.Kind.CHANGED),
+                    org.assertj.core.groups.Tuple.tuple("ours:our-java", SkillChanges.Kind.REMOVED));
+        });
+        assertThat(sources.news("ours").changes().get(1).diff()).startsWith("diff SKILL.md\n@@ ").contains("\n+and more\n", "\n With care: ours\n")
+                .doesNotContain("\n-");
+        files.put("skills/our-java/SKILL.md", text.formatted("!`date`"));
+        git.commit = "3".repeat(40);
+        sources.look("ours");
+        assertThat(sources.news("ours").changes().get(2).reason()).contains("carried out on loading");
+        assertThatThrownBy(() -> sources.update("ours", "2".repeat(40))).hasMessageContaining("Look at them again");
+        assertThat(sources.update("ours", "3".repeat(40))).satisfies(updated -> {
+            assertThat(updated.news()).isNull();
+            assertThat(updated.skills()).containsExactly("ours:fresh", "ours:grilling");
+        });
+        files.remove("skills/fresh/SKILL.md");
+        files.remove("skills/our-java/SKILL.md");
+        git.commit = "2".repeat(40);
+        assertThat(sources.update("ours", null).gone()).containsExactly("ours:our-java in the workspace with-ours");
         assertThat(sources.all()).singleElement().satisfies(source -> assertThat(source.gitCommit()).isEqualTo(git.commit));
         assertThatThrownBy(() -> skills.ticked(List.of("ours:our-java"))).hasMessageContaining("in your skill sources");
 
         files.clear();
-        assertThatThrownBy(() -> sources.update("ours")).hasMessageContaining("There are no skills in this repository");
+        git.commit = "4".repeat(40);
+        sources.lookAtAll();
+        assertThat(sources.all()).singleElement().satisfies(source -> assertThat(source.newsProblem()).contains("no skills"));
+        assertThatThrownBy(() -> sources.update("ours", null)).hasMessageContaining("There are no skills in this repository");
         assertThat(sources.all()).as("nothing changed").singleElement().satisfies(source -> assertThat(source.skills()).hasSize(1));
         workspaces.delete("with-ours");
         sources.delete("ours");

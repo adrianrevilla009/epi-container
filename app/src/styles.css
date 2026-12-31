@@ -98,6 +98,9 @@ tfoot td { font-weight: 600; }
 .error { margin: 0.5rem 0; overflow-wrap: anywhere; }
 
 .requests { padding-left: 1.2rem; overflow-wrap: anywhere; }
+.changes { list-style: none; padding: 0; width: 100%; }
+.changes summary { cursor: pointer; font-weight: 600; }
+p.attention { color: var(--attention); }
 .requests .added { color: var(--attention); }
 .requests .removed { color: var(--quiet); }
 

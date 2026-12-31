@@ -16,16 +16,21 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.stream.Collectors;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.web.util.UriUtils;
 
 /**
  * A person's own git repositories with skills. Epi copies the skills of the newest commit when a person adds or updates
- * a source, and never by itself, so that a push to the repository alone doesn't change what an AI does.
+ * a source, and never by itself, so that a push to the repository alone doesn't change what an AI does. It only looks
+ * for newer commits by itself, to show the person what they would change.
  */
 @Service
 class SkillSources {
 
+    private static final Logger log = LoggerFactory.getLogger(SkillSources.class);
     private static final String FILE = "SKILL.md";
     private static final int MAX_SKILLS = 500;
     private static final int LONGEST_DESCRIPTION = 200;
@@ -40,12 +45,18 @@ class SkillSources {
         this.projects = projects;
     }
 
+    /** @param changed with the kind of change; the differences are in {@link SkillSourceStore.News} */
+    record NewsView(String commit, List<ChangeView> changed) {}
+
+    record ChangeView(String name, SkillChanges.Kind kind) {}
+
     /**
+     * @param news null if no newer commit changes a skill
      * @param skills the names under which they can be ticked
      * @param gone what is ticked somewhere, but no longer in the source, with the place
      */
     record View(String name, String url, String branch, String gitCommit, Instant updatedAt, List<String> skills,
-            List<LeftOut> leftOut, List<String> gone) {}
+            List<LeftOut> leftOut, List<String> gone, NewsView news, String newsProblem) {}
 
     List<View> all() {
         List<Skills.Skill> offered = store.skills();
@@ -56,7 +67,10 @@ class SkillSources {
         List<String> names = offered.stream().filter(skill -> skill.source().equals(source.name())).map(Skills.Skill::name).toList();
         return new View(source.name(), source.url(), source.branch(), source.gitCommit(), source.updatedAt(), names, source.leftOut(),
                 store.ticks(source.name()).stream().filter(tick -> !names.contains(tick.skill()))
-                        .map(tick -> tick.skill() + " in " + tick.where()).toList());
+                        .map(tick -> tick.skill() + " in " + tick.where()).toList(),
+                source.news() == null || source.news().changes().isEmpty() ? null : new NewsView(source.news().commit(),
+                        source.news().changes().stream().map(change -> new ChangeView(change.name(), change.kind())).toList()),
+                source.newsProblem());
     }
 
     /** Adds it, or replaces the one of this name. */
@@ -68,13 +82,62 @@ class SkillSources {
         if (url == null || url.isBlank()) {
             throw new BadRequestException("url is required");
         }
-        return copy(name, GitServer.checked(url), branch == null ? "" : branch.strip());
+        return copy(name, GitServer.checked(url), branch == null ? "" : branch.strip(), null);
     }
 
-    /** Takes over the newest commit. */
-    View update(String name) throws IOException {
+    /** @param commit the one whose changes the person has read; null for the newest */
+    View update(String name, String commit) throws IOException {
         Source source = required(name);
-        return copy(name, source.url(), source.branch());
+        if (commit != null && (source.news() == null || !source.news().commit().equals(commit))) {
+            throw new BadRequestException("These are no longer the newest changes. Look at them again");
+        }
+        return copy(name, source.url(), source.branch(), commit);
+    }
+
+    /** At a fixed rate, which has a thread of its own, because a slow server must not hold up cleaning up. */
+    @Scheduled(fixedRateString = "${epi.skill-sources.interval}", initialDelayString = "${epi.skill-sources.first-look}")
+    void lookAtAll() {
+        for (Source source : store.all()) {
+            try {
+                look(source);
+            } catch (UnreachableException e) {
+                log.debug("The repository of the skill source {} can't be reached now", source.name(), e);
+            } catch (IOException | RuntimeException e) {
+                log.warn("The skill source {} could not be looked at", source.name(), e);
+                store.setNews(source, null, e.getMessage() == null ? e.toString() : e.getMessage());
+            }
+        }
+    }
+
+    /** Looks for a newer commit now. */
+    View look(String name) throws IOException {
+        look(required(name));
+        return view(required(name), store.skills());
+    }
+
+    private void look(Source source) throws IOException {
+        String commit = projects.newestCommit(source.url(), source.branch());
+        if (commit.equals(source.gitCommit())) {
+            store.setNews(source, null, null);
+        } else if (source.news() == null || !source.news().commit().equals(commit)) {
+            Found found = read(source.url(), commit);
+            String prefix = source.name() + Skills.OF_SOURCE;
+            Map<String, Map<String, String>> after = found.skills().stream()
+                    .collect(Collectors.toMap(skill -> prefix + skill.name(), Copy::files));
+            Map<String, String> reasons = found.leftOut().stream().collect(Collectors.toMap(
+                    each -> prefix + each.path().substring(each.path().lastIndexOf('/') + 1), LeftOut::reason, (one, other) -> one));
+            store.setNews(source, new SkillSourceStore.News(commit,
+                    SkillChanges.between(store.texts(source.name()), after, reasons)), null);
+        }
+    }
+
+    /** What the newest commit that Epi looked at would change. */
+    SkillSourceStore.News news(String name) {
+        SkillSourceStore.News news = required(name).news();
+        if (news == null) {
+            throw new BadRequestException("There is nothing new in the skill source '" + name + "'");
+        }
+        return news;
     }
 
     void delete(String name) {
@@ -91,8 +154,15 @@ class SkillSources {
         return store.find(name).orElseThrow(() -> new BadRequestException("There is no skill source '" + name + "'"));
     }
 
-    private View copy(String name, String url, String branch) throws IOException {
-        String commit = projects.newestCommit(url, branch);
+    private View copy(String name, String url, String branch, String chosen) throws IOException {
+        String commit = chosen == null ? projects.newestCommit(url, branch) : chosen;
+        Found found = read(url, commit);
+        store.save(name, url, branch, commit, found.leftOut(), found.skills());
+        return view(required(name), store.skills());
+    }
+
+    /** @return at least one skill */
+    private Found read(String url, String commit) throws IOException {
         Path archive = projects.download(url, commit);
         Found found;
         try {
@@ -106,8 +176,7 @@ class SkillSources {
                     : "None of the skills in this repository can be offered. " + found.leftOut().stream().limit(5)
                             .map(each -> each.path() + ": " + each.reason()).collect(Collectors.joining(". ")));
         }
-        store.save(name, url, branch, commit, found.leftOut(), found.skills());
-        return view(required(name), store.skills());
+        return found;
     }
 
     record Found(List<Copy> skills, List<LeftOut> leftOut) {}
