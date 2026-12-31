@@ -23,5 +23,7 @@ jobs:
         working-directory: backend
       - run: tools/release.sh "${GITHUB_REF_NAME#v}"
       - run: tests/release.sh "dist/epi-${GITHUB_REF_NAME#v}.tar.gz"
-      - run: gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "Epi ${GITHUB_REF_NAME#v}" --generate-notes
+      - run: |
+          case $GITHUB_REF_NAME in *-*) kind=--prerelease ;; *) kind=--latest ;; esac
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "Epi ${GITHUB_REF_NAME#v}" --generate-notes $kind
         env: { GH_TOKEN: "${{ github.token }}" }

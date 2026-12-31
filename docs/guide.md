@@ -48,6 +48,7 @@ sha256sum -c epi-*.tar.gz.sha256      # on a Mac: shasum -a 256 -c
 tar -xzf epi-*.tar.gz && cd epi-*/
 bin/epi-server            # starts Postgres, backend, proxy, AI route and obfuscator in Docker
 bin/epi app               # prints a link that opens the app and logs you in
+git init -q examples/hello   # Epi runs projects that are git repositories
 bin/epi run examples/hello greet --input name=Ada --on local
 ```
 

@@ -15,6 +15,7 @@ You need Docker 28 or newer, Java 21, git and an SSH client. Download the newest
 
 ```sh
 bin/epi-server                                           # "bin/epi-server stop" stops it
+git init -q examples/hello   # Epi runs projects that are git repositories
 bin/epi run examples/hello greet --input name=Ada --on local
 ```
 

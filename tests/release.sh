@@ -29,9 +29,9 @@ done
 export PATH=$work/without:$PATH
 [ "$("$epi/bin/epi" --version 2>/dev/null)" = "epi $(cat "$epi/VERSION")" ] || fail "it does not know its version"
 "$epi/bin/epi-server" start
-cp -r "$epi/examples/hello" "$work/hello"
-git -C "$work/hello" init -q
-"$epi/bin/epi" run "$work/hello" greet --input name=Ada --on local --out "$work/out" | grep "Hello, Ada" || fail "no greeting"
+cd "$epi" # as the guide says it
+git init -q examples/hello
+bin/epi run examples/hello greet --input name=Ada --on local --out "$work/out" | grep "Hello, Ada" || fail "no greeting"
 curl -sf "$EPI_URL/" | grep -q "<title>" || fail "the app is not in it"
 "$epi/bin/epi-server" stop
 echo "The release works"
